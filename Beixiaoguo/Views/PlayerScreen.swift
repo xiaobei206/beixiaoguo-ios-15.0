@@ -1,4 +1,5 @@
 import AVKit
+import UIKit
 import SwiftUI
 import BeixiaoguoCore
 
@@ -44,7 +45,7 @@ struct PlayerScreen: View {
             }
             Spacer(minLength: 8)
             Menu {
-                ForEach([0.75, 1.0, 1.25, 1.5, 2.0].map(Float.init), id: \.self) { rate in
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0].map(Float.init), id: \.self) { rate in
                     Button(String(format: "%.2g×", rate)) { player.speed = rate }
                 }
             } label: {
@@ -113,28 +114,258 @@ struct PlayerScreen: View {
     }
 }
 
-private struct DanmakuOverlay: View {
+private struct DanmakuOverlay: UIViewRepresentable {
     @ObservedObject var player: PlayerManager
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .topLeading) {
-                if player.showDanmaku {
-                    ForEach(Array(player.danmaku.prefix(80).enumerated()), id: \.element.id) { index, item in
-                        let elapsed = player.position - Double(item.offsetMs) / 1000
-                        if elapsed >= 0 && elapsed < 8 && !item.text.isEmpty {
-                            Text(item.text).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                                .shadow(color: .black.opacity(0.95), radius: 3, x: 1, y: 1)
-                                .lineLimit(1).fixedSize()
-                                .position(
-                                    x: geometry.size.width + 130 - CGFloat(elapsed / 8) * (geometry.size.width + 300),
-                                    y: CGFloat(index % 5) * 37 + 24
-                                )
-                        }
-                    }
+
+    func makeUIView(context: Context) -> DanmakuDrawingView {
+        let view = DanmakuDrawingView()
+        view.update(
+            player: player.avPlayer,
+            comments: player.danmaku,
+            generation: player.danmakuGeneration,
+            revision: player.danmakuRevision,
+            enabled: player.showDanmaku
+        )
+        return view
+    }
+
+    func updateUIView(_ view: DanmakuDrawingView, context: Context) {
+        view.update(
+            player: player.avPlayer,
+            comments: player.danmaku,
+            generation: player.danmakuGeneration,
+            revision: player.danmakuRevision,
+            enabled: player.showDanmaku
+        )
+    }
+
+    static func dismantleUIView(_ view: DanmakuDrawingView, coordinator: ()) {
+        view.stop()
+    }
+}
+
+private final class DanmakuDisplayLinkTarget: NSObject {
+    weak var view: DanmakuDrawingView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        view?.displayTick(link)
+    }
+}
+
+/// A time-synchronised, low-overhead four-lane renderer. Position comes from AVPlayer media time,
+/// not wall-clock timers, so pause/seek/slow-motion keep comments aligned with the video.
+private final class DanmakuDrawingView: UIView {
+    private struct Flight {
+        let text: String
+        let enteredAt: Double
+        let lane: Int
+        let width: CGFloat
+    }
+
+    private weak var sourcePlayer: AVPlayer?
+    private var playerObservation: NSKeyValueObservation?
+    private var displayLink: CADisplayLink?
+    private var displayLinkTarget: DanmakuDisplayLinkTarget?
+    private var enabled = true
+    private var sourceGeneration = -1
+    private var sourceRevision = -1
+    private var sourceComments: [Danmaku] = []
+    private var flights: [Flight] = []
+    private var laneAvailable = [Double](repeating: 0, count: 4)
+    private var lastLayoutWidth: CGFloat = 0
+
+    private let crossingSeconds = 7.0
+    private let laneGap: CGFloat = 26
+    private let font = UIFont.systemFont(ofSize: 13, weight: .regular)
+    private lazy var textAttributes: [NSAttributedString.Key: Any] = [.font: font]
+    private lazy var shadow: NSShadow = {
+        let value = NSShadow()
+        value.shadowColor = UIColor.black.withAlphaComponent(0.22)
+        value.shadowBlurRadius = 1.0
+        value.shadowOffset = CGSize(width: 0.5, height: 0.75)
+        return value
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("DanmakuDrawingView is programmatic only")
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        playerObservation?.invalidate()
+    }
+
+    func update(player: AVPlayer, comments: [Danmaku], generation: Int, revision: Int, enabled: Bool) {
+        if sourcePlayer !== player {
+            playerObservation?.invalidate()
+            sourcePlayer = player
+            playerObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] item, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.displayLink?.isPaused = !self.enabled || item.timeControlStatus != .playing
+                    self.setNeedsDisplay()
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
+            if displayLink == nil {
+                let target = DanmakuDisplayLinkTarget()
+                target.view = self
+                displayLinkTarget = target
+                let link = CADisplayLink(target: target, selector: #selector(DanmakuDisplayLinkTarget.tick(_:)))
+                link.preferredFramesPerSecond = 24
+                link.add(to: .main, forMode: .common)
+                displayLink = link
+            }
         }
+
+        self.enabled = enabled
+        isHidden = !enabled
+        displayLink?.isPaused = !enabled || player.timeControlStatus != .playing
+
+        let generationChanged = sourceGeneration != generation
+        if generationChanged {
+            sourceGeneration = generation
+            sourceRevision = -1
+            sourceComments = []
+            clearSchedule()
+        }
+
+        if sourceRevision != revision {
+            let oldCount = sourceComments.count
+            sourceRevision = revision
+            sourceComments = comments
+            if bounds.width > 1 {
+                if generationChanged || oldCount > comments.count {
+                    rebuildAllFlights()
+                } else if comments.count > oldCount {
+                    schedule(Array(comments.dropFirst(oldCount)))
+                }
+            }
+            setNeedsDisplay()
+        }
+    }
+
+    func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkTarget?.view = nil
+        displayLinkTarget = nil
+        playerObservation?.invalidate()
+        playerObservation = nil
+        sourcePlayer = nil
+    }
+
+    func displayTick(_ link: CADisplayLink) {
+        guard enabled, sourcePlayer?.timeControlStatus == .playing else { return }
+        setNeedsDisplay()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.width - lastLayoutWidth) > 1 else { return }
+        lastLayoutWidth = bounds.width
+        rebuildAllFlights()
+    }
+
+    private func clearSchedule() {
+        flights.removeAll(keepingCapacity: true)
+        laneAvailable = [Double](repeating: 0, count: 4)
+    }
+
+    private func rebuildAllFlights() {
+        clearSchedule()
+        guard bounds.width > 1, !sourceComments.isEmpty else {
+            setNeedsDisplay()
+            return
+        }
+        schedule(sourceComments)
+        setNeedsDisplay()
+    }
+
+    private func schedule(_ comments: [Danmaku]) {
+        let width = bounds.width
+        guard width > 1 else { return }
+        let attributes = textAttributes
+        for item in comments.sorted(by: { $0.offsetMs < $1.offsetMs }) {
+            let text = item.text.replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let textWidth = (text as NSString).size(withAttributes: attributes).width
+            guard textWidth > 1, textWidth <= width * 1.25 else { continue }
+
+            let desired = max(0, Double(item.offsetMs) / 1000)
+            var lane = 0
+            for candidate in 1..<laneAvailable.count {
+                if max(laneAvailable[candidate], desired) < max(laneAvailable[lane], desired) {
+                    lane = candidate
+                }
+            }
+            let entered = max(desired, laneAvailable[lane])
+            // Keep comments readable instead of stacking dozens of them into the same instant.
+            guard entered - desired <= 1.5 else { continue }
+            laneAvailable[lane] = entered + crossingSeconds * Double(textWidth + laneGap) / Double(width)
+            flights.append(Flight(text: text, enteredAt: entered, lane: lane, width: textWidth))
+        }
+        flights.sort { $0.enteredAt < $1.enteredAt }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard enabled, bounds.width > 1, let player = sourcePlayer,
+              let context = UIGraphicsGetCurrentContext() else { return }
+        let mediaTime = player.currentTime().seconds
+        guard mediaTime.isFinite, mediaTime >= 0 else { return }
+
+        // Binary-search the oldest potentially visible comment. At each frame we only draw active flights.
+        let oldest = max(0, mediaTime - crossingSeconds * 2.3)
+        var low = 0
+        var high = flights.count
+        while low < high {
+            let mid = (low + high) / 2
+            if flights[mid].enteredAt < oldest { low = mid + 1 } else { high = mid }
+        }
+
+        let screenWidth = bounds.width
+        let laneHeight = font.lineHeight + 8
+        context.saveGState()
+        for index in low..<flights.count {
+            let flight = flights[index]
+            if flight.enteredAt > mediaTime { break }
+            let elapsed = mediaTime - flight.enteredAt
+            let visibleDuration = crossingSeconds * (1 + Double(flight.width / screenWidth))
+            guard elapsed >= 0, elapsed < visibleDuration else { continue }
+
+            let x = screenWidth - CGFloat(elapsed / crossingSeconds) * screenWidth
+            let rightEdge = x + flight.width
+            let fadeIn = max(1, screenWidth * 0.10)
+            let fadeOut = max(2.5, screenWidth * 0.16)
+            let alpha = min((screenWidth - x) / fadeIn, rightEdge / fadeOut).clamped(to: 0...1)
+            guard alpha > 0 else { continue }
+
+            let y = 10 + CGFloat(flight.lane) * laneHeight
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: UIColor.white.withAlphaComponent(0.70),
+                .strokeColor: UIColor.black.withAlphaComponent(0.32),
+                .strokeWidth: -1.1,
+                .shadow: shadow
+            ]
+            context.setAlpha(alpha)
+            (flight.text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
+        }
+        context.restoreGState()
+    }
+}
+
+private extension CGFloat {
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(self, range.lowerBound), range.upperBound)
     }
 }
 

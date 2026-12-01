@@ -7,13 +7,15 @@ struct MineView: View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 17)
-                            .fill(LinearGradient(colors: [Color.green.opacity(0.85), Color.green.opacity(0.25)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                        Image(systemName: "leaf.fill").font(.system(size: 28, weight: .semibold)).foregroundColor(.white)
-                    }
-                    .frame(width: 58, height: 58)
+                    Image("BeixiaoguoBrand")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 58, height: 58)
+                        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+                        )
                     VStack(alignment: .leading, spacing: 4) {
                         Text("贝小果").font(.title3.bold())
                         Text("匿名使用 · 无需登录").font(.caption).foregroundColor(.secondary)

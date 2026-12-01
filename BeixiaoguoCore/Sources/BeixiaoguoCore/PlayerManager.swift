@@ -18,6 +18,8 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var duration: Double = 0
     @Published public private(set) var isPlaying = false
     @Published public private(set) var danmaku: [Danmaku] = []
+    @Published public private(set) var danmakuGeneration = 0
+    @Published public private(set) var danmakuRevision = 0
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
     @Published public private(set) var prewarmStatus = "待命"
     @Published public private(set) var prewarmEpisodes: [Int] = []
@@ -115,6 +117,8 @@ public final class PlayerManager: ObservableObject {
             danmakuTask?.cancel()
             danmakuTask = nil
             danmaku = []
+            danmakuGeneration += 1
+            danmakuRevision += 1
         }
         onDiagnostic?("弹幕开关：\(enabled ? "开启" : "关闭")")
     }
@@ -180,6 +184,8 @@ public final class PlayerManager: ObservableObject {
         currentSeries = nil
         episodeList = []
         danmaku = []
+        danmakuGeneration += 1
+        danmakuRevision += 1
         position = 0
         duration = 0
         prewarmStatus = "待命"
@@ -393,6 +399,8 @@ public final class PlayerManager: ObservableObject {
         guard showDanmaku, let client else { return }
         danmakuTask?.cancel()
         danmaku = []
+        danmakuGeneration += 1
+        danmakuRevision += 1
         danmakuTask = Task { [weak self] in
             var cursor: String?
             var seen = Set<String>()
@@ -407,7 +415,10 @@ public final class PlayerManager: ObservableObject {
                     )
                     guard !Task.isCancelled else { return }
                     let fresh = page.items.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
-                    self?.danmaku.append(contentsOf: fresh)
+                    if !fresh.isEmpty {
+                        self?.danmaku.append(contentsOf: fresh)
+                        self?.danmakuRevision += 1
+                    }
                     if !page.hasMore || page.cursor.isEmpty || page.cursor == cursor { break }
                     cursor = page.cursor
                 } catch {

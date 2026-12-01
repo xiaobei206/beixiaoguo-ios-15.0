@@ -2,6 +2,13 @@
 
 独立维护的原生 SwiftUI iPhone / iPad 客户端，最低部署版本为 **iOS 15.0**，因此覆盖 iOS 15.6 与 iOS 16.1。此仓库以已发布的 [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1) 为功能与代码迁移基线，向下兼容，不从零重写业务逻辑。
 
+## v1.0.2
+
+- App 图标与“我的”页统一使用同一张水晶苹果品牌图。
+- 弹幕改为 24 FPS、四泳道、较低亮度的 UIKit/Core Graphics 绘制，并按视频媒体时间同步；弹幕分页追加时不再重建所有 SwiftUI 文本视图。
+- 自有协议投屏面板精简为附近设备选择与状态反馈，不再展示冗长说明。
+- 倍速菜单补齐 3×、4×、5×，并保留常用慢速档位。
+
 ## 已移植功能
 
 - 五个底部入口：推荐、排行榜、新剧、我的、搜索。
@@ -31,4 +38,4 @@
 - [beixiaoguo-ios](https://github.com/xiaobei206/beixiaoguo-ios) 与 [kaixinguo-android](https://github.com/xiaobei206/kaixinguo-android)：分别用于参考上游 iOS 媒体实现及 Android 产品能力，不将现代版 iOS UI 架构直接移植进 iOS 15。
 - CENC 与 progressive MP4 Range loader 保留 MIT 版权及许可文本；SDK 许可文本随应用资源保留。
 
-播放器不支持 DASH manifest；需要登录的内容仍受服务端匿名权限限制。弹幕、AirPlay 专用转发服务器和 Android 完整诊断面板不属于本次已发布基线功能。
+播放器不支持 DASH manifest；需要登录的内容仍受服务端匿名权限限制。AirPlay 专用转发服务器和 Android 完整诊断面板不属于本项目当前功能。
