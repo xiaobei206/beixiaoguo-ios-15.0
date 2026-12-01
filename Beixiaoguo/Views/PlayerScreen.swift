@@ -114,6 +114,11 @@ struct PlayerScreen: View {
     }
 }
 
+private struct DanmakuRenderItem {
+    let text: String
+    let offsetMs: Double
+}
+
 private struct DanmakuOverlay: UIViewRepresentable {
     @ObservedObject var player: PlayerManager
 
@@ -121,7 +126,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
         let view = DanmakuDrawingView()
         view.update(
             player: player.avPlayer,
-            comments: player.danmaku,
+            comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
             generation: player.danmakuGeneration,
             revision: player.danmakuRevision,
             enabled: player.showDanmaku
@@ -169,7 +174,7 @@ private final class DanmakuDrawingView: UIView {
     private var enabled = true
     private var sourceGeneration = -1
     private var sourceRevision = -1
-    private var sourceComments: [Danmaku] = []
+    private var sourceComments: [DanmakuRenderItem] = []
     private var flights: [Flight] = []
     private var laneAvailable = [Double](repeating: 0, count: 4)
     private var lastLayoutWidth: CGFloat = 0
@@ -203,7 +208,7 @@ private final class DanmakuDrawingView: UIView {
         playerObservation?.invalidate()
     }
 
-    func update(player: AVPlayer, comments: [Danmaku], generation: Int, revision: Int, enabled: Bool) {
+    func update(player: AVPlayer, comments: [DanmakuRenderItem], generation: Int, revision: Int, enabled: Bool) {
         if sourcePlayer !== player {
             playerObservation?.invalidate()
             sourcePlayer = player
@@ -289,7 +294,7 @@ private final class DanmakuDrawingView: UIView {
         setNeedsDisplay()
     }
 
-    private func schedule(_ comments: [Danmaku]) {
+    private func schedule(_ comments: [DanmakuRenderItem]) {
         let width = bounds.width
         guard width > 1 else { return }
         let attributes = textAttributes
@@ -300,7 +305,7 @@ private final class DanmakuDrawingView: UIView {
             let textWidth = (text as NSString).size(withAttributes: attributes).width
             guard textWidth > 1, textWidth <= width * 1.25 else { continue }
 
-            let desired = max(0, Double(item.offsetMs) / 1000)
+            let desired = max(0, item.offsetMs / 1000)
             var lane = 0
             for candidate in 1..<laneAvailable.count {
                 if max(laneAvailable[candidate], desired) < max(laneAvailable[lane], desired) {
