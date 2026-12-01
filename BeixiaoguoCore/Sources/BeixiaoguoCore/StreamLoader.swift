@@ -502,7 +502,7 @@ private func totalSize(_ http: HTTPURLResponse) -> Int64? {
 /// return the whole video, the probe rejects large 200 responses before
 /// accepting their body, preventing a prewarm request from buffering a file.
 private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private typealias Outcome = ([UInt8], Int64)
+    typealias Outcome = ([UInt8], Int64)
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Outcome, Error>?
     private var session: URLSession?
@@ -610,12 +610,14 @@ private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unch
             total = parsedTotal
             skipRemaining = 0
         case 200:
-            // Accept a full response only for genuinely tiny media. Most
-            // short-drama files are larger; refusing here avoids reading them.
+            // Some CDNs ignore Range. Still read the response as a stream:
+            // discard bytes before the requested offset and stop as soon as
+            // the requested slice is complete. Only the requested slice is
+            // retained in memory; the rest of a large video is never buffered.
             let length = http.expectedContentLength
-            guard length > 0, length <= 1_048_576, length > requestedStart else {
+            guard length > requestedStart else {
                 completionHandler(.cancel)
-                fail("CDN 未遵守 Range 请求，已拒绝整文件读取")
+                fail("CDN 未提供有效文件大小或文件太短")
                 return
             }
             total = length
