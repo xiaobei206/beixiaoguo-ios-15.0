@@ -32,7 +32,11 @@ struct RankingView: View {
                         }
                     }
                 }
-                if let error = model.lastError { InlineError(message: error).padding(.horizontal, 15) }
+
+                if let error = model.lastError {
+                    InlineError(message: error).padding(.horizontal, 15)
+                }
+
                 let rows = model.rankingItems.filter { !$0.seriesId.isEmpty }
                 if rows.isEmpty && !model.isLoadingRanking {
                     EmptyState(title: "排行榜暂时为空", detail: "可以稍后下拉刷新").padding(.horizontal, 15)
@@ -43,27 +47,18 @@ struct RankingView: View {
                         Text("\(rows.count) 部").font(.caption).foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 15)
+
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(Array(rows.enumerated()), id: \.element.seriesId) { index, item in
-                            NavigationLink(destination: SeriesDetailView(seriesID: item.seriesId)) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ZStack(alignment: .topLeading) {
-                                        CoverImage(url: item.coverUrl).aspectRatio(0.72, contentMode: .fill)
-                                            .frame(maxWidth: .infinity).clipped()
-                                            .clipShape(RoundedRectangle(cornerRadius: 11))
-                                        Text(String(format: "%02d", item.position > 0 ? item.position : index + 1))
-                                            .font(.system(size: 13, weight: .bold, design: .rounded)).foregroundColor(.white)
-                                            .padding(.horizontal, 8).padding(.vertical, 5)
-                                            .background(index < 3 ? Color.orange : Color.black.opacity(0.68), in: Capsule()).padding(7)
-                                    }
-                                    Text(item.title).font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(.primary).lineLimit(2)
-                                    Text([item.score, item.episodeCount > 0 ? "\(item.episodeCount) 集" : ""]
-                                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.plain)
+                            SeriesCard(
+                                seriesID: item.seriesId,
+                                title: item.title,
+                                coverURL: item.coverUrl,
+                                subtitle: [item.score, item.episodeCount > 0 ? "\(item.episodeCount) 集" : ""]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "),
+                                badge: String(format: "%02d", item.position > 0 ? item.position : index + 1),
+                                badgeColor: index < 3 ? .orange : Color.black.opacity(0.68)
+                            )
                             .onAppear {
                                 if index >= rows.count - 6 { Task { await model.loadMoreRanking() } }
                             }
@@ -71,6 +66,7 @@ struct RankingView: View {
                     }
                     .padding(.horizontal, 15)
                 }
+
                 if model.isLoadingRanking {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 18)
                 } else if !model.rankingHasMore && !model.rankingItems.isEmpty {
@@ -91,6 +87,7 @@ private struct SelectChip: View {
     let title: String
     let selected: Bool
     let action: () -> Void
+
     var body: some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(selected ? .semibold : .medium))
