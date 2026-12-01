@@ -1,0 +1,142 @@
+import SwiftUI
+import BeixiaoguoCore
+
+struct PlaybackLabView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var draft = PlaybackLabConfig.preset(.balanced)
+    @State private var applied = false
+    private let gold = Color(red: 0.88, green: 0.73, blue: 0.43)
+    private let panel = Color(red: 0.12, green: 0.12, blue: 0.12)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                hero
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("性能方案").font(.headline).foregroundColor(gold)
+                    HStack(spacing: 9) { presetCard(.balanced); presetCard(.optimized); presetCard(.performance) }
+                    Text(draft.profile.summary).font(.caption).foregroundColor(.white.opacity(0.62))
+                }
+                .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
+
+                VStack(alignment: .leading, spacing: 15) {
+                    Text("Geek 参数").font(.headline).foregroundColor(gold)
+                    Toggle("自动预热后续剧集", isOn: $draft.prewarmEnabled).tint(gold).foregroundColor(.white)
+                    valueSlider("稳定播放后开始预热", value: Binding(
+                        get: { Double(draft.delaySeconds) },
+                        set: { draft.delaySeconds = Int($0); draft.profile = .custom }
+                    ), range: 0...20, suffix: " 秒")
+                    valueSlider("预热后续集数", value: Binding(
+                        get: { Double(draft.resourceDepth) },
+                        set: { draft.resourceDepth = Int($0); draft.profile = .custom }
+                    ), range: 1...3, suffix: " 集")
+                    valueSlider("RAM 缓存目标", value: Binding(
+                        get: { Double(draft.ramLimitMiB) },
+                        set: { draft.ramLimitMiB = Int($0); draft.profile = .custom }
+                    ), range: 32...320, suffix: " MiB")
+                    valueSlider("单集预取上限", value: Binding(
+                        get: { Double(draft.prefetchLimitMiB) },
+                        set: { draft.prefetchLimitMiB = Int($0); draft.profile = .custom }
+                    ), range: 8...128, suffix: " MiB")
+                }
+                .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
+
+                VStack(alignment: .leading, spacing: 11) {
+                    Text("实时运行状态").font(.headline).foregroundColor(gold)
+                    statusRow("当前方案", draft.profile.title)
+                    statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
+                    statusRow("RAM 缓存预算", "\(draft.ramLimitMiB) MiB")
+                    statusRow("预热状态", model.player.prewarmStatus)
+                    statusRow("已预热数据", Self.bytes(model.player.prewarmedBytes))
+                    statusRow("已准备剧集", model.player.prewarmEpisodes.isEmpty ? "暂无" : model.player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
+                    statusRow("媒体正文闪存写入", "0 MiB · 不主动落盘")
+                    Text("RAM 参数是应用自身缓存预算，不是向 iOS 预留内存。系统内存紧张时会取消预热并释放非当前集缓存。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
+
+                HStack(spacing: 12) {
+                    Button {
+                        draft = PlaybackLabConfig.preset(.balanced)
+                        model.applyPlaybackLab(draft)
+                        applied = true
+                    } label: {
+                        Text("恢复默认").font(.subheadline.weight(.semibold)).foregroundColor(gold)
+                            .frame(maxWidth: .infinity).padding(.vertical, 13)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(gold.opacity(0.5), lineWidth: 1))
+                    }
+                    Button { model.applyPlaybackLab(draft); applied = true } label: {
+                        Text(applied ? "已应用参数" : "应用参数").font(.subheadline.weight(.bold)).foregroundColor(.black)
+                            .frame(maxWidth: .infinity).padding(.vertical, 13)
+                            .background(gold, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            .padding(15)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle("播放实验室").navigationBarTitleDisplayMode(.inline).preferredColorScheme(.dark)
+        .onAppear { draft = model.playbackLab.config }
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "waveform.path.ecg").font(.system(size: 26)).foregroundColor(gold)
+                Spacer()
+                Text("PLAYBACK LAB").font(.system(size: 10, weight: .bold, design: .rounded))
+                    .tracking(2.3).foregroundColor(gold.opacity(0.75))
+            }
+            Text("播放实验室").font(.title2.bold()).foregroundColor(.white)
+            Text("针对短剧连续播放优化预热、内存和切集体验。")
+                .font(.subheadline).foregroundColor(.white.opacity(0.62))
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(
+            colors: [Color(red: 0.20, green: 0.17, blue: 0.12), Color(red: 0.08, green: 0.08, blue: 0.08)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        ), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold.opacity(0.24), lineWidth: 1))
+    }
+
+    private func presetCard(_ preset: PlaybackLabPreset) -> some View {
+        let config = PlaybackLabConfig.preset(preset)
+        let selected = draft.profile == preset
+        return Button { draft = config; applied = false } label: {
+            VStack(spacing: 7) {
+                Image(systemName: preset == .balanced ? "scale.3d" : (preset == .optimized ? "bolt.fill" : "speedometer"))
+                    .font(.title3).foregroundColor(selected ? .black : gold)
+                Text(preset.title).font(.caption.weight(.semibold)).foregroundColor(selected ? .black : .white).lineLimit(1)
+                Text("\(config.ramLimitMiB) MiB").font(.caption2.monospacedDigit())
+                    .foregroundColor(selected ? .black.opacity(0.65) : .white.opacity(0.55))
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .background(selected ? gold : Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func valueSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, suffix: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(title).font(.subheadline).foregroundColor(.white.opacity(0.86))
+                Spacer()
+                Text("\(Int(value.wrappedValue))\(suffix)").font(.caption.monospacedDigit().weight(.semibold)).foregroundColor(gold)
+            }
+            Slider(value: value, in: range, step: 1).tint(gold)
+        }
+    }
+
+    private func statusRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.caption).foregroundColor(.white.opacity(0.55))
+            Spacer(minLength: 10)
+            Text(value).font(.caption.weight(.medium)).foregroundColor(.white).multilineTextAlignment(.trailing)
+        }
+    }
+
+    private static func bytes(_ count: Int64) -> String {
+        if count >= 1_048_576 { return String(format: "%.1f MiB", Double(count) / 1_048_576) }
+        return "\(max(0, count) / 1024) KiB"
+    }
+}
