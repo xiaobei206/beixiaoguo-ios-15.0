@@ -3,7 +3,6 @@ set -euo pipefail
 
 ARCHIVE_PATH="${1:?usage: package-unsigned-ipa.sh path/to/App.xcarchive [output-dir]}"
 OUTPUT_DIR="${2:-dist}"
-IPA_NAME="Beixiaoguo-iOS-15.0-v1.0.0.ipa"
 APP_PATH="$ARCHIVE_PATH/Products/Applications/Beixiaoguo.app"
 
 [[ -d "$APP_PATH" ]] || { echo "Missing device app in archive: $APP_PATH" >&2; exit 1; }
@@ -19,6 +18,8 @@ BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO")
 DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$INFO")
 MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO")
 EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$INFO")
+APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")
+IPA_NAME="Beixiaoguo-iOS-15.0-v${APP_VERSION}.ipa"
 
 [[ "$BUNDLE_ID" == "com.xiaobei206.beixiaoguo" ]] || { echo "Wrong bundle id: $BUNDLE_ID"; exit 1; }
 [[ "$DISPLAY_NAME" == "贝小果" ]] || { echo "Wrong display name: $DISPLAY_NAME"; exit 1; }
