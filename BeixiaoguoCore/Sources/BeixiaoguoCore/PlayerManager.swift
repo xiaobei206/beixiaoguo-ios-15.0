@@ -429,7 +429,7 @@ public final class PlayerManager: ObservableObject {
         let depth = max(1, labConfig.resourceDepth)
         let firstWanted = currentIndex + 1
         let endWanted = min(episodeList.count, firstWanted + depth)
-        for index in prefetchLoaders.keys where index < firstWanted || index >= endWanted {
+        for index in Array(prefetchLoaders.keys) where index < firstWanted || index >= endWanted {
             prefetchLoaders.removeValue(forKey: index)?.invalidate()
             prefetchedStreamURLs[index] = nil
             prefetchedResults[index] = nil
@@ -481,7 +481,7 @@ public final class PlayerManager: ObservableObject {
 
                         var sources = [url]
                         if let backup = URL(string: stream.backupUrl),
-                           (backup.scheme == "https" || backup.scheme == "http),
+                           (backup.scheme == "https" || backup.scheme == "http"),
                            backup != url {
                             sources.append(backup)
                         }
