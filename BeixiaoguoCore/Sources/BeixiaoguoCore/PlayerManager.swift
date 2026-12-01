@@ -57,6 +57,8 @@ public final class PlayerManager: ObservableObject {
     init(client: OpenhongguoClient?) {
         self.client = client
         avPlayer.automaticallyWaitsToMinimizeStalling = true
+        avPlayer.allowsExternalPlayback = true
+        avPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
     }
 
     public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
