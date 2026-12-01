@@ -145,7 +145,7 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
                     outcome = .success((total, layout, i, head))
                     break
                 } catch {
-                    debugLog("stream: \(source.host() ?? ""): \(error)")
+                    debugLog("stream: \(source.host ?? ""): \(error)")
                     outcome = .failure(error)
                 }
             }
