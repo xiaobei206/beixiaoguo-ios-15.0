@@ -1,0 +1,120 @@
+name: iOS 15.0 build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beixiaoguo-ios15-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: macos-15
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inspect toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate icon and Xcode project
+        run: |
+          swift scripts/make-app-icon.swift
+          xcodegen generate
+
+      - name: Enforce iOS 15.0 target and API baseline
+        run: |
+          chmod +x scripts/check-ios15.sh scripts/package-unsigned-ipa.sh
+          ./scripts/check-ios15.sh
+          set -o pipefail
+          xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo -showBuildSettings -json \
+            | python3 scripts/check-xcode-settings.py
+
+      - name: Resolve SDK v1.0.0 and verify SwiftPM checksum
+        run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
+
+      - name: Unit tests and real anonymous SDK smoke test
+        env:
+          OPENHONGGUO_ONLINE_TESTS: "1"
+        run: swift test --package-path BeixiaoguoCore
+
+      - name: Build iOS Simulator product
+        run: |
+          xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/SimulatorDerivedData" \
+            CODE_SIGNING_ALLOWED=NO build
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/SimulatorDerivedData/Build/Products/Release-iphonesimulator/Beixiaoguo.app" \
+            dist/Beixiaoguo-iOS-Simulator-v1.0.0.app.zip
+
+      - name: Archive iOS device product
+        run: |
+          xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Beixiaoguo.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' archive
+
+      - name: Package and verify standard SideStore IPA
+        run: |
+          ./scripts/package-unsigned-ipa.sh "$RUNNER_TEMP/Beixiaoguo.xcarchive" dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/Beixiaoguo.xcarchive" \
+            dist/Beixiaoguo-iOS-15.0-v1.0.0.xcarchive.zip
+          cp docs/BUILD-AND-INSTALL.md dist/INSTALL.md
+          cp README.md dist/RELEASE-NOTES.md
+          (cd dist && shasum -a 256 \
+            Beixiaoguo-iOS-15.0-v1.0.0.ipa \
+            Beixiaoguo-iOS-15.0-v1.0.0.xcarchive.zip \
+            Beixiaoguo-iOS-Simulator-v1.0.0.app.zip \
+            IPA-STATUS.txt INSTALL.md RELEASE-NOTES.md > SHA256SUMS.txt)
+          cat dist/IPA-STATUS.txt
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beixiaoguo-ios-16.1-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'publish-release')
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: beixiaoguo-ios-16.1-release
+          path: dist
+      - name: Publish formal GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(tr -d '[:space:]' < .release-version)"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping duplicate publication."
+            exit 0
+          fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "贝小果 iOS $TAG（最低 iOS 15.0）" \
+            --notes "独立 iOS 15.0 首发版本。IPA 来自 iOS device Xcode Archive，ZIP/Payload、Bundle ID、显示名称、MinimumOSVersion 和 arm64 已由 CI 校验。当前包未由云端 Apple 证书签名，SideStore 需用用户自己的 Apple Account 重签。CI 结果不代表已在用户 iPhone 实机安装或播放验证。"
