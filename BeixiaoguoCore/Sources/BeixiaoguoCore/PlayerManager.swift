@@ -55,16 +55,6 @@ public final class PlayerManager: ObservableObject {
         avPlayer.automaticallyWaitsToMinimizeStalling = true
     }
 
-    public var position: Double {
-        let seconds = avPlayer.currentTime().seconds
-        return seconds.isFinite ? max(0, seconds) : 0
-    }
-
-    public var duration: Double {
-        let seconds = avPlayer.currentItem?.duration.seconds ?? 0
-        return seconds.isFinite ? max(0, seconds) : 0
-    }
-
     public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
         guard episodes.indices.contains(index), episodes[index].playable else {
             errorMessage = "这一集暂时不可播放"
