@@ -1,168 +1,239 @@
 import SwiftUI
 import BeixiaoguoCore
 
+/// Compact, Android-style local-TV chooser presented as a card over the player.
 struct TVHandoffView: View {
     @EnvironmentObject private var player: PlayerManager
-    @Environment(\.presentationMode) private var presentationMode
     @StateObject private var manager = TVHandoffManager()
     @State private var sendingID: String?
     @State private var resultMessage: String?
     @State private var resultAccepted = false
+    @State private var scanning = false
+    @State private var searchTask: Task<Void, Never>?
+
+    let onDismiss: () -> Void
 
     var body: some View {
-        NavigationView {
+        GeometryReader { geometry in
             ZStack {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    if let resultMessage {
-                        HStack(spacing: 9) {
-                            Image(systemName: resultAccepted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .foregroundColor(resultAccepted ? .green : .orange)
-                            Text(resultMessage).font(.footnote).foregroundColor(.primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(12)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.bottom, 10)
-                    }
+                Color.black.opacity(0.62).ignoresSafeArea()
+                    .onTapGesture { if sendingID == nil { onDismiss() } }
 
-                    if let error = manager.errorMessage {
-                        InlineError(message: error).padding(.bottom, 10)
-                    }
-
-                    if manager.devices.isEmpty {
-                        emptyState
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 10) {
-                                ForEach(manager.devices) { device in
-                                    deviceRow(device)
-                                }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
+                card
+                    .frame(maxWidth: 360)
+                    .frame(maxHeight: min(560, max(geometry.size.height - 40, 320)))
+                    .padding(.horizontal, 22)
+                    .shadow(color: .black.opacity(0.38), radius: 26, y: 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationBarHidden(true)
-            .onAppear { manager.startDiscovery() }
-            .onDisappear { manager.stopDiscovery() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationViewStyle(StackNavigationViewStyle())
+        .onAppear { search() }
+        .onDisappear {
+            searchTask?.cancel()
+            manager.stopDiscovery()
+        }
+        .onChange(of: manager.devices.map(\.id)) { ids in
+            if !ids.isEmpty {
+                scanning = false
+                searchTask?.cancel()
+                if resultMessage?.contains("暂时没有发现电视") == true { resultMessage = nil }
+            }
+        }
+        .onChange(of: manager.errorMessage) { value in
+            guard let value = value, !value.isEmpty else { return }
+            scanning = false
+            searchTask?.cancel()
+            resultAccepted = false
+            resultMessage = value
+        }
         .preferredColorScheme(.dark)
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button { presentationMode.wrappedValue.dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.82))
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text("投屏").font(.title2.bold()).foregroundColor(.primary)
-                Text("附近设备").font(.caption).foregroundColor(.secondary)
-            }
-            Spacer()
-            Button { manager.startDiscovery() } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.88))
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.08), in: Circle())
-            }
-            .disabled(manager.isSearching || sendingID != nil)
-        }
-        .padding(.top, 10)
-        .padding(.bottom, 18)
-    }
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 11) {
+                Image(systemName: "tv")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 42, height: 42)
+                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
-    private var emptyState: some View {
-        VStack(spacing: 13) {
-            Spacer()
-            Image(systemName: manager.isSearching ? "dot.radiowaves.left.and.right" : "tv")
-                .font(.system(size: 40, weight: .light))
-                .foregroundColor(.white.opacity(0.56))
-                .frame(width: 90, height: 90)
-                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-            Text(manager.isSearching ? "正在搜索附近设备" : "未发现设备")
-                .font(.headline)
-            if manager.isSearching {
-                ProgressView().tint(.white.opacity(0.8)).padding(.top, 2)
-            } else {
-                Button("重新搜索") { manager.startDiscovery() }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.09), in: Capsule())
-                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("选择电视").font(.title3.bold()).foregroundColor(.primary)
+                    Text("附近的 hongguoTV").font(.caption).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 6)
+                Button { if sendingID == nil { onDismiss() } } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.82))
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .disabled(sendingID != nil)
+                .accessibilityLabel("关闭")
             }
-            Spacer()
+
+            Text("搜索正在运行的 hongguoTV。选择电视后将交接剧集和播放进度。")
+                .font(.subheadline).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let resultMessage = resultMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: resultAccepted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundColor(resultAccepted ? .green : .orange).padding(.top, 1)
+                    Text(resultMessage).font(.footnote).foregroundColor(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
+            }
+
+            if sendingID != nil {
+                HStack(spacing: 11) {
+                    ProgressView().tint(.white)
+                    Text("正在交给电视播放…").font(.subheadline).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if scanning && manager.devices.isEmpty {
+                HStack(spacing: 11) {
+                    ProgressView().tint(.white)
+                    Text("正在搜索局域网电视…").font(.subheadline).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            } else if manager.devices.isEmpty && resultMessage == nil {
+                Text("没有发现电视。请先在电视上打开 hongguoTV，再重新搜索。")
+                    .font(.subheadline).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !manager.devices.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(manager.devices) { device in
+                            deviceRow(device)
+                            if device.id != manager.devices.last?.id {
+                                Divider().overlay(Color.white.opacity(0.07))
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 245)
+            }
+
+            HStack(spacing: 12) {
+                Button { search() } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("重新搜索")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(sendingID != nil || scanning)
+
+                Button { if sendingID == nil { onDismiss() } } label: {
+                    Text("关闭").font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 66).padding(.vertical, 11)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(sendingID != nil)
+            }
+            .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous)
+            .stroke(Color.white.opacity(0.09), lineWidth: 1))
     }
 
     private func deviceRow(_ device: TVDevice) -> some View {
         Button { Task { await send(to: device) } } label: {
-            HStack(spacing: 13) {
+            HStack(spacing: 12) {
                 Image(systemName: "tv")
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundColor(.white.opacity(0.92))
-                    .frame(width: 46, height: 46)
-                    .background(Color.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: 42, height: 42)
+                    .background(Color.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(device.displayName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                    Text(device.detail)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                    Text(device.displayName).font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.primary).lineLimit(1)
+                    Text(device.detail.isEmpty ? "附近的 hongguoTV" : device.detail)
+                        .font(.caption).foregroundColor(.secondary).lineLimit(2)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
                 if sendingID == device.id {
                     ProgressView().tint(.white)
                 } else {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
                 }
             }
-            .padding(12)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .stroke(Color.white.opacity(0.055), lineWidth: 0.75)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(sendingID != nil || player.currentEpisode == nil)
+    }
+
+    private func search() {
+        guard sendingID == nil else { return }
+        searchTask?.cancel()
+        resultMessage = nil
+        resultAccepted = false
+        scanning = true
+        manager.startDiscovery()
+
+        searchTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            guard !Task.isCancelled else { return }
+            if manager.devices.isEmpty && scanning {
+                scanning = false
+                resultMessage = "暂时没有发现电视。请确认 hongguoTV 已打开，并检查手机和电视是否连接同一个 Wi-Fi。"
+                resultAccepted = false
+            }
+        }
     }
 
     @MainActor
     private func send(to device: TVDevice) async {
         guard let seriesID = player.currentSeriesID, let episode = player.currentEpisode else {
             resultAccepted = false
-            resultMessage = "当前没有正在播放的剧集"
+            resultMessage = "请先播放一集，再交给电视"
             return
         }
+
+        searchTask?.cancel()
+        scanning = false
         sendingID = device.id
         resultMessage = nil
+        manager.stopDiscovery()
         defer { sendingID = nil }
+
         do {
             let result = try await manager.send(
-                to: device, seriesID: seriesID, episode: episode.number,
+                to: device,
+                seriesID: seriesID,
+                episode: episode.number,
                 positionMs: Int64(max(0, player.position) * 1000)
             )
             resultAccepted = result.accepted
             resultMessage = result.message
-            if result.accepted { manager.stopDiscovery() }
+            if result.accepted {
+                manager.stopDiscovery()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    onDismiss()
+                }
+            }
         } catch {
             resultAccepted = false
             resultMessage = error.localizedDescription
