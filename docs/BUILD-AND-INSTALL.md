@@ -1,5 +1,9 @@
 # 构建、IPA 与 SideStore
 
+## 当前版本：v1.0.3
+
+本版本包含统一海报布局、全屏与 AirPlay 播放入口、媒体时间同步弹幕动画，以及 Android 风格的局域网电视选择卡片。
+
 ## 固定目标
 
 - 最低部署版本：**iOS 15.0**
@@ -41,7 +45,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.0.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.3.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 
