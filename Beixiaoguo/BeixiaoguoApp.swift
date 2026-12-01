@@ -9,11 +9,9 @@ struct BeixiaoguoApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        URLCache.shared = URLCache(
-            memoryCapacity: 80 * 1024 * 1024,
-            diskCapacity: 512 * 1024 * 1024,
-            diskPath: "BeixiaoguoCovers"
-        )
+        URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024,
+                                   diskCapacity: 256 * 1024 * 1024,
+                                   diskPath: "BeixiaoguoCovers")
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         _model = StateObject(wrappedValue: AppModel())
     }

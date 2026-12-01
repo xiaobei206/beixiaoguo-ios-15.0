@@ -6,6 +6,10 @@
   <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
   <key>UIBackgroundModes</key><array><string>audio</string></array>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>用于搜索同一局域网内运行 hongguoTV 的电视，并将当前剧集、集数和播放进度交接给电视。</string>
+  <key>NSBonjourServices</key>
+  <array><string>_hongguotv._tcp</string></array>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
