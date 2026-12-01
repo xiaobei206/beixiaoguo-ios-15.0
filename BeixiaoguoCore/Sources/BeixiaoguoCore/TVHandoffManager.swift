@@ -168,9 +168,9 @@ public final class TVHandoffManager: ObservableObject {
         }
     }
 
-    private static func txtValue(_ result: NWBrowser.Result, key: String) -> String {
-        guard case let .bonjour(metadata) = result.metadata,
-              case let .string(value)? = metadata.txtRecord.getEntry(for: key) else { return "" }
+    private nonisolated static func txtValue(_ result: NWBrowser.Result, key: String) -> String {
+        guard case let .bonjour(txtRecord) = result.metadata,
+              case let .string(value)? = txtRecord.getEntry(for: key) else { return "" }
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
