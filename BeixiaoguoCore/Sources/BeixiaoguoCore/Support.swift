@@ -10,6 +10,9 @@ public typealias Episode = Openhongguo.Episode
 public typealias Album = Openhongguo.Album
 public typealias NewRelease = Openhongguo.NewRelease
 public typealias RankItem = Openhongguo.RankItem
+public typealias RankContent = Openhongguo.RankContent
+public typealias RankBoard = Openhongguo.RankBoard
+public typealias Danmaku = Openhongguo.Danmaku
 public typealias HotSearch = Openhongguo.HotSearch
 
 struct AppError: Error, LocalizedError {

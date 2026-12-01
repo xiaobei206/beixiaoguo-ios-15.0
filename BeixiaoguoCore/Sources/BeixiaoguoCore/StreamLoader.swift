@@ -184,18 +184,20 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
     /// Reads the file's first `bytes` ahead, decrypted, so the episode
     /// starts at once when it plays: what AVFoundation or a device on the
     /// network asks for of them is served from memory.
-    public func preload(_ bytes: Int64) {
+    public func preload(_ bytes: Int64, completion: ((Int) -> Void)? = nil) {
         queue.async { [self] in
-            guard !invalidated, !preloading else { return }
+            guard !invalidated, !preloading else { completion?(prefix.count); return }
             preloading = true
             withFile(soft: true) { [self] result in
                 guard case .success(let size) = result, !invalidated else {
                     preloading = false
+                    completion?(prefix.count)
                     return
                 }
                 let from = Int64(prefix.count), to = min(size, bytes)
                 guard from < to else {
                     preloading = false
+                    completion?(prefix.count)
                     return
                 }
                 let source = sources[good]
@@ -203,14 +205,24 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
                     let got = try? await fetch(source, from, to - 1).0
                     queue.async { [self] in
                         preloading = false
-                        guard let got, !invalidated, Int64(prefix.count) == from else { return }
-                        var clear = Data(got)
-                        file?.layout?.decrypt(&clear, at: from)
-                        prefix.append(clear)
-                        debugLog("stream: read ahead \(prefix.count) bytes")
+                        if let got, !invalidated, Int64(prefix.count) == from {
+                            var clear = Data(got)
+                            file?.layout?.decrypt(&clear, at: from)
+                            prefix.append(clear)
+                            debugLog("stream: read ahead \\(prefix.count) bytes")
+                        }
+                        completion?(prefix.count)
                     }
                 }
             }
+        }
+    }
+
+    /// Release speculative media bytes but retain the small initial header.
+    public func releasePreload() {
+        queue.async { [self] in
+            let keep = min(prefix.count, 64 * 1024)
+            if prefix.count > keep { prefix = Data(prefix.prefix(keep)) }
         }
     }
 
