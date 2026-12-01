@@ -137,7 +137,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
     func updateUIView(_ view: DanmakuDrawingView, context: Context) {
         view.update(
             player: player.avPlayer,
-            comments: player.danmaku,
+            comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
             generation: player.danmakuGeneration,
             revision: player.danmakuRevision,
             enabled: player.showDanmaku
@@ -370,7 +370,7 @@ private final class DanmakuDrawingView: UIView {
 
 private extension CGFloat {
     func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
-        min(max(self, range.lowerBound), range.upperBound)
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }
 
