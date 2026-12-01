@@ -1,0 +1,73 @@
+import Foundation
+import Openhongguo
+
+
+// Public SDK model surface for the UI layer. The app imports only
+// BeixiaoguoCore; SDK details remain behind this adapter module.
+public typealias SeriesSummary = Openhongguo.SeriesSummary
+public typealias Series = Openhongguo.Series
+public typealias Episode = Openhongguo.Episode
+public typealias Album = Openhongguo.Album
+public typealias NewRelease = Openhongguo.NewRelease
+public typealias RankItem = Openhongguo.RankItem
+public typealias HotSearch = Openhongguo.HotSearch
+
+struct AppError: Error, LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+    NSLog("[贝小果] %@", message())
+    #endif
+}
+
+public func decodeHexKey(_ hex: String) throws -> [UInt8] {
+    let value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard value.count > 0, value.count.isMultiple(of: 2) else {
+        throw AppError("播放密钥格式无效")
+    }
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(value.count / 2)
+    var index = value.startIndex
+    while index < value.endIndex {
+        let next = value.index(index, offsetBy: 2)
+        guard let byte = UInt8(value[index..<next], radix: 16) else {
+            throw AppError("播放密钥不是有效的十六进制")
+        }
+        bytes.append(byte)
+        index = next
+    }
+    guard [16, 24, 32].contains(bytes.count) else {
+        throw AppError("不支持的 AES 密钥长度：\(bytes.count) 字节")
+    }
+    return bytes
+}
+
+/// AVPlayer supports HLS and progressive MP4, not MPEG-DASH manifests.
+/// Qualify the SDK type to avoid Foundation.NSStream name ambiguity.
+public func selectPreferredStream(
+    _ streams: [Openhongguo.Stream],
+    preferredDefinition: String? = nil
+) -> Openhongguo.Stream? {
+    let candidates = streams.filter {
+        !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.dash
+    }
+    if let preferredDefinition,
+       let match = candidates.first(where: { $0.definition == preferredDefinition }) {
+        return match
+    }
+    return candidates.max {
+        let a = streamLines($0), b = streamLines($1)
+        return a == b ? $0.bitrate < $1.bitrate : a < b
+    }
+}
+
+private func streamLines(_ stream: Openhongguo.Stream) -> Int {
+    let number = Int(stream.definition.prefix(while: { $0.isNumber })) ?? 0
+    if number > 0 { return number }
+    let shortSide = min(stream.width, stream.height)
+    return shortSide > 0 ? shortSide : max(stream.width, stream.height)
+}
