@@ -26,8 +26,8 @@ python3 - "$MIN_OS" <<'PY'
 import sys
 parts = tuple(int(part) for part in sys.argv[1].split("."))
 parts = parts + (0,) * (3 - len(parts))
-if parts > (16, 1, 0):
-    raise SystemExit(f"MinimumOSVersion {sys.argv[1]} is not exactly 15.0")
+if parts != (15, 0, 0):
+    raise SystemExit(f"MinimumOSVersion {sys.argv[1]} must be exactly 15.0")
 PY
 [[ -f "$TMP/Payload/Beixiaoguo.app/$EXECUTABLE" ]] || { echo "Missing executable $EXECUTABLE"; exit 1; }
 ARCHS=$(lipo -archs "$TMP/Payload/Beixiaoguo.app/$EXECUTABLE")
