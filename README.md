@@ -1,0 +1,34 @@
+# 贝小果 iOS 15.0
+
+独立维护的原生 SwiftUI iPhone / iPad 客户端，最低部署版本为 **iOS 15.0**，因此覆盖 iOS 15.6 与 iOS 16.1。此仓库以已发布的 [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1) 为功能与代码迁移基线，向下兼容，不从零重写业务逻辑。
+
+## 已移植功能
+
+- 五个底部入口：推荐、排行榜、新剧、我的、搜索。
+- Combine 状态管理（`ObservableObject` / `@StateObject`），使用 iOS 15 可用的 `NavigationView`，不依赖 iOS 16 的 `NavigationStack`。
+- 自有 [openhongguo v1.0.0](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.0) 匿名 SDK，SwiftPM 精确版本依赖，无需登录。
+- 推荐、热搜建议、排行榜、新剧、搜索、剧集详情、多季与分集列表。
+- 本地收藏、观看历史、播放进度保存与恢复。
+- AVPlayer 播放 progressive MP4 / HLS；倍速、可用画质切换、上一集、下一集、自动下一集及系统播放器控制。
+- progressive MP4 使用 AVAssetResourceLoader 处理 HTTP Range；CENC AES-CTR 解密支持整文件、分片、子样本和 saio 布局。
+- 本地匿名设备档案、JSON 持久化、图片 URLCache、系统深浅色、诊断信息复制。
+- CI 生成应用图标，构建 iOS Simulator 和 iOS device Archive，并打包、检查标准未签名 IPA。
+
+## iOS 15 兼容策略
+
+本项目明确以 **iOS 15.0** 为 Deployment Target，因此可运行于 iOS 15.6 和 iOS 16.1。界面避免使用 iOS 16+ 的 `NavigationStack`、`LabeledContent` 等 API；共享业务层使用 Combine 与系统播放器 API。底层 openhongguo Swift Package 的最低 iOS 版本为 13，本 App 的最低版本由 App/Core 自身设为 iOS 15.0。
+
+## 构建与安装
+
+参阅 [构建、IPA 与 SideStore 安装说明](docs/BUILD-AND-INSTALL.md)。GitHub Actions 在 macOS runner 上执行静态兼容性检查、SDK 依赖解析、Swift 单元测试（包括真实匿名 SDK smoke test）、模拟器构建、设备 Archive 和 IPA 结构检查。
+
+云端构建没有你的 Apple Account、签名证书或设备配对材料，因此 Release IPA **不包含 Apple 开发者签名**。将 IPA 导入 SideStore 后，由 SideStore 使用你自己的 Apple Account 重新签名。CI 成功不代表已经在 iOS 15.6 / iOS 16.1 真机上完成安装、播放和系统画中画验证。
+
+## 许可与参考来源
+
+- [openhongguo v1.0.0](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.0)：自有匿名 SDK，Apache License 2.0，精确锁定版本；不跟随上游 main。
+- [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1)：本次兼容迁移基线，保留已验证的产品功能、Range/CENC 实现和测试。
+- [beixiaoguo-ios](https://github.com/xiaobei206/beixiaoguo-ios) 与 [kaixinguo-android](https://github.com/xiaobei206/kaixinguo-android)：分别用于参考上游 iOS 媒体实现及 Android 产品能力，不将现代版 iOS UI 架构直接移植进 iOS 15。
+- CENC 与 progressive MP4 Range loader 保留 MIT 版权及许可文本；SDK 许可文本随应用资源保留。
+
+播放器不支持 DASH manifest；需要登录的内容仍受服务端匿名权限限制。弹幕、AirPlay 专用转发服务器和 Android 完整诊断面板不属于本次已发布基线功能。
