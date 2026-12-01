@@ -523,6 +523,12 @@ private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unch
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Outcome, Error>) in
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 self.continuation = continuation
                 let configuration = URLSessionConfiguration.ephemeral
                 configuration.timeoutIntervalForRequest = 20
@@ -536,6 +542,7 @@ private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unch
                 request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
                 let dataTask = session?.dataTask(with: request)
                 task = dataTask
+                lock.unlock()
                 dataTask?.resume()
             }
         } onCancel: {
