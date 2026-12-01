@@ -87,7 +87,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: beixiaoguo-ios-16.1-release
+          name: beixiaoguo-ios-15.0-release
           path: dist/*
           if-no-files-found: error
           retention-days: 14
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: beixiaoguo-ios-16.1-release
+          name: beixiaoguo-ios-15.0-release
           path: dist
       - name: Publish formal GitHub Release
         env:
