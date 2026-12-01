@@ -5,73 +5,149 @@ struct SearchView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query: String
     @State private var results: [SeriesSummary] = []
+    @State private var cursor = ""
+    @State private var hasMore = false
     @State private var loading = false
     @State private var errorMessage: String?
+    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
-    init(initialQuery: String = "") {
-        _query = State(initialValue: initialQuery)
-    }
+    init(initialQuery: String = "") { _query = State(initialValue: initialQuery) }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                 TextField("搜索短剧名称", text: $query)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit { Task { await runSearch() } }
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                    .onSubmit { Task { await runSearch(reset: true) } }
                 if !query.isEmpty {
                     Button {
-                        query = ""
-                        results = []
-                        errorMessage = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
-                    }
+                        query = ""; results = []; cursor = ""; hasMore = false; errorMessage = nil
+                    } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
                 }
-                Button("搜索") { Task { await runSearch() } }
-                    .font(.system(size: 17, weight: .semibold))
+                Button("搜索") { Task { await runSearch(reset: true) } }
+                    .font(.system(size: 16, weight: .semibold))
                     .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(12)
-            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-            .padding()
+            .padding(12).background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 15).padding(.vertical, 10)
 
-            if let errorMessage { InlineError(message: errorMessage).padding(.horizontal) }
-            if loading {
-                ProgressView("正在搜索…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if results.isEmpty {
-                EmptyState(title: "搜索你想看的短剧", detail: "输入剧名，或使用首页的热搜推荐")
-                    .frame(maxHeight: .infinity)
-            } else {
-                List(results, id: \.id) { item in
-                    NavigationLink(destination: SeriesDetailView(seriesID: item.id)) {
-                        CoverRow(
-                            coverURL: item.coverUrl, title: item.title,
-                            subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category
-                        )
+            if let errorMessage { InlineError(message: errorMessage).padding(.horizontal, 15).padding(.bottom, 8) }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if results.isEmpty && !loading {
+                        if !model.suggestions.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("搜索联想").font(.headline)
+                                FlowChips(items: model.suggestions) { text in
+                                    query = text; Task { await runSearch(reset: true) }
+                                }
+                            }
+                        }
+                        if let hot = model.hotSearch {
+                            if !hot.guesses.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("猜你想搜").font(.headline)
+                                    FlowChips(items: hot.guesses.prefix(15).map(\.title)) { text in
+                                        query = text; Task { await runSearch(reset: true) }
+                                    }
+                                }
+                            }
+                            ForEach(Array(hot.boards.enumerated()), id: \.offset) { _, board in
+                                VStack(alignment: .leading, spacing: 9) {
+                                    HStack { Text(board.name).font(.headline); Spacer(); Image(systemName: "flame.fill").foregroundColor(.orange) }
+                                    ForEach(Array(board.items.prefix(8).enumerated()), id: \.offset) { index, item in
+                                        Button {
+                                            query = item.title; Task { await runSearch(reset: true) }
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Text("\(index + 1)").font(.system(size: 14, weight: .bold, design: .rounded))
+                                                    .foregroundColor(index < 3 ? .orange : .secondary).frame(width: 22)
+                                                Text(item.title).font(.subheadline).foregroundColor(.primary).lineLimit(1)
+                                                Spacer()
+                                                Text(item.heat).font(.caption2).foregroundColor(.secondary)
+                                            }
+                                            .padding(.vertical, 5)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        if model.suggestions.isEmpty && model.hotSearch == nil {
+                            EmptyState(title: "搜索你想看的短剧", detail: "输入剧名，或等待热搜推荐加载")
+                        }
+                    } else if !results.isEmpty {
+                        HStack {
+                            Text("搜索结果").font(.headline)
+                            Spacer()
+                            Text("\(results.count) 部").font(.caption).foregroundColor(.secondary)
+                        }
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
+                                SeriesCard(seriesID: item.id, title: item.title, coverURL: item.coverUrl,
+                                           subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category)
+                                    .onAppear {
+                                        if index >= results.count - 5 && hasMore && !loading {
+                                            Task { await runSearch(reset: false) }
+                                        }
+                                    }
+                            }
+                        }
                     }
+                    if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 18) }
                 }
-                .listStyle(.plain)
+                .padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 26)
             }
         }
-        .navigationTitle("搜索")
-        .navigationBarTitleDisplayMode(.inline)
         .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
+        .task {
+            await model.loadHotSearch()
+            if !query.isEmpty { await runSearch(reset: true) }
+        }
+        .onChange(of: query) { value in
+            Task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if value == query { await model.loadSuggestions(value) }
+            }
+        }
     }
 
     @MainActor
-    private func runSearch() async {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return }
-        loading = true
-        errorMessage = nil
+    private func runSearch(reset: Bool) async {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty, !loading else { return }
+        if reset { results = []; cursor = ""; hasMore = false }
+        loading = true; errorMessage = nil
         defer { loading = false }
         do {
-            results = try await model.search(normalized)
-        } catch {
-            errorMessage = error.localizedDescription
+            let page = try await model.searchPage(keyword, cursor: cursor)
+            if reset { results = page.items }
+            else {
+                let known = Set(results.map(\.id))
+                results.append(contentsOf: page.items.filter { !known.contains($0.id) })
+            }
+            cursor = page.cursor
+            hasMore = page.hasMore && !page.cursor.isEmpty
+        } catch { errorMessage = error.localizedDescription }
+    }
+}
+
+private struct FlowChips: View {
+    let items: [String]
+    let onSelect: (String) -> Void
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), alignment: .leading)], alignment: .leading, spacing: 8) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                Button { onSelect(item) } label: {
+                    Text(item).font(.subheadline).lineLimit(1).foregroundColor(.primary)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.secondary.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }

@@ -9,59 +9,68 @@ struct SeriesDetailView: View {
     @State private var album: Album?
     @State private var loading = true
     @State private var errorMessage: String?
+    private let episodeColumns = [GridItem(.adaptive(minimum: 58), spacing: 9)]
 
     var body: some View {
         ScrollView {
             if let series {
-                VStack(alignment: .leading, spacing: 18) {
-                    AsyncImage(url: URL(string: series.coverUrl)) { phase in
-                        if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
-                        } else {
-                            RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.15))
-                                .overlay(Image(systemName: "play.rectangle.fill").font(.largeTitle).foregroundColor(.secondary))
+                VStack(alignment: .leading, spacing: 17) {
+                    HStack(spacing: 15) {
+                        CoverImage(url: series.coverUrl).frame(width: 118, height: 158).clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(series.title).font(.title3.bold()).lineLimit(3)
+                            Text(series.rightText.isEmpty ? "\(series.episodeCount) 集" : series.rightText)
+                                .font(.subheadline).foregroundColor(.secondary)
+                            if !series.category.isEmpty { Text(series.category).font(.caption).foregroundColor(.secondary) }
+                            Spacer(minLength: 0)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 245)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .padding(.vertical, 6)
 
-                    HStack(alignment: .top) {
+                    HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(series.title).font(.title2.bold())
+                            Text(series.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                             Text([series.rightText, series.author, series.category].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.caption).foregroundColor(.secondary)
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         Button {
-                            model.toggleFavorite(LibraryItem(
-                                seriesID: series.id, title: series.title,
-                                coverURL: series.coverUrl, subtitle: series.rightText
-                            ))
+                            model.toggleFavorite(LibraryItem(seriesID: series.id, title: series.title,
+                                                              coverURL: series.coverUrl, subtitle: series.rightText))
                         } label: {
                             Image(systemName: model.isFavorite(series.id) ? "star.fill" : "star")
-                                .font(.title3).padding(10)
-                                .background(Color.secondary.opacity(0.12), in: Circle())
+                                .font(.title3).foregroundColor(model.isFavorite(series.id) ? .orange : .primary)
+                                .padding(11).background(Color.secondary.opacity(0.12), in: Circle())
                         }
-                        .accessibilityLabel(model.isFavorite(series.id) ? "取消收藏" : "收藏")
                     }
 
                     if !series.description.isEmpty {
-                        Text(series.description).font(.body).foregroundColor(.secondary)
+                        Text(series.description).font(.subheadline).lineSpacing(4).foregroundColor(.secondary).lineLimit(5)
                     }
 
                     if let album, !album.seasons.isEmpty {
-                        VStack(alignment: .leading, spacing: 9) {
-                            Text("季").font(.headline)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("剧集系列").font(.headline)
+                                Spacer()
+                                Text("\(album.seasons.count) 季").font(.caption).foregroundColor(.secondary)
+                            }
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack {
-                                    ForEach(album.seasons, id: \.seriesId) { season in
-                                        NavigationLink(destination: SeriesDetailView(seriesID: season.seriesId)) {
-                                            Text(season.title.isEmpty ? "第\(season.index)季" : season.title)
-                                                .font(.subheadline.weight(.medium))
-                                                .padding(.horizontal, 13).padding(.vertical, 9)
-                                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                HStack(spacing: 9) {
+                                    ForEach(album.seasons.sorted(by: { $0.index < $1.index }), id: \.seriesId) { season in
+                                        if season.seriesId == seriesID {
+                                            Text("第\(season.index)季").font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                                .background(Color(red: 0.20, green: 0.47, blue: 0.25), in: Capsule())
+                                        } else {
+                                            NavigationLink(destination: SeriesDetailView(seriesID: season.seriesId)) {
+                                                Text("第\(season.index)季").font(.subheadline.weight(.medium)).foregroundColor(.primary)
+                                                    .padding(.horizontal, 16).padding(.vertical, 9)
+                                                    .background(Color.secondary.opacity(0.11), in: Capsule())
+                                            }
+                                            .buttonStyle(.plain)
                                         }
                                     }
                                 }
@@ -70,7 +79,7 @@ struct SeriesDetailView: View {
                     }
 
                     HStack {
-                        Text("分集").font(.headline)
+                        Text("选集").font(.headline)
                         Spacer()
                         Text("\(episodes.count) 集").font(.caption).foregroundColor(.secondary)
                     }
@@ -78,55 +87,45 @@ struct SeriesDetailView: View {
                     if episodes.isEmpty {
                         EmptyState(title: "暂无分集", detail: "服务端可能尚未公开分集")
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 9)], spacing: 9) {
+                        LazyVGrid(columns: episodeColumns, spacing: 9) {
                             ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
                                 Button {
                                     let resume = model.history.first {
                                         $0.seriesID == series.id && $0.episodeID == episode.id
                                     }?.position ?? 0
-                                    Task {
-                                        await model.player.play(
-                                            series: series, episodes: episodes,
-                                            at: index, resumeAt: resume
-                                        )
-                                    }
+                                    Task { await model.player.play(series: series, episodes: episodes, at: index, resumeAt: resume) }
                                 } label: {
-                                    VStack(spacing: 4) {
-                                        Text("\(episode.number)")
-                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        Text(episode.isNew ? "更新" : (episode.playable ? "播放" : "不可播"))
-                                            .font(.caption2)
+                                    ZStack(alignment: .topTrailing) {
+                                        Text("\(episode.number)").font(.system(size: 16, weight: .semibold, design: .rounded))
+                                            .foregroundColor(episode.playable ? .primary : .secondary)
+                                            .frame(maxWidth: .infinity, minHeight: 45)
+                                            .background(Color.secondary.opacity(episode.playable ? 0.10 : 0.045),
+                                                        in: RoundedRectangle(cornerRadius: 9))
+                                        if episode.isNew { Circle().fill(Color.green).frame(width: 6, height: 6).padding(6) }
                                     }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 11)
-                                    .background(Color.secondary.opacity(episode.playable ? 0.10 : 0.05),
-                                                in: RoundedRectangle(cornerRadius: 10))
                                 }
-                                .disabled(!episode.playable)
                                 .buttonStyle(.plain)
+                                .disabled(!episode.playable)
                             }
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 28)
             } else if loading {
-                ProgressView("正在加载详情…").frame(maxWidth: .infinity).padding(.top, 80)
+                ProgressView("正在加载详情…").frame(maxWidth: .infinity).padding(.top, 90)
             } else {
-                EmptyState(title: "详情加载失败", detail: errorMessage ?? "请返回后重试")
-                    .padding(.horizontal)
+                EmptyState(title: "详情加载失败", detail: errorMessage ?? "请返回后重试").padding(.horizontal, 15)
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(series?.title ?? "剧集详情")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(series?.title ?? "剧集详情").navigationBarTitleDisplayMode(.inline)
         .task(id: seriesID) { await loadDetail() }
         .refreshable { await loadDetail() }
     }
 
     @MainActor
     private func loadDetail() async {
-        loading = true
-        errorMessage = nil
+        loading = true; errorMessage = nil
         defer { loading = false }
         do {
             async let seriesRequest = model.fetchSeries(seriesID)
@@ -134,11 +133,9 @@ struct SeriesDetailView: View {
             let (loadedSeries, loadedEpisodes) = try await (seriesRequest, episodeRequest)
             series = loadedSeries
             episodes = loadedEpisodes
-            if loadedSeries.isMultiSeason {
+            if loadedSeries.isMultiSeason || !loadedSeries.relatedAlbumId.isEmpty {
                 album = try? await model.fetchSeasons(seriesID)
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+            } else { album = nil }
+        } catch { errorMessage = error.localizedDescription }
     }
 }

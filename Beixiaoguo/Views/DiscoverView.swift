@@ -3,15 +3,11 @@ import BeixiaoguoCore
 
 struct DiscoverView: View {
     @EnvironmentObject private var model: AppModel
-    private let columns = [
-        GridItem(.flexible(), spacing: 13),
-        GridItem(.flexible(), spacing: 13),
-        GridItem(.flexible(), spacing: 13)
-    ]
+    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("贝小果").font(.largeTitle.bold())
@@ -19,45 +15,52 @@ struct DiscoverView: View {
                     }
                     Spacer()
                     NavigationLink(destination: SearchView()) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 18, weight: .semibold))
-                            .padding(12)
-                            .background(Color.secondary.opacity(0.12), in: Circle())
+                        Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
+                            .padding(12).background(Color.secondary.opacity(0.12), in: Circle())
                     }
                 }
-                .padding(.vertical, 5)
-
+                .padding(.top, 8)
                 if let error = model.lastError { InlineError(message: error) }
-
                 if !model.recommendations.isEmpty {
+                    HStack {
+                        Text("为你推荐").font(.headline)
+                        Spacer()
+                        Text("\(model.recommendations.count) 部").font(.caption).foregroundColor(.secondary)
+                    }
                     LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(model.recommendations, id: \.id) { item in
+                        ForEach(Array(model.recommendations.enumerated()), id: \.element.id) { index, item in
                             SeriesCard(
                                 seriesID: item.id, title: item.title, coverURL: item.coverUrl,
                                 subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category
                             )
+                            .onAppear {
+                                if index >= model.recommendations.count - 6 {
+                                    Task { await model.loadMoreHome() }
+                                }
+                            }
                         }
                     }
                 } else if model.isLoadingHome {
-                    ProgressView("正在加载推荐…").frame(maxWidth: .infinity).padding(.vertical, 60)
+                    ProgressView("正在加载推荐…").frame(maxWidth: .infinity).padding(.vertical, 56)
                 } else {
                     EmptyState(title: "暂时没有推荐内容", detail: "下拉刷新，或检查网络连接")
                 }
-
+                if model.isLoadingHome && !model.recommendations.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+                } else if !model.recommendationHasMore && !model.recommendations.isEmpty {
+                    Text("已经看到全部推荐").font(.caption).foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                }
                 if let hot = model.hotSearch, !hot.guesses.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("猜你想搜").font(.headline)
-                            Spacer()
-                            Image(systemName: "flame.fill").foregroundColor(.orange)
-                        }
+                    VStack(alignment: .leading, spacing: 11) {
+                        HStack { Text("猜你想搜").font(.headline); Spacer(); Image(systemName: "flame.fill").foregroundColor(.orange) }
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack {
-                                ForEach(Array(hot.guesses.prefix(12).enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 8) {
+                                ForEach(Array(hot.guesses.prefix(16).enumerated()), id: \.offset) { _, item in
                                     NavigationLink(destination: SearchView(initialQuery: item.title)) {
-                                        Text(item.title).font(.subheadline)
-                                            .padding(.horizontal, 12).padding(.vertical, 8)
-                                            .background(Color.secondary.opacity(0.1), in: Capsule())
+                                        Text(item.title).font(.subheadline).lineLimit(1)
+                                            .padding(.horizontal, 13).padding(.vertical, 8)
+                                            .background(Color.secondary.opacity(0.10), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -66,11 +69,10 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .padding(.horizontal, 15)
-            .padding(.top, 8)
+            .padding(.horizontal, 15).padding(.bottom, 24)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("推荐")
+        .navigationTitle("推荐").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadHome(force: true) }
         .task { await model.loadHome() }
     }
