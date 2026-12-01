@@ -74,7 +74,7 @@ struct AboutView: View {
         HStack {
             Text(title).foregroundColor(.white.opacity(0.56))
             Spacer()
-            Text(value).fontWeight(.medium).foregroundColor(.white)
+            Text(value).font(.system(size: 15, weight: .medium)).foregroundColor(.white)
         }
         .font(.subheadline).padding(.vertical, 14)
     }
