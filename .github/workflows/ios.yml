@@ -114,10 +114,15 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
+          NOTES="v1.0.2 修复：统一水晶苹果品牌图标与我的页标识；将弹幕改为按视频时间同步的低亮度四泳道绘制，减少卡顿；精简自有协议投屏界面；倍速补齐 3×/4×/5×。IPA 来自 iOS device Xcode Archive，Bundle ID、最低系统版本和 arm64 由 CI 校验。云端未使用 Apple 开发者证书签名；CI 成功不代表已在用户 iPhone 实机安装和播放验收。"
+          TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping duplicate publication."
-            exit 0
+            echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
+            # Replace same-named assets; do not silently leave a stale IPA after a successful rebuild.
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES"
           fi
-          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
-            --title "贝小果 iOS $TAG（最低 iOS 15.0）" \
-            --notes "v1.0.2 修复：统一水晶苹果品牌图标与我的页标识；将弹幕改为按视频时间同步的低亮度四泳道绘制，减少卡顿；精简自有协议投屏界面；倍速补齐 3×/4×/5×。IPA 来自 iOS device Xcode Archive，Bundle ID、最低系统版本和 arm64 由 CI 校验。云端未使用 Apple 开发者证书签名；CI 成功不代表已在用户 iPhone 实机安装和播放验收。"
