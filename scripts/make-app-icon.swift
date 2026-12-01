@@ -13,21 +13,25 @@ let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 guard digest == expectedSHA256 else {
     fatalError("Brand image checksum mismatch: \(digest)")
 }
-guard let source = NSImage(data: data),
-      let bitmap = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: 1024,
-        pixelsHigh: 1024,
-        bitsPerSample: 8,
-        samplesPerPixel: 3,
-        hasAlpha: false,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-      ),
-      let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
-    fatalError("Could not load shared crystal-apple brand image")
+guard let source = NSImage(contentsOf: sourceURL) else {
+    fatalError("Could not decode shared crystal-apple image at \(sourceURL.path); bytes=\(data.count)")
+}
+guard let bitmap = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: 1024,
+    pixelsHigh: 1024,
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+) else {
+    fatalError("Could not allocate 1024x1024 AppIcon bitmap")
+}
+guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+    fatalError("Could not create AppIcon graphics context")
 }
 
 NSGraphicsContext.saveGraphicsState()
