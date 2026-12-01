@@ -23,7 +23,9 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmEpisodes: [Int] = []
     @Published public private(set) var prewarmedBytes: Int64 = 0
     @Published public var speed: Float = 1.0 {
-        didSet { if avPlayer.rate > 0 { avPlayer.rate = speed } }
+        didSet {
+            if avPlayer.rate > 0 { avPlayer.rate = speed }
+        }
     }
 
     public let avPlayer = AVPlayer()
@@ -38,9 +40,9 @@ public final class PlayerManager: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
-    private var preferredQuality: String?
-    private var statusObservation: NSKeyValueObservation?
+    private var itemStatusObservation: NSKeyValueObservation?
     private var playerStatusObservation: NSKeyValueObservation?
+    private var preferredQuality: String?
     private var generation = 0
     private var danmakuTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
@@ -48,7 +50,7 @@ public final class PlayerManager: ObservableObject {
     private var prefetchedResults: [Int: PlaybackResult] = [:]
     private var prefetchedStreamURLs: [Int: String] = [:]
     private var labConfig = PlaybackLabConfig.preset(.balanced)
-    private let baseHeaderBytes = 64 * 1024
+    private var lastProgressWriteSecond: Double = -Double.infinity
 
     init(client: OpenhongguoClient?) {
         self.client = client
@@ -58,6 +60,7 @@ public final class PlayerManager: ObservableObject {
     public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
         guard episodes.indices.contains(index), episodes[index].playable else {
             errorMessage = "这一集暂时不可播放"
+            onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
             return
         }
         currentSeries = series
@@ -93,9 +96,14 @@ public final class PlayerManager: ObservableObject {
         Task { await loadEpisode(at: currentIndex, resumeAt: position) }
     }
 
-    public func applyPlaybackLab(_ config: PlaybackLabConfig) {
-        labConfig = config.normalized()
-        refreshPrewarmSettings()
+    public func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        avPlayer.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
+    }
+
+    public func togglePlayback() {
+        if avPlayer.rate > 0 { avPlayer.pause() }
+        else { avPlayer.playImmediately(atRate: speed) }
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -111,20 +119,28 @@ public final class PlayerManager: ObservableObject {
         onDiagnostic?("弹幕开关：\(enabled ? "开启" : "关闭")")
     }
 
+    public func applyPlaybackLab(_ config: PlaybackLabConfig) {
+        labConfig = config.normalized()
+        refreshPrewarmSettings()
+    }
+
     public func refreshPrewarmSettings() {
         prewarmTask?.cancel()
         prewarmTask = nil
-        releasePrefetches()
-        guard labConfig.prewarmEnabled else { prewarmStatus = "自动预热已关闭"; return }
+        guard labConfig.prewarmEnabled else {
+            releasePrefetches()
+            prewarmStatus = "自动预热已关闭"
+            return
+        }
         guard currentEpisode != nil, avPlayer.rate > 0 else {
-            prewarmStatus = "参数已保存，等待播放稳定"
+            prewarmStatus = "参数已保存，等待稳定播放"
             return
         }
         schedulePrewarm()
     }
 
     public func handleMemoryWarning() {
-        onDiagnostic?("收到 iOS 内存警告：暂停预热并释放非当前集缓存")
+        onDiagnostic?("iOS 内存警告：取消预热并释放非当前集缓存")
         prewarmTask?.cancel()
         prewarmTask = nil
         releasePrefetches()
@@ -133,12 +149,17 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func saveProgress() {
-        guard let series = currentSeries, let episode = currentEpisode else { return }
+        guard currentSeries != nil, currentEpisode != nil else { return }
         onProgress?(ProgressSnapshot(
-            seriesID: series.id, title: series.title, coverURL: series.coverUrl,
-            episodeID: episode.id, episodeNumber: episode.number,
-            position: position, duration: duration
+            seriesID: currentSeries!.id,
+            title: currentSeries!.title,
+            coverURL: currentSeries!.coverUrl,
+            episodeID: currentEpisode!.id,
+            episodeNumber: currentEpisode!.number,
+            position: position,
+            duration: duration
         ))
+        lastProgressWriteSecond = position
     }
 
     public func dismiss() {
@@ -154,21 +175,24 @@ public final class PlayerManager: ObservableObject {
         activeLoader = nil
         isPresented = false
         isLoading = false
+        isPlaying = false
         currentEpisode = nil
         currentSeries = nil
         episodeList = []
         danmaku = []
         position = 0
         duration = 0
-        isPlaying = false
+        prewarmStatus = "待命"
     }
 
     private func loadEpisode(at index: Int, resumeAt: Double) async {
         guard episodeList.indices.contains(index), let series = currentSeries else { return }
         guard let client else {
             errorMessage = "SDK 未初始化，无法获取播放地址"
+            onDiagnostic?(errorMessage ?? "SDK 未初始化")
             return
         }
+
         generation += 1
         let requestGeneration = generation
         prewarmTask?.cancel()
@@ -176,7 +200,11 @@ public final class PlayerManager: ObservableObject {
         errorMessage = nil
         completionMessage = nil
         if currentEpisode != nil { saveProgress() }
-        onDiagnostic?("播放请求：\(series.id)，第 \(episodeList[index].number) 集")
+        onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episodeList[index].number)")
+
+        defer {
+            if requestGeneration == generation { isLoading = false }
+        }
 
         do {
             let episode = episodeList[index]
@@ -187,6 +215,7 @@ public final class PlayerManager: ObservableObject {
                 result = try await client.resolvePlayback(episode.id)
             }
             guard requestGeneration == generation else { return }
+
             guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
                 throw AppError("服务端没有返回 AVFoundation 可播放的 MP4 / HLS 流")
             }
@@ -206,16 +235,19 @@ public final class PlayerManager: ObservableObject {
                 var key: [UInt8]?
                 if result.playback.protected || stream.protected {
                     guard let contentKey = result.contentKey else {
-                        if let error = result.contentKeyError { throw error }
+                        if let keyError = result.contentKeyError { throw keyError }
                         throw AppError("SDK 未能提供此加密分集的内容密钥")
                     }
                     key = try decodeHexKey(contentKey.key)
                 }
+
                 var sources = [url]
                 if let backup = URL(string: stream.backupUrl),
-                   (backup.scheme == "https" || backup.scheme == "http"), backup != url {
+                   (backup.scheme == "https" || backup.scheme == "http"),
+                   backup != url {
                     sources.append(backup)
                 }
+
                 if let cached = prefetchLoaders[index], prefetchedStreamURLs[index] == stream.url {
                     newLoader = cached
                     prefetchLoaders[index] = nil
@@ -226,7 +258,7 @@ public final class PlayerManager: ObservableObject {
                     prefetchedStreamURLs[index] = nil
                     newLoader = StreamLoader(sources: sources, key: key)
                 }
-                guard let loader = newLoader else { throw AppError("预热资源无法复用") }
+                guard let loader = newLoader else { throw AppError("无法创建媒体加载器") }
                 item = AVPlayerItem(asset: loader.makeAsset())
             }
 
@@ -248,15 +280,18 @@ public final class PlayerManager: ObservableObject {
                 (Int($0.filter(\.isNumber)) ?? 0) > (Int($1.filter(\.isNumber)) ?? 0)
             }
 
-            installObservers(for: item)
             position = max(0, resumeAt)
             duration = 0
+            lastProgressWriteSecond = -Double.infinity
+            installObservers(for: item)
+
             if resumeAt > 0 {
                 await avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
             }
             guard requestGeneration == generation else { return }
+
             avPlayer.playImmediately(atRate: speed)
-            onDiagnostic?("播放资源就绪：\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
+            onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
             saveProgress()
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
             schedulePrewarm()
@@ -265,7 +300,6 @@ public final class PlayerManager: ObservableObject {
             errorMessage = error.localizedDescription
             onDiagnostic?("播放失败：\(error.localizedDescription)")
         }
-        if requestGeneration == generation { isLoading = false }
     }
 
     private func installObservers(for item: AVPlayerItem) {
@@ -277,24 +311,30 @@ public final class PlayerManager: ObservableObject {
                 guard let self else { return }
                 let seconds = time.seconds
                 self.position = seconds.isFinite ? max(0, seconds) : 0
-                let length = item.duration.seconds
-                self.duration = length.isFinite ? max(0, length) : 0
-                self.isPlaying = self.avPlayer.rate > 0
-                self.saveProgress(at: seconds)
+                let secondsDuration = item.duration.seconds
+                self.duration = secondsDuration.isFinite ? max(0, secondsDuration) : 0
+                self.isPlaying = self.avPlayer.timeControlStatus == .playing
+
+                if self.position - self.lastProgressWriteSecond >= 8 {
+                    self.saveProgress(at: self.position)
+                }
             }
         }
 
-        statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+        itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch item.status {
-                case .readyToPlay: self.onDiagnostic?("AVPlayerItem：readyToPlay")
+                case .readyToPlay:
+                    self.onDiagnostic?("AVPlayerItem 状态：readyToPlay")
                 case .failed:
-                    let message = item.error?.localizedDescription ?? "AVPlayerItem 加载失败"
-                    self.errorMessage = message
-                    self.onDiagnostic?("AVPlayerItem 失败：\(message)")
-                case .unknown: self.onDiagnostic?("AVPlayerItem：unknown")
-                @unknown default: self.onDiagnostic?("AVPlayerItem：未知状态")
+                    let detail = item.error?.localizedDescription ?? "AVPlayerItem 加载失败"
+                    self.errorMessage = detail
+                    self.onDiagnostic?("AVPlayerItem 失败：\(detail)")
+                case .unknown:
+                    self.onDiagnostic?("AVPlayerItem 状态：unknown")
+                @unknown default:
+                    self.onDiagnostic?("AVPlayerItem 状态：未知")
                 }
             }
         }
@@ -303,8 +343,10 @@ public final class PlayerManager: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isPlaying = player.timeControlStatus == .playing
-                if self.isPlaying && (self.prewarmStatus == "等待播放开始" || self.prewarmStatus == "参数已保存，等待播放稳定") {
-                    self.schedulePrewarm()
+                if player.timeControlStatus == .playing {
+                    if self.prewarmStatus == "等待播放开始" || self.prewarmStatus == "参数已保存，等待稳定播放" {
+                        self.schedulePrewarm()
+                    }
                 } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
                     self.prewarmTask?.cancel()
                     self.prewarmStatus = "播放缓冲，暂缓预热"
@@ -313,18 +355,22 @@ public final class PlayerManager: ObservableObject {
         }
 
         endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.nextEpisode() }
         }
 
         failureObserver = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: item,
+            queue: .main
         ) { [weak self] note in
-            let message = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            let detail = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
             Task { @MainActor [weak self] in
-                self?.errorMessage = message ?? "视频播放失败，请检查网络或更换清晰度"
-                self?.onDiagnostic?("播放结束失败：\(message ?? "未知错误")")
+                self?.errorMessage = detail ?? "视频播放失败，请检查网络或更换清晰度"
+                self?.onDiagnostic?("播放结束失败：\(detail ?? "未知错误")")
             }
         }
     }
@@ -332,10 +378,15 @@ public final class PlayerManager: ObservableObject {
     private func saveProgress(at seconds: Double) {
         guard let series = currentSeries, let episode = currentEpisode else { return }
         onProgress?(ProgressSnapshot(
-            seriesID: series.id, title: series.title, coverURL: series.coverUrl,
-            episodeID: episode.id, episodeNumber: episode.number,
-            position: seconds.isFinite ? max(0, seconds) : 0, duration: duration
+            seriesID: series.id,
+            title: series.title,
+            coverURL: series.coverUrl,
+            episodeID: episode.id,
+            episodeNumber: episode.number,
+            position: seconds.isFinite ? max(0, seconds) : 0,
+            duration: duration
         ))
+        lastProgressWriteSecond = seconds
     }
 
     private func loadDanmaku(seriesID: String, episodeID: String) {
@@ -345,10 +396,15 @@ public final class PlayerManager: ObservableObject {
         danmakuTask = Task { [weak self] in
             var cursor: String?
             var seen = Set<String>()
+
             for _ in 0..<100 {
                 guard !Task.isCancelled else { return }
                 do {
-                    let page = try await client.listDanmaku(seriesID, episodeId: episodeID, options: DanmakuOptions(cursor: cursor))
+                    let page = try await client.listDanmaku(
+                        seriesID,
+                        episodeId: episodeID,
+                        options: DanmakuOptions(cursor: cursor, pageSize: 200)
+                    )
                     guard !Task.isCancelled else { return }
                     let fresh = page.items.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
                     self?.danmaku.append(contentsOf: fresh)
@@ -365,54 +421,91 @@ public final class PlayerManager: ObservableObject {
 
     private func schedulePrewarm() {
         prewarmTask?.cancel()
-        guard labConfig.prewarmEnabled, currentEpisode != nil else { prewarmStatus = "自动预热已关闭"; return }
+        guard labConfig.prewarmEnabled, currentEpisode != nil else {
+            prewarmStatus = "自动预热已关闭"
+            return
+        }
+
+        let depth = max(1, labConfig.resourceDepth)
+        let firstWanted = currentIndex + 1
+        let endWanted = min(episodeList.count, firstWanted + depth)
+        for index in prefetchLoaders.keys where index < firstWanted || index >= endWanted {
+            prefetchLoaders.removeValue(forKey: index)?.invalidate()
+            prefetchedStreamURLs[index] = nil
+            prefetchedResults[index] = nil
+        }
+        prewarmEpisodes = prewarmEpisodes.filter { number in
+            episodeList.indices.contains(where: { episodeList[$0].number == number && $0 > currentIndex && $0 < endWanted })
+        }
+
+        guard firstWanted < episodeList.count else {
+            prewarmStatus = "已经播放到最后一集"
+            return
+        }
+
         prewarmStatus = "等待播放开始"
         prewarmTask = Task { [weak self] in
             guard let self else { return }
-            let wait = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
-            if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
+            let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard !Task.isCancelled, self.avPlayer.rate > 0, let client = self.client else { return }
-            let start = self.currentIndex
+
+            let sourceIndex = self.currentIndex
             let requestGeneration = self.generation
             let depth = self.labConfig.resourceDepth
-            let physicalCap = Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 25))
-            let budget = min(self.labConfig.ramLimitMiB, max(32, physicalCap))
-            let perEpisode = min(self.labConfig.prefetchLimitMiB, max(8, budget / max(1, depth)))
+            let physicalMiB = Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024))
+            let effectiveBudget = min(self.labConfig.ramLimitMiB, max(48, physicalMiB / 24))
+            let perEpisodeMiB = min(self.labConfig.prefetchLimitMiB, max(8, effectiveBudget / max(1, depth)))
             self.prewarmStatus = "正在准备后续剧集…"
-            for next in (start + 1)..<min(self.episodeList.count, start + 1 + depth) {
+
+            for nextIndex in (sourceIndex + 1)..<min(self.episodeList.count, sourceIndex + 1 + depth) {
                 guard !Task.isCancelled, requestGeneration == self.generation, self.avPlayer.rate > 0 else { break }
-                let episode = self.episodeList[next]
+                if self.prefetchedResults[nextIndex] != nil { continue }
+
+                let episode = self.episodeList[nextIndex]
                 do {
                     let result = try await client.resolvePlayback(episode.id)
                     guard !Task.isCancelled, requestGeneration == self.generation else { break }
-                    self.prefetchedResults[next] = result
+                    self.prefetchedResults[nextIndex] = result
+
                     if let stream = selectPreferredStream(result.playback.streams, preferredDefinition: self.preferredQuality),
-                       !stream.hls, let url = URL(string: stream.url) {
+                       !stream.hls,
+                       let url = URL(string: stream.url) {
                         var key: [UInt8]?
                         if result.playback.protected || stream.protected {
-                            guard let contentKey = result.contentKey else { throw AppError("预热集缺少内容密钥") }
+                            guard let contentKey = result.contentKey else {
+                                throw AppError("预热集缺少内容密钥")
+                            }
                             key = try decodeHexKey(contentKey.key)
                         }
+
                         var sources = [url]
-                        if let backup = URL(string: stream.backupUrl), (backup.scheme == "https" || backup.scheme == "http"), backup != url {
+                        if let backup = URL(string: stream.backupUrl),
+                           (backup.scheme == "https" || backup.scheme == "http),
+                           backup != url {
                             sources.append(backup)
                         }
+
                         let loader = StreamLoader(sources: sources, key: key)
-                        self.prefetchLoaders[next] = loader
-                        self.prefetchedStreamURLs[next] = stream.url
-                        let bytes = Int64(perEpisode) * 1024 * 1024
+                        self.prefetchLoaders[nextIndex] = loader
+                        self.prefetchedStreamURLs[nextIndex] = stream.url
+                        let targetBytes = Int64(perEpisodeMiB) * 1024 * 1024
                         let loaded: Int = await withCheckedContinuation { continuation in
-                            loader.preload(bytes) { value in continuation.resume(returning: value) }
+                            loader.preload(targetBytes) { value in continuation.resume(returning: value) }
                         }
+                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
                         self.prewarmedBytes += Int64(max(0, loaded - 64 * 1024))
                     }
-                    self.prewarmEpisodes.append(episode.number)
-                    self.onDiagnostic?("预热资源就绪：第 \(episode.number) 集")
+
+                    if !self.prewarmEpisodes.contains(episode.number) {
+                        self.prewarmEpisodes.append(episode.number)
+                    }
+                    self.onDiagnostic?("预热就绪：第 \(episode.number) 集")
                 } catch {
                     self.onDiagnostic?("第 \(episode.number) 集预热失败：\(error.localizedDescription)")
                 }
             }
-            self.prewarmStatus = self.prewarmEpisodes.isEmpty ? "本轮无可预热集" : "预热完成"
+            self.prewarmStatus = self.prewarmEpisodes.isEmpty ? "本轮没有可预热的后续集" : "预热完成"
         }
     }
 
@@ -438,21 +531,7 @@ public final class PlayerManager: ObservableObject {
             NotificationCenter.default.removeObserver(failureObserver)
             self.failureObserver = nil
         }
-    }
-}    private func clearObservers() {
-        if let timeObserver {
-            avPlayer.removeTimeObserver(timeObserver)
-            self.timeObserver = nil
-        }
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        if let failureObserver {
-            NotificationCenter.default.removeObserver(failureObserver)
-            self.failureObserver = nil
-        }
-        statusObservation = nil
+        itemStatusObservation = nil
         playerStatusObservation = nil
     }
 }
