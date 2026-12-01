@@ -31,7 +31,7 @@ struct SearchView: View {
                     }
                 }
                 Button("搜索") { Task { await runSearch() } }
-                    .fontWeight(.semibold)
+                    .font(.system(size: 17, weight: .semibold))
                     .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(12)
