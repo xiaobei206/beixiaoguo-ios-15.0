@@ -7,6 +7,7 @@
 - 自有 `openhongguo` Swift Package 精确使用 Release v1.0.0，不跟随上游 main。该包的 Package.swift 声明 iOS 13 最低平台，因此兼容 iOS 15。
 - CENC 与 progressive MP4 Range loader 源码来自自有现代参考仓库 `xiaobei206/beixiaoguo-ios`（该代码保留 MIT 许可和版权说明）。播放器与媒体加载模块不依赖现代项目的 UI / Observation 框架。
 - UI 导航从 iOS 16 的 `NavigationStack` 降为 iOS 15 可用的 `NavigationView`；`LabeledContent` 改为普通 SwiftUI 行布局。状态管理继续使用 Combine。
+- 搜索按钮的粗体字重使用 `Font.system(size:weight:)` 设置，不使用仅在 iOS 16 SDK 中可用的通用 `View.fontWeight` 修饰符；静态兼容门禁会拦截该 API 回归。
 - CENC 测试覆盖 senc、子样本、saio 和切片读取；测试使用 CommonCrypto 加密作为独立 oracle。
 
 ## 播放路径
