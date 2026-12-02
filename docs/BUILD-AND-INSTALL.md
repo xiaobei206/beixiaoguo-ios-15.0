@@ -1,8 +1,8 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.7
+## 当前版本：v1.0.8
 
-本版本恢复横竖屏共用的播放器顶部工具栏，倍速档位扩展至 5×，横屏顶部中央显示时间与电量，并按白色/黄色/红色呈现电量状态。自定义工具栏在播放 3 秒后自动隐藏，状态胶囊可唤回；AVKit 原生播放、暂停、进度、AirPlay 与 PiP 控件继续保留。完整交互边界见 [播放器交互说明](PLAYER-INTERACTION-v1.0.7.md)。
+本版本修复全屏播放器呈现与容器尺寸，并恢复横竖屏共用的播放器顶部工具栏，倍速档位扩展至 5×，横屏顶部中央显示时间与电量，并按白色/黄色/红色呈现电量状态。自定义工具栏在播放 3 秒后自动隐藏，状态胶囊可唤回；AVKit 原生播放、暂停、进度、AirPlay 与 PiP 控件继续保留。完整交互边界见 [播放器交互说明](PLAYER-INTERACTION-v1.0.8.md)。
 
 ## 固定目标
 
@@ -45,7 +45,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.7.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.8.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 
