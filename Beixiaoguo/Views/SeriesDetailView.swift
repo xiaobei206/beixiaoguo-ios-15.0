@@ -101,19 +101,19 @@ struct SeriesDetailView: View {
                                 HStack(spacing: 9) {
                                     ForEach(album.seasons.sorted(by: { $0.index < $1.index }), id: \.seriesId) { season in
                                         if season.seriesId == seriesID {
-                                            Text(season.title.isEmpty ? "第\(season.index)季" : season.title)
+                                            Text("第\(season.index)季")
                                                 .font(.subheadline.weight(.semibold))
                                                 .foregroundColor(.white)
-                                                .padding(.horizontal, 15)
-                                                .padding(.vertical, 9)
+                                                .padding(.horizontal, 13)
+                                                .padding(.vertical, 8)
                                                 .background(Color(red: 0.20, green: 0.47, blue: 0.25), in: Capsule())
                                         } else {
                                             NavigationLink(destination: SeriesDetailView(seriesID: season.seriesId)) {
-                                                Text(season.title.isEmpty ? "第\(season.index)季" : season.title)
+                                                Text("第\(season.index)季")
                                                     .font(.subheadline.weight(.medium))
                                                     .foregroundColor(.primary)
-                                                    .padding(.horizontal, 15)
-                                                    .padding(.vertical, 9)
+                                                    .padding(.horizontal, 13)
+                                                    .padding(.vertical, 8)
                                                     .background(Color.secondary.opacity(0.11), in: Capsule())
                                             }
                                             .buttonStyle(.plain)
@@ -137,33 +137,39 @@ struct SeriesDetailView: View {
                     } else {
                         LazyVGrid(columns: episodeColumns, spacing: 9) {
                             ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
+                                let isLastWatched = index == savedEpisodeIndex
                                 Button {
-                                    let resume = index == savedEpisodeIndex ? (savedRecord?.position ?? 0) : 0
+                                    let resume = isLastWatched ? (savedRecord?.position ?? 0) : 0
                                     playEpisode(at: index, resumeAt: resume)
                                 } label: {
-                                    ZStack(alignment: .topTrailing) {
-                                        VStack(spacing: 3) {
-                                            Text("\(episode.number)")
-                                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                            Text(index == savedEpisodeIndex ? "上次观看" : (episode.playable ? "播放" : "不可播"))
+                                    VStack(spacing: 3) {
+                                        Text("\(episode.number)")
+                                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                            .foregroundColor(.primary)
+
+                                        if isLastWatched {
+                                            Text("上次观看")
                                                 .font(.system(size: 10, weight: .medium))
-                                                .foregroundColor(index == savedEpisodeIndex ? .green : .secondary)
-                                        }
-                                        .foregroundColor(episode.playable ? .primary : .secondary)
-                                        .frame(maxWidth: .infinity, minHeight: 49)
-                                        .background(
-                                            Color.secondary.opacity(episode.playable ? 0.10 : 0.045),
-                                            in: RoundedRectangle(cornerRadius: 9)
-                                        )
-                                        if episode.isNew {
-                                            Circle().fill(Color.green)
-                                                .frame(width: 6, height: 6)
-                                                .padding(6)
+                                                .foregroundColor(Color(red: 0.20, green: 0.53, blue: 0.29))
                                         }
                                     }
+                                    .frame(maxWidth: .infinity, minHeight: 49)
+                                    .background(
+                                        isLastWatched ? Color.green.opacity(0.12) : Color.secondary.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .stroke(
+                                                isLastWatched ? Color.green.opacity(0.28) : Color.primary.opacity(0.035),
+                                                lineWidth: 0.8
+                                            )
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(!episode.playable)
+                                .accessibilityLabel(isLastWatched ? "第\(episode.number)集，上次观看" : "第\(episode.number)集")
                             }
                         }
                     }
@@ -196,30 +202,33 @@ struct SeriesDetailView: View {
     }
 
     private func hero(_ series: Series) -> some View {
-        HStack(alignment: .top, spacing: 15) {
+        HStack(alignment: .bottom, spacing: 15) {
             CoverImage(url: series.coverUrl)
                 .frame(width: 112, height: 154)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
                 )
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(series.title)
-                    .font(.title3.bold())
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 7) {
                 Text(series.rightText.isEmpty ? "\(series.episodeCount) 集" : series.rightText)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                 if !series.category.isEmpty {
-                    Text(series.category).font(.caption).foregroundColor(.secondary)
+                    Text(series.category)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
                 if !series.author.isEmpty {
-                    Text(series.author).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                    Text(series.author)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
                 }
-                Spacer(minLength: 0)
+
                 Button {
                     model.toggleFavorite(LibraryItem(
                         seriesID: series.id,
@@ -235,12 +244,22 @@ struct SeriesDetailView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundColor(model.isFavorite(series.id) ? .orange : .primary)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7)
                     .background(Color.secondary.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+
+                // The navigation bar already names the series; keep this secondary
+                // title smaller and aligned to the poster's bottom edge.
+                Text(series.title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 154, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

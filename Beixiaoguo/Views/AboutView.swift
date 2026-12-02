@@ -1,7 +1,38 @@
 import SwiftUI
 
 struct AboutView: View {
-    private let gold = Color(red: 0.88, green: 0.75, blue: 0.49)
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var gold: Color {
+        colorScheme == .dark
+            ? Color(red: 0.88, green: 0.75, blue: 0.49)
+            : Color(red: 0.48, green: 0.33, blue: 0.12)
+    }
+
+    private var cardGradient: [Color] {
+        if colorScheme == .dark {
+            return [
+                Color(red: 0.17, green: 0.15, blue: 0.12),
+                Color(uiColor: .secondarySystemBackground),
+                Color(red: 0.10, green: 0.09, blue: 0.08)
+            ]
+        }
+        return [
+            Color(red: 1.00, green: 0.99, blue: 0.95),
+            Color(red: 1.00, green: 1.00, blue: 1.00),
+            Color(red: 0.97, green: 0.94, blue: 0.86)
+        ]
+    }
+
+    private var dedicationTextColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.96, green: 0.92, blue: 0.84)
+            : Color(red: 0.20, green: 0.17, blue: 0.12)
+    }
+
+    private var dedicationSecondaryColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.68) : Color.primary.opacity(0.68)
+    }
 
     var body: some View {
         ScrollView {
@@ -9,37 +40,44 @@ struct AboutView: View {
                 dedicationCard
 
                 VStack(spacing: 0) {
-                    infoRow("应用名称", "贝小果")
-                    Divider().overlay(Color.white.opacity(0.08))
-                    infoRow("版本号", version)
-                    Divider().overlay(Color.white.opacity(0.08))
-                    infoRow("开发者", "Edison")
-                    Divider().overlay(Color.white.opacity(0.08))
-                    infoRow("最低系统", "iOS 15.0")
-                    Divider().overlay(Color.white.opacity(0.08))
-                    infoRow("内容 SDK", "openhongguo 1.0.0")
+                    infoRow("应用名称 · App Name", "贝小果 · Beixiaoguo")
+                    Divider().overlay(Color.primary.opacity(0.08))
+                    infoRow("版本号 · Version", version)
+                    Divider().overlay(Color.primary.opacity(0.08))
+                    infoRow("开发者 · Developer", "Edison")
+                    Divider().overlay(Color.primary.opacity(0.08))
+                    infoRow("最低系统 · Minimum iOS", "iOS 15.0+")
+                    Divider().overlay(Color.primary.opacity(0.08))
+                    infoRow("内容 SDK · Content SDK", "openhongguo 1.0.0")
                 }
                 .padding(.horizontal, 16)
-                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
 
-                Text("感谢你把好时光交给贝小果。")
-                    .font(.footnote).foregroundColor(.secondary).padding(.top, 2)
+                Text("感谢你把好时光交给贝小果。\nThanks for sharing your good moments with Beixiaoguo.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .padding(.top, 2)
             }
             .padding(16)
         }
-        .background(Color.black.ignoresSafeArea())
-        .navigationTitle("关于贝小果")
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("关于贝小果 · About")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
     }
 
-    /// One personal card: no duplicated product title and no separate dedication box.
+    /// One personal card adapts its palette to the system appearance.
     private var dedicationCard: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [Color(red: 0.17, green: 0.15, blue: 0.12), .black, Color(red: 0.10, green: 0.09, blue: 0.08)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
+                    colors: cardGradient,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 ))
 
             GeometryReader { geometry in
@@ -56,37 +94,44 @@ struct AboutView: View {
 
             VStack(spacing: 16) {
                 Image("BeixiaoguoBrand")
-                    .resizable().scaledToFit()
+                    .resizable()
+                    .scaledToFit()
                     .frame(width: 92, height: 92)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(gold.opacity(0.38), lineWidth: 1))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(gold.opacity(0.38), lineWidth: 1)
+                    )
                     .shadow(color: gold.opacity(0.16), radius: 16, y: 4)
 
                 Text("TO 汜忆`模糊`")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundColor(gold)
 
-                Text("愿每一次打开，都能遇见一点好心情。")
+                Text("愿每一次打开，都能遇见一点好心情。\nA little joy, every time you open the app.")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.84))
+                    .foregroundColor(dedicationTextColor)
                     .multilineTextAlignment(.center)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("这份 iOS 小小的特别，留给你。")
+                Text("这份 iOS 小小的特别，留给你。\nA little iOS app, made just for you.")
                     .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.62))
+                    .foregroundColor(dedicationSecondaryColor)
                     .multilineTextAlignment(.center)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 30)
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 330)
+        .frame(minHeight: 350)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .stroke(gold.opacity(0.25), lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(gold.opacity(0.25), lineWidth: 1)
+        )
     }
 
     private var version: String {
@@ -95,10 +140,14 @@ struct AboutView: View {
     }
 
     private func infoRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).foregroundColor(.white.opacity(0.56))
-            Spacer()
-            Text(value).font(.system(size: 15, weight: .medium)).foregroundColor(.white)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title)
+                .foregroundColor(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(.primary)
+                .multilineTextAlignment(.trailing)
         }
         .font(.subheadline)
         .padding(.vertical, 14)

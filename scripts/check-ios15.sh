@@ -42,4 +42,29 @@ grep -Fq 'Text("TO 汜忆`模糊`")' Beixiaoguo/Views/AboutView.swift || {
   echo "About dedication text does not match the agreed copy."
   exit 1
 }
-echo "Static iOS 15.0 compatibility checks passed."
+# Guard the agreed detail-page and system-appearance behavior.
+grep -Fq 'Text("第\(season.index)季")' Beixiaoguo/Views/SeriesDetailView.swift || {
+  echo "Season selectors must use compact 第N季 labels, not full season titles."
+  exit 1
+}
+grep -Fq 'Text("上次观看")' Beixiaoguo/Views/SeriesDetailView.swift || {
+  echo "Only the last-watched episode should retain the 上次观看 label."
+  exit 1
+}
+if grep -Fq '不可播' Beixiaoguo/Views/SeriesDetailView.swift || grep -Fq '(episode.playable ? "播放"' Beixiaoguo/Views/SeriesDetailView.swift; then
+  echo "Episode buttons must stay clean; do not add redundant playback/status labels."
+  exit 1
+}
+grep -Fq '@Environment(\.colorScheme) private var colorScheme' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page must respond to the system color scheme."
+  exit 1
+}
+if grep -Fq '.preferredColorScheme(.dark)' Beixiaoguo/Views/AboutView.swift; then
+  echo "About page must not force dark appearance."
+  exit 1
+}
+grep -Fq 'A little joy, every time you open the app.' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page must include the agreed bilingual dedication."
+  exit 1
+}
+echo "Static iOS 15.0 compatibility and UI regression checks passed."
