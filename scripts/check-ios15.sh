@@ -54,7 +54,7 @@ grep -Fq 'Text("上次观看")' Beixiaoguo/Views/SeriesDetailView.swift || {
 if grep -Fq '不可播' Beixiaoguo/Views/SeriesDetailView.swift || grep -Fq '(episode.playable ? "播放"' Beixiaoguo/Views/SeriesDetailView.swift; then
   echo "Episode buttons must stay clean; do not add redundant playback/status labels."
   exit 1
-}
+fi
 grep -Fq '@Environment(\.colorScheme) private var colorScheme' Beixiaoguo/Views/AboutView.swift || {
   echo "About page must respond to the system color scheme."
   exit 1
