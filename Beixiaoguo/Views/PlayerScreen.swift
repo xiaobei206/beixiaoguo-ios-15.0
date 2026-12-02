@@ -109,7 +109,7 @@ struct PlayerScreen: View {
     private func playerStage(geometry: GeometryProxy) -> some View {
         let size = geometry.size
         let isLandscape = size.width > size.height
-        let topInset = max(geometry.safeAreaInsets.top, CGFloat(12))
+        let topInset = max(geometry.safeAreaInsets.top, CGFloat(8))
         let bottomInset = max(geometry.safeAreaInsets.bottom, CGFloat(12))
 
         // Top alignment is critical: a default ZStack centers intrinsic-height
@@ -184,7 +184,7 @@ struct PlayerScreen: View {
         // full-screen transparent SwiftUI layer above AVPlayerViewController.
         header(isLandscape: isLandscape)
             .padding(.top, topInset)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 4)
             .frame(width: size.width, alignment: .top)
             .transition(.opacity)
             .zIndex(2)
@@ -204,7 +204,7 @@ struct PlayerScreen: View {
     }
 
     private func header(isLandscape: Bool) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 8) {
             Button {
                 player.dismiss()
             } label: {
@@ -237,6 +237,8 @@ struct PlayerScreen: View {
                 Spacer(minLength: 0)
             }
 
+            // Keep the right-side actions together with their own spacing.
+            HStack(spacing: 8) {
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0].map(Float.init), id: \.self) { rate in
                     Button {
@@ -345,16 +347,7 @@ struct PlayerScreen: View {
                 toolbarIcon("ellipsis")
             }
             .accessibilityLabel("更多播放器选项")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            LinearGradient(
-                colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+            }
     }
 
     private func statusPanel() -> some View {

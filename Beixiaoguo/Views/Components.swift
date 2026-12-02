@@ -194,15 +194,15 @@ struct SeriesBackdrop: View {
                             height: geometry.size.height * 0.70 + 160
                         )
                         .clipped()
-                        .blur(radius: 46)
-                        .opacity(colorScheme == .dark ? 0.42 : 0.30)
+                        .blur(radius: 38)
+                        .opacity(colorScheme == .dark ? 0.40 : 0.46)
                         .offset(x: -80, y: -80)
                 }
                 LinearGradient(
                     stops: [
-                        .init(color: base.opacity(0.08), location: 0),
-                        .init(color: base.opacity(0.34), location: 0.28),
-                        .init(color: base.opacity(0.75), location: 0.62),
+                        .init(color: base.opacity(0.04), location: 0),
+                        .init(color: base.opacity(0.24), location: 0.28),
+                        .init(color: base.opacity(0.68), location: 0.62),
                         .init(color: base, location: 1)
                     ],
                     startPoint: .top,

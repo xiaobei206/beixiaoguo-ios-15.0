@@ -64,7 +64,50 @@ if grep -Fq '.preferredColorScheme(.dark)' Beixiaoguo/Views/AboutView.swift; the
   exit 1
 fi
 grep -Fq 'A little joy, every time you open the app.' Beixiaoguo/Views/AboutView.swift || {
-  echo "About page must include the agreed bilingual dedication."
+  echo "About page must include the English-only dedication."
   exit 1
 }
+grep -Fq '.navigationTitle("About")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page title must be English."
+  exit 1
+}
+grep -Fq 'infoRow("App Name", "Beixiaoguo")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page information labels must be English-only."
+  exit 1
+}
+grep -Fq 'Text("感谢你把好时光交给贝小果。")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page must preserve the Chinese closing sentence without translation."
+  exit 1
+}
+if grep -Fq 'Thanks for sharing your good moments with Beixiaoguo.' Beixiaoguo/Views/AboutView.swift; then
+  echo "Do not translate the single Chinese closing sentence."
+  exit 1
+fi
+if grep -Fq '应用名称 · App Name' Beixiaoguo/Views/AboutView.swift || grep -Fq '关于贝小果 · About' Beixiaoguo/Views/AboutView.swift; then
+  echo "About page must not use bilingual headings or labels."
+  exit 1
+fi
+search_line=$(grep -nF '.tabItem { Label("搜索"' Beixiaoguo/RootView.swift | cut -d: -f1)
+mine_line=$(grep -nF '.tabItem { Label("我的"' Beixiaoguo/RootView.swift | cut -d: -f1)
+[ "$search_line" -lt "$mine_line" ] || {
+  echo "Bottom navigation must put Search fourth and My at the far right."
+  exit 1
+}
+grep -Fq '.blur(radius: 38)' Beixiaoguo/Views/Components.swift || {
+  echo "Series detail must render the cover-based blurred background."
+  exit 1
+}
+if grep -Fq 'colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .clear]' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "Player header must not add the obsolete dark gradient."
+  exit 1
+fi
+python3 - <<'PY'
+from pathlib import Path
+detail = Path("Beixiaoguo/Views/SeriesDetailView.swift").read_text()
+hero = detail[detail.index("private func hero("):detail.index("private func playEpisode(")]
+title = hero.index("Text(series.title)")
+count = hero.index(r'Text("全\(series.episodeCount)集")')
+favorite = hero.index("model.toggleFavorite")
+assert title < count < favorite, "Detail hero order must be title, full episode count, favorite."
+PY
 echo "Static iOS 15.0 compatibility and UI regression checks passed."

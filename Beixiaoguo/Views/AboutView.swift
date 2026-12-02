@@ -40,15 +40,15 @@ struct AboutView: View {
                 dedicationCard
 
                 VStack(spacing: 0) {
-                    infoRow("应用名称 · App Name", "贝小果 · Beixiaoguo")
+                    infoRow("App Name", "Beixiaoguo")
                     Divider().overlay(Color.primary.opacity(0.08))
-                    infoRow("版本号 · Version", version)
+                    infoRow("Version", version)
                     Divider().overlay(Color.primary.opacity(0.08))
-                    infoRow("开发者 · Developer", "Edison")
+                    infoRow("Developer", "Edison")
                     Divider().overlay(Color.primary.opacity(0.08))
-                    infoRow("最低系统 · Minimum iOS", "iOS 15.0+")
+                    infoRow("Minimum iOS", "iOS 15.0+")
                     Divider().overlay(Color.primary.opacity(0.08))
-                    infoRow("内容 SDK · Content SDK", "openhongguo 1.0.0")
+                    infoRow("Content SDK", "openhongguo 1.0.0")
                 }
                 .padding(.horizontal, 16)
                 .background(
@@ -56,7 +56,7 @@ struct AboutView: View {
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
 
-                Text("感谢你把好时光交给贝小果。\nThanks for sharing your good moments with Beixiaoguo.")
+                Text("感谢你把好时光交给贝小果。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -66,7 +66,7 @@ struct AboutView: View {
             .padding(16)
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("关于贝小果 · About")
+        .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -108,14 +108,14 @@ struct AboutView: View {
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundColor(gold)
 
-                Text("愿每一次打开，都能遇见一点好心情。\nA little joy, every time you open the app.")
+                Text("A little joy, every time you open the app.")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(dedicationTextColor)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("这份 iOS 小小的特别，留给你。\nA little iOS app, made just for you.")
+                Text("A little iOS app, made just for you.")
                     .font(.subheadline)
                     .foregroundColor(dedicationSecondaryColor)
                     .multilineTextAlignment(.center)

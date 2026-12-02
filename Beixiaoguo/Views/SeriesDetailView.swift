@@ -213,21 +213,19 @@ struct SeriesDetailView: View {
                 )
 
             VStack(alignment: .leading, spacing: 7) {
-                Text(series.rightText.isEmpty ? "\(series.episodeCount) 集" : series.rightText)
+                // Keep the bottom three rows in the intended order: title,
+                // full episode count, then the favorite action.
+                Spacer(minLength: 0)
+
+                Text(series.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("全\(series.episodeCount)集")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
-                if !series.category.isEmpty {
-                    Text(series.category)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-                if !series.author.isEmpty {
-                    Text(series.author)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
-                }
 
                 Button {
                     model.toggleFavorite(LibraryItem(
@@ -248,16 +246,6 @@ struct SeriesDetailView: View {
                     .background(Color.secondary.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
-
-                Spacer(minLength: 0)
-
-                // The navigation bar already names the series; keep this secondary
-                // title smaller and aligned to the poster's bottom edge.
-                Text(series.title)
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
         }

@@ -39,14 +39,14 @@ struct RootView: View {
                 .tabItem { Label("新剧", systemImage: "calendar") }
                 .tag(2)
 
-            NavigationView { MineView() }
-                .navigationViewStyle(StackNavigationViewStyle())
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }
-                .tag(3)
-
             NavigationView { SearchView() }
                 .navigationViewStyle(StackNavigationViewStyle())
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(3)
+
+            NavigationView { MineView() }
+                .navigationViewStyle(StackNavigationViewStyle())
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(4)
         }
         .tint(Color(red: 0.25, green: 0.58, blue: 0.20))
