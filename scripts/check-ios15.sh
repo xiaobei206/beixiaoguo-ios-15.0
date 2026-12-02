@@ -62,7 +62,7 @@ grep -Fq '@Environment(\.colorScheme) private var colorScheme' Beixiaoguo/Views/
 if grep -Fq '.preferredColorScheme(.dark)' Beixiaoguo/Views/AboutView.swift; then
   echo "About page must not force dark appearance."
   exit 1
-}
+fi
 grep -Fq 'A little joy, every time you open the app.' Beixiaoguo/Views/AboutView.swift || {
   echo "About page must include the agreed bilingual dedication."
   exit 1
