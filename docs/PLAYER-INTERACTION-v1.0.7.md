@@ -55,7 +55,7 @@ iOS 播放器沿用开心果 Android 已有的产品入口与使用习惯，同�
 - Deployment Target：iOS 15.0。
 - 继续使用 SwiftUI + Combine 与 `UIViewControllerRepresentable` 包装 AVKit。
 - 不引入 iOS 16+ 专属方向 API、Observation 或导航 API。
-- `AVPlayer.defaultRate` 在本项目最低系统 iOS 15 上可用。
+- 倍速恢复仅依赖 iOS 15 可用的 `AVPlayer.rate` 与 `timeControlStatus` KVO，不调用 iOS 16 才提供的 `defaultRate`。
 
 ## 验证清单
 
