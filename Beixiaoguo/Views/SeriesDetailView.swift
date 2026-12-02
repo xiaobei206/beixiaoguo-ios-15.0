@@ -117,7 +117,13 @@ struct SeriesDetailView: View {
                 EmptyState(title: "详情加载失败", detail: errorMessage ?? "请返回后重试").padding(.horizontal, 15)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background {
+            if let series {
+                SeriesBackdrop(url: series.coverUrl)
+            } else {
+                AmbientBackground()
+            }
+        }
         .navigationTitle(series?.title ?? "剧集详情").navigationBarTitleDisplayMode(.inline)
         .task(id: seriesID) { await loadDetail() }
         .refreshable { await loadDetail() }

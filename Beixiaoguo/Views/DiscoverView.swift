@@ -71,7 +71,7 @@ struct DiscoverView: View {
             }
             .padding(.horizontal, 15).padding(.bottom, 24)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(AmbientBackground())
         .navigationTitle("推荐").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadHome(force: true) }
         .task { await model.loadHome() }

@@ -14,10 +14,10 @@ struct RootView: View {
                 .tabItem { Label("排行榜", systemImage: "chart.bar.fill") }.tag(1)
             NavigationView { NewReleasesView() }.navigationViewStyle(StackNavigationViewStyle())
                 .tabItem { Label("新剧", systemImage: "calendar") }.tag(2)
-            NavigationView { SearchView() }.navigationViewStyle(StackNavigationViewStyle())
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(3)
             NavigationView { MineView() }.navigationViewStyle(StackNavigationViewStyle())
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(4)
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(3)
+            NavigationView { SearchView() }.navigationViewStyle(StackNavigationViewStyle())
+                .tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(4)
         }
         .tint(Color(red: 0.25, green: 0.58, blue: 0.20))
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -27,7 +27,7 @@ struct RootView: View {
             get: { model.player.isPresented },
             set: { if !$0 { model.player.dismiss() } }
         )) {
-            PlayerScreen().environmentObject(model.player)
+            PlayerScreen().environmentObject(model.player).environmentObject(model)
         }
     }
 }

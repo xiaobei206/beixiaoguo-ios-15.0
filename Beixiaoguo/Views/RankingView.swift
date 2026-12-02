@@ -76,7 +76,7 @@ struct RankingView: View {
             }
             .padding(.top, 12).padding(.bottom, 24)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(AmbientBackground())
         .navigationTitle("排行榜").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadRanking(force: true) }
         .task { if model.rankingItems.isEmpty { await model.loadRanking() } }

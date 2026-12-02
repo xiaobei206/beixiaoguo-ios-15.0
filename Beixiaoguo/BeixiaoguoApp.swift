@@ -1,9 +1,22 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 import BeixiaoguoCore
+
+final class BeixiaoguoAppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationMask: UIInterfaceOrientationMask = .allButUpsideDown
+
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        Self.orientationMask
+    }
+}
 
 @main
 struct BeixiaoguoApp: App {
+    @UIApplicationDelegateAdaptor(BeixiaoguoAppDelegate.self) private var appDelegate
     @StateObject private var model: AppModel
     @AppStorage("beixiaoguo.appearance") private var appearance = "system"
     @Environment(\.scenePhase) private var scenePhase

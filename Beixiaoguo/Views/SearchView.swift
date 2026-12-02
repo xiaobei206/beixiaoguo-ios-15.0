@@ -101,7 +101,7 @@ struct SearchView: View {
                 .padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 26)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(AmbientBackground())
         .navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
         .task {
             await model.loadHotSearch()

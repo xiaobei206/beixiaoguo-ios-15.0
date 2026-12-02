@@ -129,3 +129,86 @@ struct CoverRow: View {
         .contentShape(Rectangle())
     }
 }
+
+
+/// A restrained brand-colored ambience used behind the main tabs.
+struct AmbientBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        GeometryReader { geometry in
+            let base = Color(uiColor: .systemGroupedBackground)
+            ZStack {
+                base
+                Circle()
+                    .fill(Color(red: 0.25, green: 0.58, blue: 0.20)
+                        .opacity(colorScheme == .dark ? 0.24 : 0.12))
+                    .frame(width: geometry.size.width * 0.90, height: geometry.size.width * 0.90)
+                    .blur(radius: 58)
+                    .offset(x: -geometry.size.width * 0.34, y: -geometry.size.height * 0.30)
+                Circle()
+                    .fill(Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.075))
+                    .frame(width: geometry.size.width * 0.78, height: geometry.size.width * 0.78)
+                    .blur(radius: 64)
+                    .offset(x: geometry.size.width * 0.38, y: geometry.size.height * 0.08)
+                Circle()
+                    .fill(Color.blue.opacity(colorScheme == .dark ? 0.12 : 0.055))
+                    .frame(width: geometry.size.width * 0.90, height: geometry.size.width * 0.90)
+                    .blur(radius: 66)
+                    .offset(x: -geometry.size.width * 0.23, y: geometry.size.height * 0.48)
+                LinearGradient(
+                    stops: [
+                        .init(color: base.opacity(0.02), location: 0),
+                        .init(color: base.opacity(0.22), location: 0.48),
+                        .init(color: base.opacity(0.50), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+/// A series-specific blurred cover that fades gently into the grouped page background.
+struct SeriesBackdrop: View {
+    let url: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        GeometryReader { geometry in
+            let base = Color(uiColor: .systemGroupedBackground)
+            ZStack(alignment: .top) {
+                base
+                if !url.isEmpty {
+                    CoverImage(url: url)
+                        .frame(
+                            width: geometry.size.width + 160,
+                            height: geometry.size.height * 0.70 + 160
+                        )
+                        .clipped()
+                        .blur(radius: 46)
+                        .opacity(colorScheme == .dark ? 0.42 : 0.30)
+                        .offset(x: -80, y: -80)
+                }
+                LinearGradient(
+                    stops: [
+                        .init(color: base.opacity(0.08), location: 0),
+                        .init(color: base.opacity(0.34), location: 0.28),
+                        .init(color: base.opacity(0.75), location: 0.62),
+                        .init(color: base, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}

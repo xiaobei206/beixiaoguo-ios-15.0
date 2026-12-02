@@ -62,7 +62,7 @@ struct NewReleasesView: View {
             }
             .padding(.top, 12).padding(.bottom, 24)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(AmbientBackground())
         .navigationTitle("新剧").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadNewReleases(force: true) }
         .task { if model.newReleases.isEmpty { await model.loadNewReleases() } }

@@ -66,7 +66,7 @@ struct MineView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped).navigationTitle("我的")
+        .listStyle(.insetGrouped).background(AmbientBackground()).navigationTitle("我的")
     }
 
     private static var version: String {
