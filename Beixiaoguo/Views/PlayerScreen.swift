@@ -173,7 +173,7 @@ struct PlayerScreen: View {
                 Text(String(format: "%.2g×", player.speed))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.white)
-                    .frame(minWidth: 38, height: 32)
+                    .frame(width: 40, height: 32)
                     .background(Color.white.opacity(0.12), in: Capsule())
             }
             .accessibilityLabel("播放倍速")
