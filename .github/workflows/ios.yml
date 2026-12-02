@@ -41,7 +41,7 @@ jobs:
           xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo -showBuildSettings -json \
             | python3 scripts/check-xcode-settings.py
 
-      - name: Resolve SDK v1.0.0 and verify SwiftPM checksum
+      - name: Resolve SDK v1.0.2 and verify SwiftPM checksum
         run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
 
       - name: Unit tests and real anonymous SDK smoke test
@@ -114,7 +114,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 关于页寄语精修：中文主句“你负责开心，我负责一直偏心。”，10pt 斜体英文副句低调呈现，心形微光装饰替代品牌图。我的页收藏和历史改为横向海报栏，一屏约三张，向左滑动查看更多，保留删除/取消收藏。水晶苹果继续使用当前原图，但切换到新 BeixiaoguoCrystalIcon 资源名并显式更新 CFBundleIconName，尝试解决多任务卡片旧图标缓存。SDK 和播放业务未更改。附防回归检查、iOS 15.0 模拟器/设备构建与未签名 SideStore IPA。"
+          NOTES="v${VERSION} 同步自有 openhongguo v1.0.2：按最新抓包修订 V5 播放请求体和请求头，传递剧集 content_type，并统一设备画像与签名链路。保留 iOS 15.0 最低部署目标、AVPlayer、HTTP Range/CENC 解密、收藏历史和现有 UI。附完整 Swift/SDK 测试、iOS 15.0 模拟器构建、设备归档、未签名 SideStore IPA、安装说明与 SHA-256。真实 iPhone 播放及系统行为仍需设备验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
