@@ -212,11 +212,24 @@ struct SeriesDetailView: View {
                         .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
                 )
 
-            VStack(alignment: .leading, spacing: 7) {
-                // Keep the bottom three rows in the intended order: title,
-                // full episode count, then the favorite action.
+            VStack(alignment: .leading, spacing: 5) {
+                // Keep useful metadata above the bottom three rows.
+                if !series.category.isEmpty {
+                    Text(series.category)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                if !series.author.isEmpty {
+                    Text(series.author)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
                 Spacer(minLength: 0)
 
+                // The final three rows are title, full episode count, favorite.
                 Text(series.title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.primary)

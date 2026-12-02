@@ -101,6 +101,27 @@ if grep -Fq 'colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .cle
   echo "Player header must not add the obsolete dark gradient."
   exit 1
 fi
+# Preserve the v1.0.9 player capabilities while adjusting only its layout.
+grep -Fq '5.0].map(Float.init)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Custom player speed controls must keep the 3x/4x/5x options."
+  exit 1
+}
+grep -Fq 'toggleDualLock(isLandscape: isLandscape)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player must retain touch/orientation dual lock."
+  exit 1
+}
+grep -Fq 'toolbarIcon("tv")' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player must retain local TV handoff."
+  exit 1
+}
+grep -Fq 'showsPlaybackControls = true' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "AVKit playback controls must remain available beneath app controls."
+  exit 1
+}
+grep -Fq 'allowsPictureInPicturePlayback = true' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player must retain system picture-in-picture support."
+  exit 1
+}
 python3 - <<'PY'
 from pathlib import Path
 detail = Path("Beixiaoguo/Views/SeriesDetailView.swift").read_text()
