@@ -31,7 +31,7 @@ struct BeixiaoguoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(player: model.player)
                 .environmentObject(model)
                 .preferredColorScheme(
                     appearance == "light" ? .light :

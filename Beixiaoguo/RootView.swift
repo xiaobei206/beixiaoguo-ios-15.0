@@ -4,14 +4,19 @@ import BeixiaoguoCore
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var player: PlayerManager
     @State private var selectedTab = 0
+
+    init(player: PlayerManager) {
+        _player = ObservedObject(wrappedValue: player)
+    }
 
     private var playerPresentation: Binding<Bool> {
         Binding(
-            get: { model.player.isPresented },
+            get: { player.isPresented },
             set: { presented in
-                if !presented && model.player.isPresented {
-                    model.player.dismiss()
+                if !presented && player.isPresented {
+                    player.dismiss()
                 }
             }
         )
@@ -51,7 +56,7 @@ struct RootView: View {
         // Present from the real app root, not from a 1×1 background UIKit view.
         .fullScreenCover(isPresented: playerPresentation) {
             PlayerScreen()
-                .environmentObject(model.player)
+                .environmentObject(player)
                 .environmentObject(model)
                 .interactiveDismissDisabled(true)
         }
