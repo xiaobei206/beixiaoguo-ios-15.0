@@ -39,23 +39,21 @@ struct MineView: View {
                 }
             }
             Section("观看历史") {
-                if model.history.isEmpty { Text("播放过的内容会显示在这里").foregroundColor(.secondary) }
-                else {
+                if model.history.isEmpty {
+                    Text("播放过的内容会显示在这里").foregroundColor(.secondary)
+                } else {
                     ForEach(model.history) { item in
-                        Button {
-                            Task { await model.resumeHistory(item) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                CoverRow(coverURL: item.coverURL, title: item.title,
-                                         subtitle: "继续：第\(item.episodeNumber)集 · \(Self.position(item.position))")
-                                if model.resumingHistoryID == item.seriesID {
-                                    ProgressView().padding(.trailing, 6)
-                                }
-                            }
+                        NavigationLink(destination: SeriesDetailView(
+                            seriesID: item.seriesID,
+                            historyRecord: item
+                        )) {
+                            CoverRow(
+                                coverURL: item.coverURL,
+                                title: item.title,
+                                subtitle: "继续：第\(item.episodeNumber)集 · \(Self.position(item.position))"
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .disabled(model.resumingHistoryID != nil)
-                        .accessibilityLabel("继续播放\(item.title)，第\(item.episodeNumber)集，\(Self.position(item.position))")
+                        .accessibilityLabel("查看\(item.title)详情，上次播放第\(item.episodeNumber)集，\(Self.position(item.position))")
                         .swipeActions {
                             Button(role: .destructive) { model.removeHistory(item.seriesID) } label: {
                                 Label("删除", systemImage: "trash")
@@ -65,6 +63,7 @@ struct MineView: View {
                     Button("清空观看记录", role: .destructive) { model.clearHistory() }
                 }
             }
+
             Section("实验室与设置") {
                 NavigationLink(destination: PlaybackLabView()) { Label("播放实验室", systemImage: "waveform.path.ecg") }
                 NavigationLink(destination: SettingsView()) { Label("设置与诊断", systemImage: "gearshape") }

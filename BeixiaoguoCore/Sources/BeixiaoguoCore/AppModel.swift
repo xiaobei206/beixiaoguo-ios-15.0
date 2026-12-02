@@ -364,18 +364,18 @@ public final class AppModel: ObservableObject {
             let (series, episodes) = try await (seriesRequest, episodesRequest)
             guard let index = episodes.firstIndex(where: { $0.id == record.episodeID })
                     ?? episodes.firstIndex(where: { $0.number == record.episodeNumber }) else {
-                throw AppError("找不到历史记录对应的第 (record.episodeNumber) 集，请进入剧集详情重新选择")
+                throw AppError("找不到历史记录对应的第 \(record.episodeNumber) 集，请进入剧集详情重新选择")
             }
             guard episodes[index].playable else {
-                throw AppError("历史记录对应的第 (record.episodeNumber) 集暂时不可播放")
+                throw AppError("历史记录对应的第 \(record.episodeNumber) 集暂时不可播放")
             }
 
             let resumeAt = max(0, record.position.isFinite ? record.position : 0)
-            appendDiagnostic("从观看历史恢复：(record.title)，第 (episodes[index].number) 集，(Int(resumeAt)) 秒")
+            appendDiagnostic("从观看历史恢复：\(record.title)，第 \(episodes[index].number) 集，\(Int(resumeAt)) 秒")
             await player.play(series: series, episodes: episodes, at: index, resumeAt: resumeAt)
         } catch {
             historyResumeError = error.localizedDescription
-            appendDiagnostic("观看历史恢复失败：(record.seriesID)，(error.localizedDescription)")
+            appendDiagnostic("观看历史恢复失败：\(record.seriesID)，\(error.localizedDescription)")
         }
     }
 

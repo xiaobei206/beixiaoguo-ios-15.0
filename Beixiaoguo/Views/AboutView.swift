@@ -63,7 +63,7 @@ struct AboutView: View {
                         .stroke(gold.opacity(0.38), lineWidth: 1))
                     .shadow(color: gold.opacity(0.16), radius: 16, y: 4)
 
-                Text("TO 汜忆模糊")
+                Text("TO 汜忆`模糊`")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundColor(gold)
 

@@ -146,9 +146,15 @@ struct PlayerScreen: View {
     private func playerSurface(size: CGSize, isLandscape: Bool) -> some View {
         let content = ZStack {
             PlayerController(player: player.avPlayer)
+                .frame(width: size.width, height: size.height)
+                .background(Color.black)
+
             DanmakuOverlay(player: player)
+                .frame(width: size.width, height: size.height)
                 .allowsHitTesting(false)
         }
+        .frame(width: size.width, height: size.height)
+        .clipped()
 
         return Group {
             if isLandscape {
