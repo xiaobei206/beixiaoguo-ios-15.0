@@ -348,6 +348,7 @@ struct PlayerScreen: View {
             }
             .accessibilityLabel("更多播放器选项")
             }
+        }
     }
 
     private func statusPanel() -> some View {
