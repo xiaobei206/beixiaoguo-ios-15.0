@@ -26,6 +26,10 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmedBytes: Int64 = 0
     @Published public var speed: Float = 1.0 {
         didSet {
+            // AVPlayerViewController's native play action calls play(), which
+            // resumes at defaultRate. Keep that in sync with the app's speed
+            // selector so pausing in AVKit never silently drops back to 1×.
+            avPlayer.defaultRate = speed
             if avPlayer.rate > 0 { avPlayer.rate = speed }
         }
     }
