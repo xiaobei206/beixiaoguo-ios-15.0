@@ -110,6 +110,8 @@ struct PlayerScreen: View {
         let size = geometry.size
         let isLandscape = size.width > size.height
         let topInset = max(geometry.safeAreaInsets.top, CGFloat(8))
+        let minimumHorizontalInset: CGFloat = isLandscape ? 48 : 12
+        let horizontalInset = max(max(geometry.safeAreaInsets.leading, geometry.safeAreaInsets.trailing), minimumHorizontalInset)
         let bottomInset = max(geometry.safeAreaInsets.bottom, CGFloat(12))
 
         // Top alignment is critical: a default ZStack centers intrinsic-height
@@ -117,7 +119,7 @@ struct PlayerScreen: View {
         // of the video in both portrait and landscape.
         return ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            playerSurface(size: size, isLandscape: isLandscape)
+            playerSurface(size: size)
 
             // Keep app-only controls in a compact top band. AVKit retains the
             // central transport controls, timeline, AirPlay and Picture in Picture.
@@ -125,17 +127,9 @@ struct PlayerScreen: View {
                 controlsOverlay(
                     size: size,
                     isLandscape: isLandscape,
-                    topInset: topInset
+                    topInset: topInset,
+                    horizontalInset: horizontalInset
                 )
-            } else if isLandscape {
-                // A small, always-visible status pill is the only tap target used
-                // to reveal the toolbar again; the video surface stays untouched.
-                ClockBatteryPill()
-                    .onTapGesture { revealControls() }
-                    .padding(.top, topInset + 8)
-                    .frame(width: size.width, height: topInset + 44, alignment: .top)
-                    .transition(.opacity)
-                    .zIndex(2)
             }
 
             if hasStatusMessage {
@@ -146,11 +140,15 @@ struct PlayerScreen: View {
         .background(Color.black)
     }
 
-    private func playerSurface(size: CGSize, isLandscape: Bool) -> some View {
-        let content = ZStack {
-            PlayerController(player: player.avPlayer)
-                .frame(width: size.width, height: size.height)
-                .background(Color.black)
+    private func playerSurface(size: CGSize) -> some View {
+        ZStack {
+            // Observe canvas taps inside AVPlayerViewController without adding
+            // a SwiftUI gesture layer above AVKit's native controls.
+            PlayerController(player: player.avPlayer) {
+                handleCanvasTap()
+            }
+            .frame(width: size.width, height: size.height)
+            .background(Color.black)
 
             DanmakuOverlay(player: player)
                 .frame(width: size.width, height: size.height)
@@ -158,18 +156,6 @@ struct PlayerScreen: View {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-
-        return Group {
-            if isLandscape {
-                // Do not install an app-level tap recognizer over AVKit controls.
-                content
-            } else {
-                content.simultaneousGesture(
-                    TapGesture().onEnded { handleCanvasTap() }
-                )
-            }
-        }
-        .frame(width: size.width, height: size.height)
         .background(Color.black)
         .contentShape(Rectangle())
         .allowsHitTesting(!dualLocked)
@@ -178,13 +164,15 @@ struct PlayerScreen: View {
     private func controlsOverlay(
         size: CGSize,
         isLandscape: Bool,
-        topInset: CGFloat
+        topInset: CGFloat,
+        horizontalInset: CGFloat
     ) -> some View {
-        // Only the toolbar's actual top strip is hit-testable. Do not put a
-        // full-screen transparent SwiftUI layer above AVPlayerViewController.
+        // AVKit owns the first/top control row. Keep our separate toolbar below
+        // it so native close, PiP, AirPlay and transport controls stay unobstructed.
+        let nativeControlClearance: CGFloat = isLandscape ? 42 : 82
         header(isLandscape: isLandscape)
-            .padding(.top, topInset)
-            .padding(.horizontal, 4)
+            .padding(.top, topInset + nativeControlClearance)
+            .padding(.horizontal, horizontalInset)
             .frame(width: size.width, alignment: .top)
             .transition(.opacity)
             .zIndex(2)
@@ -856,6 +844,45 @@ private final class DanmakuDrawingView: UIView {
 
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
+    let onCanvasTap: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onCanvasTap: () -> Void
+
+        init(onCanvasTap: @escaping () -> Void) {
+            self.onCanvasTap = onCanvasTap
+        }
+
+        @objc func handleCanvasTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended else { return }
+            onCanvasTap()
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // AVKit must receive the same canvas tap to reveal its own controls.
+            true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            // Leave native buttons and sliders entirely to AVKit.
+            var candidate = touch.view
+            while let view = candidate {
+                if view is UIControl { return false }
+                candidate = view.superview
+            }
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCanvasTap: onCanvasTap)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -866,10 +893,21 @@ private struct PlayerController: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.updatesNowPlayingInfoCenter = true
+
+        let canvasTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleCanvasTap(_:))
+        )
+        canvasTap.delegate = context.coordinator
+        canvasTap.cancelsTouchesInView = false
+        canvasTap.delaysTouchesBegan = false
+        canvasTap.delaysTouchesEnded = false
+        controller.view.addGestureRecognizer(canvasTap)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        context.coordinator.onCanvasTap = onCanvasTap
         if controller.player !== player { controller.player = player }
         controller.videoGravity = .resizeAspect
     }
