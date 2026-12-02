@@ -58,7 +58,9 @@ public final class PlayerManager: ObservableObject {
         self.client = client
         avPlayer.automaticallyWaitsToMinimizeStalling = true
         avPlayer.allowsExternalPlayback = true
+#if os(iOS)
         avPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
+        #endif
     }
 
     public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
