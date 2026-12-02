@@ -902,7 +902,11 @@ private struct PlayerController: UIViewControllerRepresentable {
         canvasTap.cancelsTouchesInView = false
         canvasTap.delaysTouchesBegan = false
         canvasTap.delaysTouchesEnded = false
-        controller.view.addGestureRecognizer(canvasTap)
+        // Apple places contentOverlayView between the video and AVKit controls.
+        // Keeping the observer here means native buttons/sliders remain above it.
+        if let contentOverlay = controller.contentOverlayView {
+            contentOverlay.addGestureRecognizer(canvasTap)
+        }
         return controller
     }
 

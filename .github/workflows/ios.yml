@@ -44,10 +44,25 @@ jobs:
       - name: Resolve SDK v1.0.2 and verify SwiftPM checksum
         run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
 
-      - name: Unit tests and real anonymous SDK smoke test
+      - name: Deterministic unit tests
+        run: swift test --package-path BeixiaoguoCore
+
+      - name: Real anonymous SDK smoke test (retry transient empty responses)
         env:
           OPENHONGGUO_ONLINE_TESTS: "1"
-        run: swift test --package-path BeixiaoguoCore
+        run: |
+          for attempt in 1 2 3; do
+            echo "Anonymous SDK smoke test attempt $attempt/3"
+            if swift test --package-path BeixiaoguoCore --filter testAnonymousDiscoveryAgainstRealServiceWhenEnabled; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Smoke test failed; retrying after a short cooldown."
+              sleep 12
+            fi
+          done
+          echo "::error::Anonymous SDK smoke test failed after 3 attempts."
+          exit 1
 
       - name: Build iOS Simulator product
         run: |
