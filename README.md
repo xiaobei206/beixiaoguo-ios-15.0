@@ -1,5 +1,12 @@
 # 贝小果 iOS 15.0
 
+## v1.0.12 · 同步 openhongguo v1.0.2
+
+- SwiftPM 精确依赖从 v1.0.0 升级到自有正式 Release v1.0.2，并通过包内 XCFramework checksum 校验。
+- 同步 V5 播放协议参数、分集内容类型、设备画像和签名请求头；保留 iOS 15.0 部署目标、Range/CENC 和现有播放器交互。
+- CI 重新执行 SDK/业务测试、iOS 15 模拟器构建、设备归档、未签名 IPA 结构及 SHA-256 校验。
+- 构建通过不代表 iPhone 15.6/16.1 实机播放已经验收。
+
 独立维护的原生 SwiftUI iPhone / iPad 客户端，最低部署版本为 **iOS 15.0**，因此覆盖 iOS 15.6 与 iOS 16.1。此仓库以已发布的 [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1) 为功能与代码迁移基线，向下兼容，不从零重写业务逻辑。
 
 
@@ -92,7 +99,7 @@
 
 - 五个底部入口：推荐、排行榜、新剧、搜索、我的。
 - Combine 状态管理（`ObservableObject` / `@StateObject`），使用 iOS 15 可用的 `NavigationView`，不依赖 iOS 16 的 `NavigationStack`。
-- 自有 [openhongguo v1.0.0](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.0) 匿名 SDK，SwiftPM 精确版本依赖，无需登录。
+- 自有 [openhongguo v1.0.2](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.2) 匿名 SDK，SwiftPM 精确版本依赖，无需登录。
 - 推荐、热搜建议、排行榜、新剧、搜索、剧集详情、多季与分集列表。
 - 本地收藏、观看历史、播放进度保存与恢复。
 - AVPlayer 播放 progressive MP4 / HLS；倍速、可用画质切换、上一集、下一集、自动下一集及系统播放器控制。
@@ -112,7 +119,7 @@
 
 ## 许可与参考来源
 
-- [openhongguo v1.0.0](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.0)：自有匿名 SDK，Apache License 2.0，精确锁定版本；不跟随上游 main。
+- [openhongguo v1.0.2](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.2)：自有匿名 SDK，Apache License 2.0，精确锁定版本；不跟随滚动 main。
 - [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1)：本次兼容迁移基线，保留已验证的产品功能、Range/CENC 实现和测试。
 - [beixiaoguo-ios](https://github.com/xiaobei206/beixiaoguo-ios) 与 [kaixinguo-android](https://github.com/xiaobei206/kaixinguo-android)：分别用于参考上游 iOS 媒体实现及 Android 产品能力，不将现代版 iOS UI 架构直接移植进 iOS 15。
 - CENC 与 progressive MP4 Range loader 保留 MIT 版权及许可文本；SDK 许可文本随应用资源保留。
