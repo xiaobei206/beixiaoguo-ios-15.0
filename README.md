@@ -125,3 +125,5 @@
 - CENC 与 progressive MP4 Range loader 保留 MIT 版权及许可文本；SDK 许可文本随应用资源保留。
 
 播放器不支持 DASH manifest；需要登录的内容仍受服务端匿名权限限制。AirPlay 专用转发服务器和 Android 完整诊断面板不属于本项目当前功能。
+
+- 2026-12-02：SDK v1.0.2 更新后的 iOS 15.0 API/部署目标门禁已同步修正；本提交触发最终 v1.0.12 Release 验证。该版本继续保留 iOS 15.0 最低部署目标。
