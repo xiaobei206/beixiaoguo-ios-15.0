@@ -837,11 +837,21 @@ private final class DanmakuDrawingView: UIView {
 
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
+    let fillsScreen: Bool
+
+    final class Coordinator {
+        var fillsScreen: Bool
+        init(fillsScreen: Bool) { self.fillsScreen = fillsScreen }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(fillsScreen: fillsScreen)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
-        controller.videoGravity = .resizeAspect
+        controller.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
@@ -851,5 +861,9 @@ private struct PlayerController: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
+        if context.coordinator.fillsScreen != fillsScreen {
+            controller.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
+            context.coordinator.fillsScreen = fillsScreen
+        }
     }
 }
