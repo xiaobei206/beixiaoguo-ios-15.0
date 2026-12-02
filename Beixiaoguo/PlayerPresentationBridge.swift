@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 import BeixiaoguoCore
 
 /// Presents the player from UIKit so its hosting controller can request hidden
@@ -23,6 +24,7 @@ final class PlayerPresentationController: UIViewController {
     private weak var model: AppModel?
     private var shouldPresentPlayer = false
     private var playerController: PlayerFullscreenHostingController?
+    private var presentationObservation: AnyCancellable?
 
     override func loadView() {
         let view = UIView(frame: .zero)
@@ -37,7 +39,18 @@ final class PlayerPresentationController: UIViewController {
     }
 
     func update(player: PlayerManager, model: AppModel, shouldPresent: Bool) {
-        self.player = player
+        if self.player !== player {
+            self.player = player
+            presentationObservation = player.$isPresented
+                .removeDuplicates()
+                .sink { [weak self] value in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.shouldPresentPlayer = value
+                        self.reconcilePresentation()
+                    }
+                }
+        }
         self.model = model
         shouldPresentPlayer = shouldPresent
         DispatchQueue.main.async { [weak self] in
@@ -46,25 +59,29 @@ final class PlayerPresentationController: UIViewController {
     }
 
     private func reconcilePresentation() {
-        guard isViewLoaded, view.window != nil else { return }
-
-        if shouldPresentPlayer {
-            guard playerController == nil,
-                  presentedViewController == nil,
-                  let player,
-                  let model else { return }
-
-            let controller = PlayerFullscreenHostingController(player: player, model: model)
-            controller.modalPresentationStyle = .fullScreen
-            controller.isModalInPresentation = true
-            playerController = controller
-            present(controller, animated: false)
-        } else if let controller = playerController {
+        // A full-screen modal can temporarily remove this anchor view from the
+        // window hierarchy. Dismissal must still run when the published player
+        // state flips to false, even when the anchor itself is off-window.
+        if !shouldPresentPlayer {
+            guard let controller = playerController else { return }
             controller.dismiss(animated: false) { [weak self, weak controller] in
                 guard let self, self.playerController === controller else { return }
                 self.playerController = nil
             }
+            return
         }
+
+        guard isViewLoaded, view.window != nil,
+              playerController == nil,
+              presentedViewController == nil,
+              let player,
+              let model else { return }
+
+        let controller = PlayerFullscreenHostingController(player: player, model: model)
+        controller.modalPresentationStyle = .fullScreen
+        controller.isModalInPresentation = true
+        playerController = controller
+        present(controller, animated: false)
     }
 }
 
