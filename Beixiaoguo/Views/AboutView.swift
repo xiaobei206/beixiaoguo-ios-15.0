@@ -70,7 +70,7 @@ struct AboutView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// One personal card adapts its palette to the system appearance.
+    /// A quiet, personal card with an ornamental heart instead of the app logo.
     private var dedicationCard: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -92,46 +92,75 @@ struct AboutView: View {
                 }
             }
 
-            VStack(spacing: 16) {
-                Image("BeixiaoguoBrand")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 92, height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(gold.opacity(0.38), lineWidth: 1)
-                    )
-                    .shadow(color: gold.opacity(0.16), radius: 16, y: 4)
+            VStack(spacing: 14) {
+                dedicationEmblem
 
                 Text("TO 汜忆`模糊`")
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .foregroundColor(gold)
 
-                Text("A little joy, every time you open the app.")
-                    .font(.system(size: 16, weight: .medium))
+                Text("你负责开心，我负责一直偏心。")
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(dedicationTextColor)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text("A little iOS app, made just for you.")
-                    .font(.subheadline)
-                    .foregroundColor(dedicationSecondaryColor)
+                    .font(.system(size: 10, weight: .regular, design: .serif).italic())
+                    .foregroundColor(dedicationSecondaryColor.opacity(0.72))
+                    .tracking(0.25)
                     .multilineTextAlignment(.center)
-                    .lineSpacing(3)
+                    .padding(.top, -7)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 22)
-            .padding(.vertical, 30)
+            .padding(.vertical, 28)
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 350)
+        .frame(minHeight: 340)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(gold.opacity(0.25), lineWidth: 1)
         )
+    }
+
+    private var dedicationEmblem: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(
+                    colors: [
+                        Color(red: 0.43, green: 0.25, blue: 0.40),
+                        Color(red: 0.76, green: 0.48, blue: 0.49),
+                        Color(red: 0.88, green: 0.71, blue: 0.56)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+
+            Circle()
+                .stroke(Color.white.opacity(0.38), lineWidth: 1)
+                .padding(5)
+
+            Image(systemName: "heart.fill")
+                .font(.system(size: 34, weight: .regular))
+                .foregroundColor(Color(red: 1.00, green: 0.91, blue: 0.84))
+                .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
+
+            Image(systemName: "sparkle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(.white.opacity(0.92))
+                .offset(x: 19, y: -19)
+
+            Image(systemName: "sparkle")
+                .font(.system(size: 8, weight: .medium))
+                .foregroundColor(.white.opacity(0.72))
+                .offset(x: -20, y: 16)
+        }
+        .frame(width: 82, height: 82)
+        .shadow(color: Color(red: 0.52, green: 0.30, blue: 0.42).opacity(0.20), radius: 15, y: 5)
+        .accessibilityHidden(true)
     }
 
     private var version: String {

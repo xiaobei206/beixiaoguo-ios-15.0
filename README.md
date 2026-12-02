@@ -3,6 +3,14 @@
 独立维护的原生 SwiftUI iPhone / iPad 客户端，最低部署版本为 **iOS 15.0**，因此覆盖 iOS 15.6 与 iOS 16.1。此仓库以已发布的 [beixiaoguo-ios-16.1](https://github.com/xiaobei206/beixiaoguo-ios-16.1) 为功能与代码迁移基线，向下兼容，不从零重写业务逻辑。
 
 
+## v1.0.11 · 关于寄语、海报栏与 App 图标修复
+
+- 关于页主寄语改为中文“你负责开心，我负责一直偏心。”，给专属对象的句子保持中文，不做英译。
+- 移除关于页中的贝小果品牌图，改为独立的心形与微光装饰；“A little iOS app, made just for you.” 降到 10pt 斜体、弱化显示，像一行不经意的小注。
+- “我的收藏”和“观看历史”改成横向海报栏，默认一屏约三张，超过三项提示向左滑动，不再用“更多”按钮；卡片长按仍可取消收藏/删除记录，清空历史保留。
+- 水晶苹果图片仍使用当前品牌原图；新建独立的 `BeixiaoguoCrystalIcon` AppIcon 资源名，并明确设置 `CFBundleIconName`，以刷新安装包内的系统图标标识，降低多任务卡片继续显示旧图标缓存的可能。
+- SDK 与播放业务逻辑未改动；增加 UI 和图标配置防回归检查。
+
 ## v1.0.10 · UI 布局回归修复
 
 - 底部栏目严格按 1.0.6 截图排列为“推荐、排行榜、新剧、搜索、我的”；“我的”固定最右，搜索在第四位。
@@ -82,7 +90,7 @@
 
 ## 已移植功能
 
-- 五个底部入口：推荐、排行榜、新剧、我的、搜索。
+- 五个底部入口：推荐、排行榜、新剧、搜索、我的。
 - Combine 状态管理（`ObservableObject` / `@StateObject`），使用 iOS 15 可用的 `NavigationView`，不依赖 iOS 16 的 `NavigationStack`。
 - 自有 [openhongguo v1.0.0](https://github.com/xiaobei206/openhongguo/releases/tag/v1.0.0) 匿名 SDK，SwiftPM 精确版本依赖，无需登录。
 - 推荐、热搜建议、排行榜、新剧、搜索、剧集详情、多季与分集列表。

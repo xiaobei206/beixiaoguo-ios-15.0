@@ -63,8 +63,48 @@ if grep -Fq '.preferredColorScheme(.dark)' Beixiaoguo/Views/AboutView.swift; the
   echo "About page must not force dark appearance."
   exit 1
 fi
-grep -Fq 'A little joy, every time you open the app.' Beixiaoguo/Views/AboutView.swift || {
-  echo "About page must include the English-only dedication."
+grep -Fq 'Text("你负责开心，我负责一直偏心。")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page must include the personal Chinese dedication."
+  exit 1
+}
+grep -Fq 'Text("A little iOS app, made just for you.")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About page must retain the subtle English note."
+  exit 1
+}
+grep -Fq '.font(.system(size: 10, weight: .regular, design: .serif).italic())' Beixiaoguo/Views/AboutView.swift || {
+  echo "The English note must remain small and understated."
+  exit 1
+}
+if grep -Fq 'Image("BeixiaoguoBrand")' Beixiaoguo/Views/AboutView.swift; then
+  echo "About dedication must use its own ornament, not the Beixiaoguo app icon."
+  exit 1
+fi
+grep -Fq 'ScrollView(.horizontal, showsIndicators: false)' Beixiaoguo/Views/MineView.swift || {
+  echo "Favorites and history must use horizontal poster shelves."
+  exit 1
+}
+grep -Fq 'if count > 3' Beixiaoguo/Views/MineView.swift || {
+  echo "Poster shelves must hint at left-swipe browsing when more than three items exist."
+  exit 1
+}
+grep -Fq 'contextMenu' Beixiaoguo/Views/MineView.swift || {
+  echo "Poster cards must preserve remove/unfavorite actions."
+  exit 1
+}
+grep -Fq 'ASSETCATALOG_COMPILER_APPICON_NAME: BeixiaoguoCrystalIcon' project.yml || {
+  echo "The app must use the refreshed crystal-apple icon catalog."
+  exit 1
+}
+grep -Fq 'INFOPLIST_KEY_CFBundleIconName: BeixiaoguoCrystalIcon' project.yml || {
+  echo "The bundle must explicitly name the refreshed app icon."
+  exit 1
+}
+grep -Fq 'BeixiaoguoCrystalIcon.appiconset/BeixiaoguoCrystalIcon.png' scripts/make-app-icon.swift || {
+  echo "The crystal-apple icon generator must write the new icon catalog."
+  exit 1
+}
+grep -Fq 'filename" : "BeixiaoguoCrystalIcon.png"' Assets.xcassets/BeixiaoguoCrystalIcon.appiconset/Contents.json || {
+  echo "The refreshed app icon set must reference the generated PNG."
   exit 1
 }
 grep -Fq '.navigationTitle("About")' Beixiaoguo/Views/AboutView.swift || {

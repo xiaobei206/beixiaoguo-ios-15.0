@@ -1,8 +1,8 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.10
+## 当前版本：v1.0.11
 
-本版本按 1.0.6 截图修正底部栏目顺序、关于页英文文案、详情页海报旁的标题/集数/收藏顺序和封面模糊背景，并移除播放器顶部多余渐变、调整边距及右侧按钮间距。播放器交互边界仍见 [播放器交互说明](PLAYER-INTERACTION-v1.0.8.md)。
+本版本继续修正 UI：关于页给专属对象的主寄语使用中文，副句缩小为不经意的小字，并换用独立心形装饰；收藏和历史改为可横向滑动的三张海报栏；水晶苹果 AppIcon 使用独立新资源名，明确刷新 Bundle 图标标识。未改动 SDK 或播放业务逻辑。
 
 ## 固定目标
 
@@ -45,7 +45,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.10.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.11.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 

@@ -1,8 +1,20 @@
 import SwiftUI
+import UIKit
 import BeixiaoguoCore
 
 struct MineView: View {
     @EnvironmentObject private var model: AppModel
+
+    /// Three poster tiles fit across a typical iPhone width; the rest remain
+    /// in the same horizontal shelf and can be reached with a left swipe.
+    private var posterCardWidth: CGFloat {
+        min(116, max(76, (UIScreen.main.bounds.width - 84) / 3))
+    }
+
+    private var posterShelfHeight: CGFloat {
+        posterCardWidth * 1.42 + 60
+    }
+
     var body: some View {
         List {
             Section {
@@ -23,45 +35,85 @@ struct MineView: View {
                 }
                 .padding(.vertical, 8)
             }
-            Section("我的收藏") {
-                if model.favorites.isEmpty { Text("还没有收藏的剧集").foregroundColor(.secondary) }
-                else {
-                    ForEach(model.favorites) { item in
-                        NavigationLink(destination: SeriesDetailView(seriesID: item.seriesID)) {
-                            CoverRow(coverURL: item.coverURL, title: item.title, subtitle: item.subtitle)
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { model.toggleFavorite(item) } label: {
-                                Label("取消收藏", systemImage: "star.slash")
-                            }
-                        }
-                    }
-                }
-            }
-            Section("观看历史") {
-                if model.history.isEmpty {
-                    Text("播放过的内容会显示在这里").foregroundColor(.secondary)
+
+            Section {
+                if model.favorites.isEmpty {
+                    Text("还没有收藏的剧集")
+                        .foregroundColor(.secondary)
                 } else {
-                    ForEach(model.history) { item in
-                        NavigationLink(destination: SeriesDetailView(
-                            seriesID: item.seriesID,
-                            historyRecord: item
-                        )) {
-                            CoverRow(
-                                coverURL: item.coverURL,
-                                title: item.title,
-                                subtitle: "继续：第\(item.episodeNumber)集 · \(Self.position(item.position))"
-                            )
-                        }
-                        .accessibilityLabel("查看\(item.title)详情，上次播放第\(item.episodeNumber)集，\(Self.position(item.position))")
-                        .swipeActions {
-                            Button(role: .destructive) { model.removeHistory(item.seriesID) } label: {
-                                Label("删除", systemImage: "trash")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(model.favorites) { item in
+                                NavigationLink(destination: SeriesDetailView(seriesID: item.seriesID)) {
+                                    MinePosterCard(
+                                        coverURL: item.coverURL,
+                                        title: item.title,
+                                        subtitle: item.subtitle,
+                                        width: posterCardWidth
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        model.toggleFavorite(item)
+                                    } label: {
+                                        Label("取消收藏", systemImage: "star.slash")
+                                    }
+                                }
                             }
                         }
+                        .padding(.vertical, 3)
                     }
-                    Button("清空观看记录", role: .destructive) { model.clearHistory() }
+                    .frame(height: posterShelfHeight)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
                 }
+            } header: {
+                shelfHeader("我的收藏", count: model.favorites.count)
+            }
+
+            Section {
+                if model.history.isEmpty {
+                    Text("播放过的内容会显示在这里")
+                        .foregroundColor(.secondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(model.history) { item in
+                                NavigationLink(destination: SeriesDetailView(
+                                    seriesID: item.seriesID,
+                                    historyRecord: item
+                                )) {
+                                    MinePosterCard(
+                                        coverURL: item.coverURL,
+                                        title: item.title,
+                                        subtitle: "第\(item.episodeNumber)集 · \(Self.position(item.position))",
+                                        width: posterCardWidth
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("查看\(item.title)详情，上次播放第\(item.episodeNumber)集，\(Self.position(item.position))")
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        model.removeHistory(item.seriesID)
+                                    } label: {
+                                        Label("删除观看记录", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .frame(height: posterShelfHeight)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+
+                    Button("清空观看记录", role: .destructive) {
+                        model.clearHistory()
+                    }
+                }
+            } header: {
+                shelfHeader("观看历史", count: model.history.count)
             }
 
             Section("实验室与设置") {
@@ -90,6 +142,20 @@ struct MineView: View {
         }
     }
 
+    @ViewBuilder
+    private func shelfHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+            Spacer()
+            if count > 3 {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 10, weight: .medium))
+                Text("向左滑动")
+                    .font(.caption2)
+            }
+        }
+    }
+
     private static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知"
     }
@@ -98,5 +164,42 @@ struct MineView: View {
         guard seconds.isFinite else { return "进度未知" }
         let value = max(0, Int(seconds))
         return String(format: "%02d:%02d", value / 60, value % 60)
+    }
+}
+
+private struct MinePosterCard: View {
+    let coverURL: String
+    let title: String
+    let subtitle: String
+    let width: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            CoverImage(url: coverURL)
+                .frame(width: width, height: width * 1.42)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 0.6)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 5, y: 2)
+
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+                .frame(width: width, height: 30, alignment: .topLeading)
+
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .frame(width: width, alignment: .leading)
+            }
+        }
+        .frame(width: width, alignment: .topLeading)
+        .contentShape(Rectangle())
     }
 }

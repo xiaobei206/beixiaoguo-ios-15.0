@@ -114,7 +114,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} UI 布局回归修复：底部栏目按 1.0.6 截图排列为推荐、排行榜、新剧、搜索、我的；关于页除底部感谢句外统一使用英文；详情页最后三行为剧名、全 N 集、收藏，并强化封面模糊背景；播放器移除顶部灰黑渐变、收紧边缘间距并疏开右侧按钮。包含防回归检查、iOS 15.0 模拟器/设备构建及未签名 SideStore IPA。云端 CI 不代表真实 iPhone 已完成播放验收。"
+          NOTES="v${VERSION} 关于页寄语精修：中文主句“你负责开心，我负责一直偏心。”，10pt 斜体英文副句低调呈现，心形微光装饰替代品牌图。我的页收藏和历史改为横向海报栏，一屏约三张，向左滑动查看更多，保留删除/取消收藏。水晶苹果继续使用当前原图，但切换到新 BeixiaoguoCrystalIcon 资源名并显式更新 CFBundleIconName，尝试解决多任务卡片旧图标缓存。SDK 和播放业务未更改。附防回归检查、iOS 15.0 模拟器/设备构建与未签名 SideStore IPA。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."

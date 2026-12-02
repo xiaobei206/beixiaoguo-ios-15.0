@@ -5,7 +5,10 @@ import Foundation
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let sourceURL = root.appendingPathComponent("Assets.xcassets/BeixiaoguoBrand.imageset/BeixiaoguoBrand.jpg")
-let outputURL = root.appendingPathComponent("Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+let outputURLs = [
+    root.appendingPathComponent("Assets.xcassets/AppIcon.appiconset/AppIcon.png"),
+    root.appendingPathComponent("Assets.xcassets/BeixiaoguoCrystalIcon.appiconset/BeixiaoguoCrystalIcon.png")
+]
 let expectedSHA256 = "6f249924ec399cf5d451d4f749c444cd9dcacf259f2fe9ec9f7a831cb79a98d0"
 
 let data = try Data(contentsOf: sourceURL)
@@ -49,12 +52,14 @@ source.draw(
 )
 NSGraphicsContext.restoreGraphicsState()
 
-try FileManager.default.createDirectory(
-    at: outputURL.deletingLastPathComponent(),
-    withIntermediateDirectories: true
-)
 guard let png = bitmap.representation(using: .png, properties: [:]) else {
     fatalError("Could not encode AppIcon PNG")
 }
-try png.write(to: outputURL)
-print("Generated AppIcon from the shared crystal-apple source: \(outputURL.path)")
+for outputURL in outputURLs {
+    try FileManager.default.createDirectory(
+        at: outputURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try png.write(to: outputURL)
+    print("Generated crystal-apple app icon: \(outputURL.path)")
+}
