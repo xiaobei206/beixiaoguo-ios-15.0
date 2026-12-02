@@ -47,7 +47,6 @@ final class AnonymousSDKSmokeTests: XCTestCase {
         // Anonymous deployments may legitimately omit either ranking or
         // search suggestions. The smoke test verifies the endpoint succeeds
         // and the SDK decodes its response; empty optional sections are valid.
-        let hot = try await client.hotSearch()
-        XCTAssertGreaterThanOrEqual(hot.boards.count + hot.guesses.count, 0)
+        _ = try await client.hotSearch()
     }
 }
