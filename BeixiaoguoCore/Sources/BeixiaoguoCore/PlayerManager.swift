@@ -69,11 +69,24 @@ public final class PlayerManager: ObservableObject {
             onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
             return
         }
+        // Save the previous session before replacing the series context, or the
+        // previous episode can be recorded under the newly selected series ID.
+        if currentEpisode != nil { saveProgress() }
+        avPlayer.pause()
+        prewarmTask?.cancel()
+        let safeResumeAt = max(0, resumeAt.isFinite ? resumeAt : 0)
         currentSeries = series
         episodeList = episodes
+        currentEpisode = nil
+        currentTitle = series.title
+        currentIndex = index
+        availableDefinitions = []
+        currentDefinition = ""
+        position = safeResumeAt
+        duration = 0
         isPresented = true
         completionMessage = nil
-        await loadEpisode(at: index, resumeAt: resumeAt)
+        await loadEpisode(at: index, resumeAt: safeResumeAt, saveCurrentProgress: false)
     }
 
     public func nextEpisode() {
@@ -195,7 +208,7 @@ public final class PlayerManager: ObservableObject {
         prewarmStatus = "待命"
     }
 
-    private func loadEpisode(at index: Int, resumeAt: Double) async {
+    private func loadEpisode(at index: Int, resumeAt: Double, saveCurrentProgress: Bool = true) async {
         guard episodeList.indices.contains(index), let series = currentSeries else { return }
         guard let client else {
             errorMessage = "SDK 未初始化，无法获取播放地址"
@@ -209,7 +222,7 @@ public final class PlayerManager: ObservableObject {
         isLoading = true
         errorMessage = nil
         completionMessage = nil
-        if currentEpisode != nil { saveProgress() }
+        if saveCurrentProgress, currentEpisode != nil { saveProgress() }
         onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episodeList[index].number)")
 
         defer {

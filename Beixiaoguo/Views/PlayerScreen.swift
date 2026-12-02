@@ -10,6 +10,7 @@ struct PlayerScreen: View {
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var model: AppModel
 
+    @AppStorage("beixiaoguo.player.fillScreen") private var fillsScreen = true
     @State private var showCast = false
     @State private var showSearch = false
     @State private var isImmersiveMode = true
@@ -21,39 +22,65 @@ struct PlayerScreen: View {
     private var shouldShowChrome: Bool {
         controlsVisible || !player.isPlaying || dualLocked || player.isLoading ||
         player.errorMessage != nil || player.completionMessage != nil ||
-        !isImmersiveMode || showCast || showSearch
+        !isImmersiveMode || showCast || showSearch || statusMessage != nil
+    }
+
+    private var hasStatusMessage: Bool {
+        player.isLoading || !(player.errorMessage ?? "").isEmpty ||
+        player.completionMessage != nil || statusMessage != nil
     }
 
     var body: some View {
         GeometryReader { geometry in
             let isLandscape = geometry.size.width > geometry.size.height
+            let topInset = max(geometry.safeAreaInsets.top, 12)
+            let bottomInset = max(geometry.safeAreaInsets.bottom, 12)
 
-            VStack(spacing: 0) {
-                if shouldShowChrome {
-                    header(isLandscape: isLandscape)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+            ZStack {
+                Color.black.ignoresSafeArea()
 
+                // The AVPlayer surface always owns the full screen. All app chrome is
+                // layered above it and never reduces the video frame.
                 ZStack {
-                    Color.black
-                    PlayerController(player: player.avPlayer)
-                        .allowsHitTesting(!dualLocked)
+                    PlayerController(player: player.avPlayer, fillsScreen: fillsScreen)
                     DanmakuOverlay(player: player)
                         .allowsHitTesting(false)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: geometry.size.width, height: geometry.size.height)
                 .background(Color.black)
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { handleCanvasTap() })
+                .allowsHitTesting(!dualLocked)
 
                 if shouldShowChrome {
-                    footer()
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    VStack(spacing: 0) {
+                        header(isLandscape: isLandscape)
+                            .padding(.top, topInset)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                    .transition(.opacity)
+                    .zIndex(2)
+                }
+
+                if hasStatusMessage {
+                    VStack {
+                        Spacer(minLength: 0)
+                        statusPanel()
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, bottomInset + 14)
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(3)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: geometry.size.width, height: geometry.size.height)
             .background(Color.black)
         }
+        .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
@@ -147,12 +174,12 @@ struct PlayerScreen: View {
                     .foregroundColor(.white.opacity(0.65))
                     .lineLimit(1)
             }
-            .frame(maxWidth: isLandscape ? 145 : .infinity, alignment: .leading)
+            .frame(maxWidth: isLandscape ? 135 : .infinity, alignment: .leading)
 
             if isLandscape {
-                Spacer(minLength: 3)
+                Spacer(minLength: 2)
                 ClockBatteryPill()
-                Spacer(minLength: 3)
+                Spacer(minLength: 2)
             } else {
                 Spacer(minLength: 0)
             }
@@ -188,17 +215,21 @@ struct PlayerScreen: View {
             .opacity(dualLocked ? 0.42 : 1)
             .accessibilityLabel(isLandscape ? "切换为竖屏" : "切换为横屏")
 
-            Button {
-                toggleDualLock(isLandscape: isLandscape)
-            } label: {
-                toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
+            // Rotation locking only makes sense in landscape. The manual rotate
+            // control remains visible in portrait to let the user enter landscape.
+            if isLandscape {
+                Button {
+                    toggleDualLock(isLandscape: isLandscape)
+                } label: {
+                    toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(dualLocked ? "解除触摸与方向双锁" : "同时锁定触摸与屏幕方向")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dualLocked ? "解除触摸与方向双锁" : "同时锁定触摸与屏幕方向")
 
             Button {
-                autoHideTask?.cancel()
                 controlsVisible = true
+                autoHideTask?.cancel()
                 showCast = true
             } label: {
                 toolbarIcon("tv")
@@ -208,104 +239,21 @@ struct PlayerScreen: View {
 
             Menu {
                 Button {
-                    showSearch = true
-                } label: {
-                    Label("搜索短剧", systemImage: "magnifyingglass")
-                }
-                Button {
-                    isImmersiveMode.toggle()
-                } label: {
-                    Label(
-                        isImmersiveMode ? "关闭沉浸自动隐藏" : "开启沉浸自动隐藏",
-                        systemImage: isImmersiveMode ? "rectangle.inset.filled" : "arrow.up.left.and.arrow.down.right"
-                    )
-                }
-                Button {
-                    player.chooseDanmaku(!player.showDanmaku)
-                } label: {
-                    Label(player.showDanmaku ? "关闭弹幕" : "开启弹幕", systemImage: "text.bubble")
-                }
-            } label: {
-                toolbarIcon("ellipsis")
-            }
-            .accessibilityLabel("更多播放器选项")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.black)
-    }
-
-    private func footer() -> some View {
-        VStack(spacing: 8) {
-            if player.isLoading {
-                HStack(spacing: 8) {
-                    ProgressView().tint(.white)
-                    Text("正在获取播放地址…")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.82))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-            }
-
-            if let error = player.errorMessage, !error.isEmpty {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(.orange)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-            }
-
-            if let message = player.completionMessage {
-                Text(message)
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.78))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-            }
-
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.92))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .transition(.opacity)
-            }
-
-            HStack(spacing: 7) {
-                Button {
                     player.previousEpisode()
                 } label: {
                     Label("上一集", systemImage: "backward.end.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(player.currentIndex > 0 ? .white : .white.opacity(0.35))
-                        .padding(.horizontal, 7)
-                        .frame(height: 34)
-                        .background(Color.white.opacity(0.10), in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .disabled(player.currentIndex == 0)
-                .accessibilityLabel("播放上一集")
-
-                Spacer(minLength: 1)
 
                 Button {
-                    player.chooseDanmaku(!player.showDanmaku)
+                    player.nextEpisode()
                 } label: {
-                    Label("弹幕", systemImage: player.showDanmaku ? "text.bubble.fill" : "text.bubble")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(player.showDanmaku ? .white : .white.opacity(0.58))
-                        .padding(.horizontal, 8)
-                        .frame(height: 34)
-                        .background(Color.white.opacity(player.showDanmaku ? 0.18 : 0.08), in: Capsule())
+                    Label("下一集", systemImage: "forward.end.fill")
                 }
-                .buttonStyle(.plain)
+                .disabled(player.currentEpisode == nil)
 
                 if !player.availableDefinitions.isEmpty {
-                    Menu {
+                    Menu("画质 · \(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)") {
                         ForEach(player.availableDefinitions, id: \.self) { quality in
                             Button {
                                 player.changeQuality(to: quality)
@@ -317,39 +265,84 @@ struct PlayerScreen: View {
                                 }
                             }
                         }
-                    } label: {
-                        Label(player.currentDefinition.isEmpty ? "画质" : player.currentDefinition,
-                              systemImage: "slider.horizontal.3")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .frame(height: 34)
-                            .background(Color.white.opacity(0.10), in: Capsule())
                     }
-                    .accessibilityLabel("选择画质")
                 }
-
-                Spacer(minLength: 1)
 
                 Button {
-                    player.nextEpisode()
+                    player.chooseDanmaku(!player.showDanmaku)
                 } label: {
-                    Label("下一集", systemImage: "forward.end.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(player.currentEpisode != nil ? .white : .white.opacity(0.35))
-                        .padding(.horizontal, 7)
-                        .frame(height: 34)
-                        .background(Color.white.opacity(0.10), in: Capsule())
+                    Label(player.showDanmaku ? "关闭弹幕" : "开启弹幕", systemImage: "text.bubble")
                 }
-                .buttonStyle(.plain)
-                .disabled(player.currentEpisode == nil)
-                .accessibilityLabel("播放下一集")
+
+                Button {
+                    fillsScreen.toggle()
+                } label: {
+                    Label(
+                        fillsScreen ? "完整画面（保留黑边）" : "填满屏幕（可能裁切）",
+                        systemImage: fillsScreen ? "rectangle" : "rectangle.expand.vertical"
+                    )
+                }
+
+                Button {
+                    showSearch = true
+                } label: {
+                    Label("搜索短剧", systemImage: "magnifyingglass")
+                }
+
+                Button {
+                    isImmersiveMode.toggle()
+                } label: {
+                    Label(
+                        isImmersiveMode ? "关闭控制栏自动隐藏" : "开启控制栏自动隐藏",
+                        systemImage: isImmersiveMode ? "eye" : "eye.slash"
+                    )
+                }
+            } label: {
+                toolbarIcon("ellipsis")
             }
-            .padding(.horizontal, 8)
+            .accessibilityLabel("更多播放器选项")
         }
-        .padding(.top, 9)
-        .padding(.bottom, 10)
-        .background(Color.black)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            LinearGradient(
+                colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
+    private func statusPanel() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if player.isLoading {
+                HStack(spacing: 8) {
+                    ProgressView().tint(.white)
+                    Text("正在获取播放地址…")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.88))
+                }
+            }
+            if let error = player.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let message = player.completionMessage {
+                Text(message).font(.caption).foregroundColor(.white.opacity(0.82))
+            }
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func toolbarIcon(_ name: String) -> some View {
@@ -436,6 +429,7 @@ private struct ClockBatteryPill: View {
                 .monospacedDigit()
             Image(systemName: batterySymbol)
                 .font(.system(size: 11, weight: .medium))
+                .foregroundColor(batteryTint)
             Text(batteryText)
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
@@ -482,6 +476,14 @@ private struct ClockBatteryPill: View {
         if batteryLevel >= 0.375 { return "battery.50" }
         if batteryLevel >= 0.125 { return "battery.25" }
         return "battery.0"
+    }
+
+    private var batteryTint: Color {
+        guard batteryLevel >= 0 else { return .white }
+        let percent = Int((batteryLevel * 100).rounded())
+        if percent < 20 { return Color(red: 0.96, green: 0.26, blue: 0.21) }
+        if percent < 40 { return Color(red: 1.0, green: 0.76, blue: 0.03) }
+        return Color(red: 0.30, green: 0.69, blue: 0.31)
     }
 
     private func refreshBattery() {

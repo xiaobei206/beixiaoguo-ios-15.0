@@ -25,6 +25,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var suggestions: [String] = []
     @Published public private(set) var favorites: [LibraryItem]
     @Published public private(set) var history: [WatchRecord]
+    @Published public private(set) var resumingHistoryID: String?
+    @Published public var historyResumeError: String?
     @Published public private(set) var diagnostics: [String] = []
     @Published public private(set) var startupError: String?
     @Published public var lastError: String?
@@ -345,6 +347,40 @@ public final class AppModel: ObservableObject {
     public func clearHistory() {
         history.removeAll()
         storage.save(history, name: "history.json")
+    }
+
+    /// Continue directly from the saved episode and timestamp instead of merely opening details.
+    public func resumeHistory(_ record: WatchRecord) async {
+        guard resumingHistoryID == nil else { return }
+        resumingHistoryID = record.seriesID
+        historyResumeError = nil
+        defer {
+            if resumingHistoryID == record.seriesID { resumingHistoryID = nil }
+        }
+
+        do {
+            async let seriesRequest = fetchSeries(record.seriesID)
+            async let episodesRequest = fetchEpisodes(record.seriesID)
+            let (series, episodes) = try await (seriesRequest, episodesRequest)
+            guard let index = episodes.firstIndex(where: { $0.id == record.episodeID })
+                    ?? episodes.firstIndex(where: { $0.number == record.episodeNumber }) else {
+                throw AppError("找不到历史记录对应的第 (record.episodeNumber) 集，请进入剧集详情重新选择")
+            }
+            guard episodes[index].playable else {
+                throw AppError("历史记录对应的第 (record.episodeNumber) 集暂时不可播放")
+            }
+
+            let resumeAt = max(0, record.position.isFinite ? record.position : 0)
+            appendDiagnostic("从观看历史恢复：(record.title)，第 (episodes[index].number) 集，(Int(resumeAt)) 秒")
+            await player.play(series: series, episodes: episodes, at: index, resumeAt: resumeAt)
+        } catch {
+            historyResumeError = error.localizedDescription
+            appendDiagnostic("观看历史恢复失败：(record.seriesID)，(error.localizedDescription)")
+        }
+    }
+
+    public func clearHistoryResumeError() {
+        historyResumeError = nil
     }
 
     // MARK: - 播放实验室和诊断

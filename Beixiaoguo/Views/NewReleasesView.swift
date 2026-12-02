@@ -43,7 +43,7 @@ struct NewReleasesView: View {
                         ForEach(Array(model.newReleases.enumerated()), id: \.element.seriesId) { index, item in
                             SeriesCard(
                                 seriesID: item.seriesId, title: item.title, coverURL: item.coverUrl,
-                                subtitle: [item.note, item.episodeCount > 0 ? "\(item.episodeCount) 集" : "", item.heat]
+                                subtitle: [item.episodeCount > 0 ? "\(item.episodeCount) 集" : "", item.note, item.heat]
                                     .filter { !$0.isEmpty }.joined(separator: " · ")
                             )
                             .onAppear {

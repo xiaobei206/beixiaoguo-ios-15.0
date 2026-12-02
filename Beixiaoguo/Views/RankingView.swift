@@ -54,7 +54,7 @@ struct RankingView: View {
                                 seriesID: item.seriesId,
                                 title: item.title,
                                 coverURL: item.coverUrl,
-                                subtitle: [item.score, item.episodeCount > 0 ? "\(item.episodeCount) 集" : ""]
+                                subtitle: [item.episodeCount > 0 ? "\(item.episodeCount) 集" : "", item.score]
                                     .filter { !$0.isEmpty }.joined(separator: " · "),
                                 badge: String(format: "%02d", item.position > 0 ? item.position : index + 1),
                                 badgeColor: index < 3 ? .orange : Color.black.opacity(0.68)

@@ -32,6 +32,11 @@ struct SeriesCard: View {
     var badge: String? = nil
     var badgeColor: Color = Color.black.opacity(0.68)
 
+    private var displaySubtitle: String {
+        let value = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? "剧集" : value
+    }
+
     var body: some View {
         NavigationLink(destination: SeriesDetailView(seriesID: seriesID)) {
             VStack(alignment: .leading, spacing: 6) {
@@ -63,13 +68,12 @@ struct SeriesCard: View {
                     .frame(height: 36, alignment: .topLeading)
                     .clipped()
 
-                Text(subtitle.isEmpty ? " " : subtitle)
+                Text(displaySubtitle)
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .frame(height: 16, alignment: .topLeading)
-                    .opacity(subtitle.isEmpty ? 0 : 1)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())

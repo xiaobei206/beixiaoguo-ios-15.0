@@ -42,10 +42,20 @@ struct MineView: View {
                 if model.history.isEmpty { Text("播放过的内容会显示在这里").foregroundColor(.secondary) }
                 else {
                     ForEach(model.history) { item in
-                        NavigationLink(destination: SeriesDetailView(seriesID: item.seriesID)) {
-                            CoverRow(coverURL: item.coverURL, title: item.title,
-                                     subtitle: "第\(item.episodeNumber)集 · \(Self.position(item.position))")
+                        Button {
+                            Task { await model.resumeHistory(item) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                CoverRow(coverURL: item.coverURL, title: item.title,
+                                         subtitle: "继续：第\(item.episodeNumber)集 · \(Self.position(item.position))")
+                                if model.resumingHistoryID == item.seriesID {
+                                    ProgressView().padding(.trailing, 6)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .disabled(model.resumingHistoryID != nil)
+                        .accessibilityLabel("继续播放\(item.title)，第\(item.episodeNumber)集，\(Self.position(item.position))")
                         .swipeActions {
                             Button(role: .destructive) { model.removeHistory(item.seriesID) } label: {
                                 Label("删除", systemImage: "trash")
@@ -66,7 +76,19 @@ struct MineView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped).background(AmbientBackground()).navigationTitle("我的")
+        .listStyle(.insetGrouped)
+        .background(AmbientBackground())
+        .navigationTitle("我的")
+        .alert(isPresented: Binding(
+            get: { model.historyResumeError != nil },
+            set: { if !$0 { model.clearHistoryResumeError() } }
+        )) {
+            Alert(
+                title: Text("无法恢复播放"),
+                message: Text(model.historyResumeError ?? "请稍后重试"),
+                dismissButton: .default(Text("好")) { model.clearHistoryResumeError() }
+            )
+        }
     }
 
     private static var version: String {
