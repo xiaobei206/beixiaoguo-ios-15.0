@@ -26,11 +26,12 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmedBytes: Int64 = 0
     @Published public var speed: Float = 1.0 {
         didSet {
-            // AVPlayerViewController's native play action calls play(), which
-            // resumes at defaultRate. Keep that in sync with the app's speed
-            // selector so pausing in AVKit never silently drops back to 1×.
-            avPlayer.defaultRate = speed
-            if avPlayer.rate > 0 { avPlayer.rate = speed }
+            // Keep a currently playing item at the selected rate. On iOS 15,
+            // AVPlayer has no defaultRate property, so native AVKit resume is
+            // corrected when timeControlStatus returns to .playing below.
+            if avPlayer.rate > 0, abs(avPlayer.rate - speed) > 0.001 {
+                avPlayer.rate = speed
+            }
         }
     }
 
@@ -371,6 +372,12 @@ public final class PlayerManager: ObservableObject {
                 guard let self else { return }
                 self.isPlaying = player.timeControlStatus == .playing
                 if player.timeControlStatus == .playing {
+                    // AVKit's native play button resumes with the player's
+                    // default 1× rate on iOS 15. Re-apply the user's chosen
+                    // rate as soon as the item transitions back to playing.
+                    if abs(player.rate - self.speed) > 0.001 {
+                        player.rate = self.speed
+                    }
                     if self.prewarmStatus == "等待播放开始" || self.prewarmStatus == "参数已保存，等待稳定播放" {
                         self.schedulePrewarm()
                     }
