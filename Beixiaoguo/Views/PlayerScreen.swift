@@ -234,14 +234,14 @@ struct PlayerScreen: View {
                         player.speed = rate
                     } label: {
                         if player.speed == rate {
-                            Label(String(format: "%.2g×", rate), systemImage: "checkmark")
+                            Label(playbackRateText(rate), systemImage: "checkmark")
                         } else {
-                            Text(String(format: "%.2g×", rate))
+                            Text(playbackRateText(rate))
                         }
                     }
                 }
             } label: {
-                Text(String(format: "%.2g×", player.speed))
+                Text(playbackRateText(player.speed))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 40, height: 32)
@@ -378,6 +378,11 @@ struct PlayerScreen: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func playbackRateText(_ rate: Float) -> String {
+        let value = rate.rounded() == rate ? String(Int(rate)) : String(rate)
+        return "\(value)×"
     }
 
     private func toolbarIcon(_ name: String) -> some View {
