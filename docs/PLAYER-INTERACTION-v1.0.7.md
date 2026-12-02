@@ -16,7 +16,7 @@ iOS 播放器沿用开心果 Android 已有的产品入口与使用习惯，同�
 - 局域网电视接力（与系统 AirPlay 是两个独立功能）。
 - 更多菜单：上一集、下一集、画质、弹幕、搜索短剧、控制栏自动隐藏开关。
 
-倍速由 `PlayerManager.speed` 管理。设置时同时写入 `AVPlayer.rate`（正在播放时）和 `AVPlayer.defaultRate`，使用户通过 AVKit 原生播放/暂停按钮恢复播放时仍沿用所选倍速。新剧集开始时继续按当前倍速播放。
+倍速由 `PlayerManager.speed` 管理。正在播放时直接写入 `AVPlayer.rate`。iOS 15 没有可用的 `AVPlayer.defaultRate` 属性，因此监听 `AVPlayer.timeControlStatus`；当用户通过 AVKit 原生播放按钮恢复并进入 `.playing` 状态时，若系统恢复成 1×，立即重新应用用户选择的倍速。新剧集开始时也按当前倍速调用 `playImmediately(atRate:)`。
 
 ## 横屏时间与电量
 
