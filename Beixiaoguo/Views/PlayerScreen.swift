@@ -32,68 +32,13 @@ struct PlayerScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isLandscape = geometry.size.width > geometry.size.height
-            let topInset = max(geometry.safeAreaInsets.top, 12)
-            let bottomInset = max(geometry.safeAreaInsets.bottom, 12)
-
-            ZStack {
-                Color.black.ignoresSafeArea()
-
-                // The AVPlayer surface always owns the full screen. All app chrome is
-                // layered above it and never reduces the video frame.
-                ZStack {
-                    PlayerController(player: player.avPlayer, fillsScreen: fillsScreen)
-                    DanmakuOverlay(player: player)
-                        .allowsHitTesting(false)
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .background(Color.black)
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded { handleCanvasTap() })
-                .allowsHitTesting(!dualLocked)
-
-                if shouldShowChrome {
-                    VStack(spacing: 0) {
-                        header(isLandscape: isLandscape)
-                            .padding(.top, topInset)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                    .transition(.opacity)
-                    .zIndex(2)
-                }
-
-                if hasStatusMessage {
-                    VStack {
-                        Spacer(minLength: 0)
-                        statusPanel()
-                            .padding(.horizontal, 18)
-                            .padding(.bottom, bottomInset + 14)
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .allowsHitTesting(false)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(3)
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .background(Color.black)
+            playerStage(geometry: geometry)
         }
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
-        .overlay {
-            if showCast {
-                TVHandoffView(onDismiss: {
-                    withAnimation(.easeOut(duration: 0.18)) { showCast = false }
-                })
-                .environmentObject(player)
-                .transition(.opacity)
-                .zIndex(10)
-            }
-        }
+        .overlay { castOverlay }
         .sheet(isPresented: $showSearch) {
             NavigationView {
                 SearchView().environmentObject(model)
@@ -148,6 +93,86 @@ struct PlayerScreen: View {
                 scheduleAutoHide()
             }
         }
+    }
+
+    @ViewBuilder
+    private var castOverlay: some View {
+        if showCast {
+            TVHandoffView(onDismiss: {
+                withAnimation(.easeOut(duration: 0.18)) { showCast = false }
+            })
+            .environmentObject(player)
+            .transition(.opacity)
+            .zIndex(10)
+        }
+    }
+
+    private func playerStage(geometry: GeometryProxy) -> some View {
+        let size = geometry.size
+        let isLandscape = size.width > size.height
+        let topInset = max(geometry.safeAreaInsets.top, CGFloat(12))
+        let bottomInset = max(geometry.safeAreaInsets.bottom, CGFloat(12))
+
+        return ZStack {
+            Color.black.ignoresSafeArea()
+            playerSurface(size: size)
+
+            if shouldShowChrome {
+                controlsOverlay(
+                    size: size,
+                    isLandscape: isLandscape,
+                    topInset: topInset
+                )
+            }
+
+            if hasStatusMessage {
+                statusOverlay(size: size, bottomInset: bottomInset)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(Color.black)
+    }
+
+    private func playerSurface(size: CGSize) -> some View {
+        ZStack {
+            PlayerController(player: player.avPlayer, fillsScreen: fillsScreen)
+            DanmakuOverlay(player: player)
+                .allowsHitTesting(false)
+        }
+        .frame(width: size.width, height: size.height)
+        .background(Color.black)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { handleCanvasTap() })
+        .allowsHitTesting(!dualLocked)
+    }
+
+    private func controlsOverlay(
+        size: CGSize,
+        isLandscape: Bool,
+        topInset: CGFloat
+    ) -> some View {
+        VStack(spacing: 0) {
+            header(isLandscape: isLandscape)
+                .padding(.top, topInset)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .transition(.opacity)
+        .zIndex(2)
+    }
+
+    private func statusOverlay(size: CGSize, bottomInset: CGFloat) -> some View {
+        VStack {
+            Spacer(minLength: 0)
+            statusPanel()
+                .padding(.horizontal, 18)
+                .padding(.bottom, bottomInset + 14)
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .zIndex(3)
     }
 
     private func header(isLandscape: Bool) -> some View {
