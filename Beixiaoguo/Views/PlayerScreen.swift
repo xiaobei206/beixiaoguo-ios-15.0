@@ -112,7 +112,10 @@ struct PlayerScreen: View {
         let topInset = max(geometry.safeAreaInsets.top, CGFloat(12))
         let bottomInset = max(geometry.safeAreaInsets.bottom, CGFloat(12))
 
-        return ZStack {
+        // Top alignment is critical: a default ZStack centers intrinsic-height
+        // toolbar views vertically, which puts the controls across the middle
+        // of the video in both portrait and landscape.
+        return ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             playerSurface(size: size, isLandscape: isLandscape)
 
