@@ -10,7 +10,6 @@ struct PlayerScreen: View {
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var model: AppModel
 
-    @AppStorage("beixiaoguo.player.fillScreen") private var fillsScreen = true
     @State private var showCast = false
     @State private var showSearch = false
     @State private var isImmersiveMode = true
@@ -115,9 +114,10 @@ struct PlayerScreen: View {
 
         return ZStack {
             Color.black.ignoresSafeArea()
-            playerSurface(size: size)
+            playerSurface(size: size, isLandscape: isLandscape)
 
-            if shouldShowChrome {
+            // Native-control observation build: landscape is intentionally free of app chrome.
+            if shouldShowChrome && !isLandscape {
                 controlsOverlay(
                     size: size,
                     isLandscape: isLandscape,
@@ -133,16 +133,26 @@ struct PlayerScreen: View {
         .background(Color.black)
     }
 
-    private func playerSurface(size: CGSize) -> some View {
-        ZStack {
-            PlayerController(player: player.avPlayer, fillsScreen: fillsScreen)
+    private func playerSurface(size: CGSize, isLandscape: Bool) -> some View {
+        let content = ZStack {
+            PlayerController(player: player.avPlayer)
             DanmakuOverlay(player: player)
                 .allowsHitTesting(false)
+        }
+
+        return Group {
+            if isLandscape {
+                // Do not install an app-level tap recognizer over AVKit controls.
+                content
+            } else {
+                content.simultaneousGesture(
+                    TapGesture().onEnded { handleCanvasTap() }
+                )
+            }
         }
         .frame(width: size.width, height: size.height)
         .background(Color.black)
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded { handleCanvasTap() })
         .allowsHitTesting(!dualLocked)
     }
 
@@ -297,15 +307,6 @@ struct PlayerScreen: View {
                     player.chooseDanmaku(!player.showDanmaku)
                 } label: {
                     Label(player.showDanmaku ? "关闭弹幕" : "开启弹幕", systemImage: "text.bubble")
-                }
-
-                Button {
-                    fillsScreen.toggle()
-                } label: {
-                    Label(
-                        fillsScreen ? "完整画面（保留黑边）" : "填满屏幕（可能裁切）",
-                        systemImage: fillsScreen ? "rectangle" : "rectangle.expand.vertical"
-                    )
                 }
 
                 Button {
@@ -837,21 +838,12 @@ private final class DanmakuDrawingView: UIView {
 
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
-    let fillsScreen: Bool
-
-    final class Coordinator {
-        var fillsScreen: Bool
-        init(fillsScreen: Bool) { self.fillsScreen = fillsScreen }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(fillsScreen: fillsScreen)
-    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
-        controller.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
+        // Always preserve the complete source frame; black bars are intentional.
+        controller.videoGravity = .resizeAspect
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
@@ -861,9 +853,6 @@ private struct PlayerController: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
-        if context.coordinator.fillsScreen != fillsScreen {
-            controller.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
-            context.coordinator.fillsScreen = fillsScreen
-        }
+        controller.videoGravity = .resizeAspect
     }
 }
