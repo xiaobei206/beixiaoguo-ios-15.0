@@ -116,13 +116,23 @@ struct PlayerScreen: View {
             Color.black.ignoresSafeArea()
             playerSurface(size: size, isLandscape: isLandscape)
 
-            // Native-control observation build: landscape is intentionally free of app chrome.
-            if shouldShowChrome && !isLandscape {
+            // Keep app-only controls in a compact top band. AVKit retains the
+            // central transport controls, timeline, AirPlay and Picture in Picture.
+            if shouldShowChrome {
                 controlsOverlay(
                     size: size,
                     isLandscape: isLandscape,
                     topInset: topInset
                 )
+            } else if isLandscape {
+                // A small, always-visible status pill is the only tap target used
+                // to reveal the toolbar again; the video surface stays untouched.
+                ClockBatteryPill()
+                    .onTapGesture { revealControls() }
+                    .padding(.top, topInset + 8)
+                    .frame(width: size.width, height: topInset + 44, alignment: .top)
+                    .transition(.opacity)
+                    .zIndex(2)
             }
 
             if hasStatusMessage {
@@ -161,15 +171,14 @@ struct PlayerScreen: View {
         isLandscape: Bool,
         topInset: CGFloat
     ) -> some View {
-        VStack(spacing: 0) {
-            header(isLandscape: isLandscape)
-                .padding(.top, topInset)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .transition(.opacity)
-        .zIndex(2)
+        // Only the toolbar's actual top strip is hit-testable. Do not put a
+        // full-screen transparent SwiftUI layer above AVPlayerViewController.
+        header(isLandscape: isLandscape)
+            .padding(.top, topInset)
+            .padding(.horizontal, 8)
+            .frame(width: size.width, alignment: .top)
+            .transition(.opacity)
+            .zIndex(2)
     }
 
     private func statusOverlay(size: CGSize, bottomInset: CGFloat) -> some View {
@@ -459,10 +468,11 @@ private struct ClockBatteryPill: View {
             Text(batteryText)
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
+                .foregroundColor(batteryTint)
             if batteryState == .charging || batteryState == .full {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.yellow)
+                    .foregroundColor(.white)
             }
         }
         .foregroundColor(.white.opacity(0.94))
@@ -509,7 +519,7 @@ private struct ClockBatteryPill: View {
         let percent = Int((batteryLevel * 100).rounded())
         if percent < 20 { return Color(red: 0.96, green: 0.26, blue: 0.21) }
         if percent < 40 { return Color(red: 1.0, green: 0.76, blue: 0.03) }
-        return Color(red: 0.30, green: 0.69, blue: 0.31)
+        return .white
     }
 
     private func refreshBattery() {
