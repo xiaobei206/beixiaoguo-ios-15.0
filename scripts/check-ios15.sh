@@ -17,4 +17,29 @@ if grep -R -n -E 'IPHONEOS_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*1[6-9]\.' .
   exit 1
 fi
 
+# Prevent the player presentation/layout regressions seen in v1.0.7.
+grep -Fq '@ObservedObject private var player: PlayerManager' Beixiaoguo/RootView.swift || {
+  echo "RootView must observe PlayerManager presentation state directly."
+  exit 1
+}
+grep -Fq '.fullScreenCover(isPresented: playerPresentation)' Beixiaoguo/RootView.swift || {
+  echo "Player must be presented from the app root."
+  exit 1
+}
+grep -Fq 'return ZStack(alignment: .top)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player stage must keep its toolbar/status controls anchored to the top."
+  exit 1
+}
+grep -Fq 'historyRecord: item' Beixiaoguo/Views/MineView.swift || {
+  echo "Watch history must navigate to the matching series detail."
+  exit 1
+}
+grep -Fq 'Text("继续播放")' Beixiaoguo/Views/SeriesDetailView.swift || {
+  echo "Series detail must expose the history resume action."
+  exit 1
+}
+grep -Fq 'Text("TO 汜忆`模糊`")' Beixiaoguo/Views/AboutView.swift || {
+  echo "About dedication text does not match the agreed copy."
+  exit 1
+}
 echo "Static iOS 15.0 compatibility checks passed."

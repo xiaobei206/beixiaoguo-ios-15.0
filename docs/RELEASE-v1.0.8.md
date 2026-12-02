@@ -22,3 +22,8 @@
 ## 验证边界
 
 本次 Release 以 GitHub Actions 结果为准：Swift Package 测试、iOS Simulator 构建、iOS device Archive、IPA 元数据与结构检查。云端 CI 不等同于真实 iPhone 验收。iOS 15.6 与 16.1 真机的实际网络播放、横竖屏切换、安全区域、倍速恢复、AirPlay、PiP 和电视接力仍应逐项验证。
+
+
+## 防回归检查
+
+`scripts/check-ios15.sh` 除 iOS 15 API 基线外，还会阻止以下关键约定被无意回退：根视图直接观察播放器呈现状态、使用根级全屏播放器、播放器舞台顶部对齐、历史记录进入详情页并提供续播入口，以及关于页专属寄语文案。
