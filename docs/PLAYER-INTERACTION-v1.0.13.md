@@ -7,7 +7,7 @@ Keep `AVPlayerViewController` as the playback engine and native control owner. T
 ## Interaction changes
 
 - Removed the portrait-only SwiftUI `simultaneousGesture(TapGesture())` from the full player surface.
-- Added a UIKit `UITapGestureRecognizer` to `AVPlayerViewController.contentOverlayView`, Apple’s layer between video content and native playback controls. It uses `cancelsTouchesInView = false`, does not delay touch delivery, and explicitly permits simultaneous recognition with AVKit gestures.
+- Loads the AVKit view hierarchy, then adds a UIKit `UITapGestureRecognizer` to `AVPlayerViewController.contentOverlayView`, Apple’s layer between video content and native playback controls. It uses `cancelsTouchesInView = false`, does not delay touch delivery, and explicitly permits simultaneous recognition with AVKit gestures.
 - The recognizer therefore observes video-canvas touches without sitting on the player’s root view or covering native controls. It also defensively ignores touches that resolve to a `UIControl`. A canvas tap reveals the app toolbar while AVKit receives the same tap to reveal its controls.
 - The custom toolbar sits below AVKit's top control area: 82 pt of additional clearance in portrait and 42 pt in landscape. Landscape also reserves a 48 pt minimum horizontal inset for device cutouts; actual safe-area insets take precedence when larger.
 - Removed the landscape-only always-visible clock/battery pill. Time and battery remain inside the app toolbar and hide with it; they are no longer a separate gesture target.

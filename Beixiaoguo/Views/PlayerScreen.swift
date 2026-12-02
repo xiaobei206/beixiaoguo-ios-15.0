@@ -894,6 +894,9 @@ private struct PlayerController: UIViewControllerRepresentable {
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.updatesNowPlayingInfoCenter = true
 
+        // Load AVKit's view hierarchy before asking for its optional overlay view.
+        controller.loadViewIfNeeded()
+
         let canvasTap = UITapGestureRecognizer(
             target: context.coordinator,
             action: #selector(Coordinator.handleCanvasTap(_:))
