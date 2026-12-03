@@ -391,6 +391,17 @@ public final class AppModel: ObservableObject {
         appendDiagnostic("播放实验室参数已应用：\(playbackLab.config.profile.title)，RAM目标 \(playbackLab.config.ramLimitMiB)MiB，预热 \(playbackLab.config.resourceDepth) 集，单集 \(playbackLab.config.prefetchLimitMiB)MiB")
     }
 
+    public func resetAnonymousDevice() async throws {
+        guard let client else { throw AppError(startupError ?? "SDK 尚未初始化") }
+        do {
+            try await client.resetDevice()
+            appendDiagnostic("手动更换匿名设备成功")
+        } catch {
+            appendDiagnostic("手动更换匿名设备失败：\(error.localizedDescription)")
+            throw error
+        }
+    }
+
     public func diagnosticReport() -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "未知"
@@ -402,7 +413,8 @@ public final class AppModel: ObservableObject {
             "最低系统：iOS 15.0",
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.0.4（匿名设备）",
+            "SDK：openhongguo 1.0.5（匿名设备）",
+            "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
             "新剧：\(newReleases.count)，date=\(selectedNewDate)，hasMore=\(newReleasesHasMore)",
