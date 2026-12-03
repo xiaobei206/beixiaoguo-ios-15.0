@@ -1,7 +1,7 @@
-## v1.0.13 · 同步 openhongguo v1.0.3
+## v1.0.14 · 同步 openhongguo v1.0.4
 
-- SwiftPM 精确依赖升级到自有正式 SDK v1.0.3，并验证该版本 XCFramework checksum。
-- 纳入 `fallback_api` 兼容取源：按上游编码候选请求备用流，优先 H.264；ByteVC2/VVC-only 模型不再被误报为有效视频流。
+- SwiftPM 精确依赖升级到自有正式 SDK v1.0.4，并验证该版本 XCFramework checksum。
+- 新增播放接口 110001 匿名身份轮换；仅对播放接口按 SDK 上限更新本机匿名档案并重试。保留 `fallback_api` 兼容取源与 H.264 优先策略。
 - 保留 iOS 15.0 最低部署目标、Range/CENC 播放、原生 AVPlayer 控件、倍速、弹幕、电视接力和进度记录。
 - CI 重新执行 SDK/业务测试、真实匿名 SDK smoke test、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA 结构和 SHA-256 检查。
 - 构建/自动化通过不代表 iOS 15.6/16.1 真机的每个异常分集已经完成实播验收。

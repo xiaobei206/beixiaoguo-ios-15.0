@@ -23,7 +23,7 @@ struct SettingsView: View {
             }
             Section("匿名与隐私") {
                 Label("无需注册账号", systemImage: "person.crop.circle.badge.checkmark")
-                Text("内容请求由 openhongguo v1.0.0 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
+                Text("内容请求由 openhongguo v1.0.4 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
                     .font(.footnote).foregroundColor(.secondary)
             }
             Section("诊断") {

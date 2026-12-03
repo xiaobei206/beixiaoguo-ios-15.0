@@ -402,7 +402,7 @@ public final class AppModel: ObservableObject {
             "最低系统：iOS 15.0",
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.0.0（匿名设备）",
+            "SDK：openhongguo 1.0.4（匿名设备）",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
             "新剧：\(newReleases.count)，date=\(selectedNewDate)，hasMore=\(newReleasesHasMore)",
