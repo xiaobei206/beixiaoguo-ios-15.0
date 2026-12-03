@@ -1,5 +1,7 @@
 ## v1.0.14 · 同步 openhongguo v1.0.4
 
+- 本次正式发布由包含 `publish-release` 标记的主分支提交触发；构建将上传 CI 验证的 iOS Device Archive 与未签名 SideStore IPA。实机播放仍需用户设备验收。
+
 - SwiftPM 精确依赖升级到自有正式 SDK v1.0.4，并验证该版本 XCFramework checksum。
 - 新增播放接口 110001 匿名身份轮换；仅对播放接口按 SDK 上限更新本机匿名档案并重试。保留 `fallback_api` 兼容取源与 H.264 优先策略。
 - 保留 iOS 15.0 最低部署目标、Range/CENC 播放、原生 AVPlayer 控件、倍速、弹幕、电视接力和进度记录。
