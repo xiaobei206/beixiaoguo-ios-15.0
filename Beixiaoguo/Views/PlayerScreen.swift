@@ -170,7 +170,7 @@ struct PlayerScreen: View {
         // AVKit owns the first/top control row. Keep our separate toolbar below
         // it so native close, PiP, AirPlay and transport controls stay unobstructed.
         let nativeControlClearance: CGFloat = isLandscape ? 42 : 82
-        header(isLandscape: isLandscape)
+        return header(isLandscape: isLandscape)
             .padding(.top, topInset + nativeControlClearance)
             .padding(.horizontal, horizontalInset)
             .frame(width: size.width, alignment: .top)
