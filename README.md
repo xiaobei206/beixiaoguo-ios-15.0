@@ -1,5 +1,8 @@
 ## v1.0.15 · openhongguo v1.0.5 与手动匿名设备管理
 
+Release candidate: v1.0.15 · SDK v1.0.5 · manual anonymous identity reset.
+
+
 - SDK 精确依赖升级到自有正式 Release v1.0.5。
 - 设置与诊断页新增“更换匿名设备”；确认后只更换本机 SDK 匿名身份，不删除收藏、历史、播放进度和设置。
 - 注册失败时 SDK 会尝试恢复原匿名档案；手动操作结果显示在设置页，并记录在诊断事件中。
