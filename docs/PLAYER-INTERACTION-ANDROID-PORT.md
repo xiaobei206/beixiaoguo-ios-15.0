@@ -22,7 +22,7 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 - Vertical swipe up goes to the next episode; swipe down goes to the previous episode. Invalid boundary swipes show a short message instead of switching.
 - Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a seek target and seeks on release.
 - Controls auto-hide after three seconds of playback idle. Paused, loading, locked, scrubbing, open-menu, open-sheet and transient-message states keep the relevant controls visible.
-- The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection.
+- The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection. Grid items use a stable identifiable row model, not tuple key paths.
 
 ## Rendering and system integration
 

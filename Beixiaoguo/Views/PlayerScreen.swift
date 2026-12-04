@@ -18,6 +18,12 @@ private enum PlayerGestureMode: Equatable {
     case idle, undecided, revealOnly, vertical, brightness, seeking
 }
 
+private struct PlayerEpisodeRow: Identifiable {
+    let index: Int
+    let episode: Episode
+    var id: String { episode.id }
+}
+
 struct PlayerScreen: View {
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var model: AppModel
@@ -287,6 +293,7 @@ struct PlayerScreen: View {
                     topInset: topInset,
                     horizontalInset: horizontalInset
                 )
+                .frame(width: size.width, height: size.height, alignment: .top)
                 .zIndex(4)
 
                 pictureInPictureButton
@@ -792,7 +799,9 @@ struct PlayerScreen: View {
                         columns: [GridItem(.adaptive(minimum: 54), spacing: 8)],
                         spacing: 8
                     ) {
-                        ForEach(episodesInSelectedRange, id: \.element.id) { index, episode in
+                        ForEach(episodesInSelectedRange) { row in
+                            let index = row.index
+                            let episode = row.episode
                             let selected = player.currentEpisode?.id == episode.id
                             Button {
                                 guard episode.playable else { return }
@@ -840,8 +849,11 @@ struct PlayerScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private var episodesInSelectedRange: [(offset: Int, element: Episode)] {
-        Array(player.currentEpisodes.enumerated()).filter { $0.offset / 50 == selectedEpisodeRange }
+    private var episodesInSelectedRange: [PlayerEpisodeRow] {
+        player.currentEpisodes.enumerated().compactMap { item in
+            guard item.offset / 50 == selectedEpisodeRange else { return nil }
+            return PlayerEpisodeRow(index: item.offset, episode: item.element)
+        }
     }
 
     private func chooseSeason(seriesID: String) {

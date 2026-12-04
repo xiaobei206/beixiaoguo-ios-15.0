@@ -26,8 +26,8 @@ grep -Fq '.fullScreenCover(isPresented: playerPresentation)' Beixiaoguo/RootView
   echo "Player must be presented from the app root."
   exit 1
 }
-grep -Fq 'return ZStack(alignment: .top)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Player stage must keep its toolbar/status controls anchored to the top."
+grep -Fq '.frame(width: size.width, height: size.height, alignment: .top)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player top toolbar must be anchored to the top edge rather than vertically centered."
   exit 1
 }
 grep -Fq 'historyRecord: item' Beixiaoguo/Views/MineView.swift || {

@@ -41,3 +41,9 @@ Read `docs/PLAYER-INTERACTION-ANDROID-PORT.md` for the full control/gesture cont
 ## Static CI guardrails
 
 The iOS compatibility script was updated with the custom player: it now requires AVPlayerLayer, the real AVPictureInPictureController and AVRoutePickerView, the upper-left floating PiP affordance, portrait episode drawer, More-menu toggles and the agreed battery thresholds. It explicitly rejects AVPlayerViewController and native playback controls, and no longer requires a tappable permanent clock/battery capsule.
+
+## Follow-up correction
+
+- The toolbar is explicitly framed to the full video area with top alignment; the PiP affordance stays under the metadata and is not vertically centered with the video.
+- Episode-grid rows use an identifiable wrapper rather than a tuple-member key path, reducing SwiftUI generic/key-path compatibility risk.
+- The static guard checks this new top-edge layout, not the previous `return ZStack(alignment: .top)` implementation.
