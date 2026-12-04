@@ -278,7 +278,7 @@ grep -Fq 'flashMessage("亮度' Beixiaoguo/Views/PlayerScreen.swift || {
 if grep -R -n -E 'case locked|doubleSpeedState == \.locked|endHold\(swiped:|holdWasLocked|holdSwiped|上滑松开取消锁定|下滑松开锁定' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
   echo "Swipe-to-lock/unlock 2x behavior must be fully removed."
   exit 1
-}
+fi
 grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Seek gestures and timeline dragging must provide actual video-frame thumbnails."
   exit 1
