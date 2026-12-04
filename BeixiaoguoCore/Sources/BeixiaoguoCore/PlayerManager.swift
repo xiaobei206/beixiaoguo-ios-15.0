@@ -661,8 +661,11 @@ public final class PlayerManager: ObservableObject {
                 effectiveBudgetMiB,
                 max(8, min(self.labConfig.prefetchLimitMiB, effectiveBudgetMiB / 2))
             )
+            let activeCachedBytes = self.activeCacheProgress?.cachedBytes ?? 0
+            let activeCachedMiB = Int((activeCachedBytes + 1_048_575) / 1_048_576)
+            let currentReservationMiB = max(currentTargetMiB, activeCachedMiB)
             let upcomingCount = max(1, min(depth, self.episodeList.count - sourceIndex - 1))
-            let upcomingBudgetMiB = max(0, effectiveBudgetMiB - currentTargetMiB)
+            let upcomingBudgetMiB = max(0, effectiveBudgetMiB - currentReservationMiB)
             let perUpcomingMiB = min(
                 self.labConfig.prefetchLimitMiB,
                 max(0, upcomingBudgetMiB / upcomingCount)

@@ -2046,16 +2046,16 @@ private final class PlayerLayerView: UIView {
         layer as! AVPlayerLayer
     }
 
-    var onReadyForDisplay: ((Bool) -> Void)? {
-        didSet {
-            readyObservation?.invalidate()
-            readyObservation = playerLayer.observe(\\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                let ready = layer.isReadyForDisplay
-                DispatchQueue.main.async { self?.onReadyForDisplay?(ready) }
-            }
+    var onReadyForDisplay: ((Bool) -> Void)?
+    private var readyObservation: NSKeyValueObservation?
+
+    func observeReadyForDisplay() {
+        readyObservation?.invalidate()
+        readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            let ready = layer.isReadyForDisplay
+            DispatchQueue.main.async { self?.onReadyForDisplay?(ready) }
         }
     }
-    private var readyObservation: NSKeyValueObservation?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2083,6 +2083,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         let view = PlayerLayerView()
         view.onReadyForDisplay = onReadyForDisplay
         view.playerLayer.player = player
+        view.observeReadyForDisplay()
         pictureInPicture.attach(to: view.playerLayer)
         return view
     }
