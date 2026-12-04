@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放器交互修复：将画布点击观察器放入 AVPlayerViewController.contentOverlayView，使视频画布点击同时唤出系统控制与应用工具栏，并避免覆盖 AVKit 原生播放、进度、AirPlay、PiP 控件。横屏时间电量随工具栏一起自动隐藏，顶部操作栏避开原生控件。同步 openhongguo v1.0.6 的 V5 详情签名、VideoTab 优先取源及有界回退、Range/CENC 播放、倍速恢复、弹幕、电视接力和进度记录不变。附 CI 测试、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA、安装说明和 SHA-256。iOS 15.6/16.1 真机交互仍需设备验收。"
+          NOTES="v${VERSION} 播放界面交互优化：单次轻点画布同时触发 AVKit 原生控制栏与贝小果 SwiftUI 工具栏的显示路径；不增加常驻按钮，正常播放继续自动隐藏。画布点击监听位于 AVPlayerViewController 根视图，保持不取消/不延迟触摸、允许与 AVKit 同时识别并排除命中原生 UIControl 的触摸，尽量避免影响播放暂停、时间轴、AirPlay 和 PiP。保留 openhongguo v1.0.6、V5 详情签名、VideoTab 优先取源及有界回退、Range/CENC、换集、弹幕、电视接力、进度记录逻辑不变；本次未解决独立的倍速异常。附 CI 测试、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA、安装说明和 SHA-256。iOS 15.6/16.1 真机交互仍需验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
