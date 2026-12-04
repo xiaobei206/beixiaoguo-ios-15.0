@@ -395,7 +395,7 @@ struct PlayerScreen: View {
 
             if dualLocked && isLandscape {
                 Button {
-                    toggleDualLock(isLandscape: true)
+                    toggleDualLock(isLandscape: isLandscape)
                 } label: {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 16, weight: .semibold))
