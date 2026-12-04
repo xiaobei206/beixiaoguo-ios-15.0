@@ -471,7 +471,7 @@ struct PlayerScreen: View {
                     .accessibilityLabel("返回剧集详情")
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.currentEpisode.map { "第\\($0.number)集" } ?? "正在播放")
+                        Text(player.currentEpisode.map { "第\($0.number)集" } ?? "正在播放")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.white)
                             .lineLimit(1)
@@ -486,7 +486,7 @@ struct PlayerScreen: View {
 
                     HStack(spacing: isLandscape ? 2 : 3) {
                         Menu {
-                            ForEach(playbackRates, id: \\.self) { rate in
+                            ForEach(playbackRates, id: \.self) { rate in
                                 Button {
                                     player.speed = rate
                                     revealControls()
@@ -1377,7 +1377,7 @@ struct PlayerScreen: View {
                 Text(clock(target))
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
-                Text("/ \\(clock(player.duration))")
+                Text("/ \(clock(player.duration))")
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundColor(.white.opacity(0.74))
             }
@@ -1397,7 +1397,7 @@ struct PlayerScreen: View {
                 }
 
             if abs(delta) >= 1 {
-                Text("\\(delta >= 0 ? "快进" : "后退") \\(clock(abs(delta)))")
+                Text("\(delta >= 0 ? "快进" : "后退") \(clock(abs(delta)))")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.white.opacity(0.62))
             }
