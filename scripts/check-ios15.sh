@@ -262,6 +262,15 @@ grep -Fq 'player.endHold(direction: holdSwipeDirection)' Beixiaoguo/Views/Player
 grep -Fq 'case locked' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Missing locked 2x state."; exit 1; }
 grep -Fq 'public func selectSpeed(_ rate: Float)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Menu rate must use explicit selectSpeed."; exit 1; }
 grep -Fq 'self.doubleSpeedState == .off' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "KVO must not poison baseSpeed while held/locked."; exit 1; }
+python3 - <<'PY'
+from pathlib import Path
+s = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+start = s.index("private func installObservers(for item:")
+end = s.index("private func resumeAtSelectedSpeed()", start)
+observer = s[start:end]
+assert "self.doubleSpeedState == .off" in observer, "Playback-status KVO must ignore temporary/locked 2x."
+assert "self.selectSpeed(selectedRate)" in observer, "External native rate choices must update baseSpeed via selectSpeed."
+PY
 grep -Fq 'public func endHold(direction: PlayerDoubleSpeedHoldDirection = .none)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Hold end must encode up/down/release."; exit 1; }
 grep -Fq 'scheduleAutoHide()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Completed player interactions must restart the control auto-hide timer."

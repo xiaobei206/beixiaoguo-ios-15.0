@@ -541,11 +541,14 @@ public final class PlayerManager: ObservableObject {
                 if player.timeControlStatus == .playing {
 #if os(iOS)
                     if #available(iOS 16.0, *) {
-                        // Import the native AVKit speed choice; don't overwrite it.
+                        // Only accept an actual external rate choice while normal speed
+                        // is active. KVO may be queued during a temporary/locked 2x hold.
                         let selectedRate = player.defaultRate
                         if selectedRate.isFinite, selectedRate > 0,
+                           self.doubleSpeedState == .off,
+                           abs(player.defaultRate - selectedRate) < 0.001,
                            abs(selectedRate - self.speed) > 0.001 {
-                            self.speed = selectedRate
+                            self.selectSpeed(selectedRate)
                         }
                     } else if abs(player.rate - self.speed) > 0.001 {
                         player.rate = self.speed
