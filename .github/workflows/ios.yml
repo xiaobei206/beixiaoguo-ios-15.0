@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放器手势与布局修正（最低 iOS 15.0）：Openhongguo SDK 精确升级至 1.0.7；保留有界 RAM 分块预取、真实缓存进度、Range/CENC 与 HLS 播放。修正 Android 风格手势分流：先移动超过 12 pt 的上下滑切换上一集/下一集；只有原地长按 0.45 秒且移动不超过 10 pt 才进入临时 2x，下滑锁定、下一次长按上滑恢复原倍速；控制栏隐藏时正常滑动仍可识别。横屏速度/AirPlay/More/双锁/旋转同处右上角一行；竖屏旋转占原速度位，速度位于 AirPlay 正下方，局域网投屏图形缩至 22 pt 并保留 44 pt 点击区。竖屏弹幕仅在视频框上方预留区域显示，空间不足则隐藏；横屏弹幕在视频框内部顶部 12% 区域显示。保留 AVPlayer 首帧切集保护、真实 seek 缩略图、PiP 与独立电视接力。CI 附 Core 单测、真实 SDK smoke test、模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256；iOS 15.6 / 16.1 真机触控与布局仍需验收。"}
+          NOTES="v${VERSION} 播放器交互修正（最低 iOS 15.0）：Openhongguo SDK 精确锁定 1.0.7；保留 RAM 预取、Range/CENC、HLS、首帧切集保护、真实 seek 缩略图、PiP 与独立电视接力。普通上划下一集、下划上一集；原地长按满 2 秒且移动不超过 10 pt 时临时切换 2 倍速，松手恢复原倍速；完全移除上/下滑锁定/解锁倍速。控制栏每次轻点结束后恢复 3 秒自动隐藏；亮度提示自动清除；横向拖动预览恢复播放后重新启动隐藏计时。横屏按钮顺序固定为锁定、旋转、倍速、AirPlay、更多，并保持右上角单行。竖屏视频恢复全尺寸居中，弹幕仅在实际视频画幅上方空间足够时显示，不覆盖画面。局域网投屏图形为 24 × 28 pt，并保留 44 pt 点击区。CI 包含 Core 单测、真实 SDK smoke test、iOS 模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256；iOS 15.6 / 16.1 真机触控和布局仍需验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."

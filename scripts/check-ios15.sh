@@ -275,6 +275,10 @@ grep -Fq 'flashMessage("亮度' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Brightness feedback must be transient instead of blocking auto-hide."
   exit 1
 }
+grep -Fq 'self.scheduleAutoHideAfterSeekResume()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "A resumed horizontal seek must restart auto-hide after playback state settles."
+  exit 1
+}
 if grep -R -n -E 'case locked|doubleSpeedState == \.locked|endHold\(swiped:|holdWasLocked|holdSwiped|上滑松开取消锁定|下滑松开锁定' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
   echo "Swipe-to-lock/unlock 2x behavior must be fully removed."
   exit 1

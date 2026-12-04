@@ -1659,7 +1659,19 @@ struct PlayerScreen: View {
                 if player.avPlayer.rate <= 0 {
                     player.togglePlayback()
                 }
+                self.scheduleAutoHideAfterSeekResume()
             }
+        }
+    }
+
+    private func scheduleAutoHideAfterSeekResume() {
+        Task { @MainActor in
+            var attempts = 0
+            while !player.isPlaying && attempts < 10 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                attempts += 1
+            }
+            scheduleAutoHide()
         }
     }
 

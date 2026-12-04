@@ -1,6 +1,6 @@
 # Android-style custom player interaction
 
-Release target: v1.0.26 / Build 26. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
+Release target: v1.0.27 / Build 27. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
 
 ## Goal
 
@@ -26,7 +26,7 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 - Ordinary vertical swipes switch episodes: up goes to the next episode and down to the previous episode. A stationary hold for 2 seconds (maximum 10 pt movement) temporarily switches to 2x; release restores the prior rate. There is no swipe-to-lock or swipe-to-unlock behavior, so vertical gestures remain reserved for episode navigation.
 - The locked/unlocked direction is read after PlayerManager begins the hold, matching Android when the speed menu itself is set to 2x; an upward swipe unlocks that state.
 - Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. A valid long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed. Directional locking is evaluated only after the long-press has actually won.
-- Controls auto-hide after three seconds of playback idle; transient messages disappear after two seconds; after switching previous/next episode, controls auto-hide after 0.5 seconds. Touch-down cancels the previous hide timer, so every completed tap and temporary-2x release must restart it. Brightness feedback must be transient and must not leave a status message that blocks auto-hide. Paused, loading, scrubbing, open-menu and open-sheet states keep relevant controls visible. Menu panels themselves are dismissed by selection or an explicit close/outside action, not by a short timer.
+- Controls auto-hide after three seconds of playback idle; transient messages disappear after two seconds; after switching previous/next episode, controls auto-hide after 0.5 seconds. Touch-down cancels the previous hide timer, so every completed tap and temporary-2x release must restart it. After a horizontal seek, the timer restarts once playback state has settled. Brightness feedback must be transient and must not leave a status message that blocks auto-hide. Paused, loading, scrubbing, open-menu and open-sheet states keep relevant controls visible. Menu panels themselves are dismissed by selection or an explicit close/outside action, not by a short timer.
 - The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection. Grid items use a stable identifiable row model, not tuple key paths.
 
 ## Rendering and system integration
