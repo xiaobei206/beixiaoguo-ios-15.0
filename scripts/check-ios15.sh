@@ -178,4 +178,29 @@ if grep -Fq '.simultaneousGesture(' Beixiaoguo/Views/PlayerScreen.swift ||
   echo "PlayerScreen must not install app-level tap recognizers over AVKit controls."
   exit 1
 fi
+# The time/battery capsule is the only persistent SwiftUI reveal affordance.
+grep -Fq 'ClockBatteryPill {' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player must retain the persistent top clock/battery reveal button."
+  exit 1
+}
+grep -Fq 'Button(action: onTap)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The clock/battery capsule must be a local SwiftUI button."
+  exit 1
+}
+grep -Fq 'ClockBatteryPill {' Beixiaoguo/Views/PlayerScreen.swift && grep -Fq 'revealControls()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The clock/battery button must reveal the app toolbar."
+  exit 1
+}
+grep -Fq 'defaultRateObservation = avPlayer.observe(\.defaultRate' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "PlayerManager must observe AVKit native defaultRate selection."
+  exit 1
+}
+grep -Fq 'avPlayer.defaultRate = speed' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "The app speed menu must sync into AVPlayer.defaultRate."
+  exit 1
+}
+grep -Fq 'private func resumeAtSelectedSpeed()' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Playback resume must use the selected playback rate."
+  exit 1
+}
 echo "Static iOS 15.0 compatibility and UI regression checks passed."

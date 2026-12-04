@@ -1,3 +1,11 @@
+## v1.0.20 · 常驻工具栏入口与原生倍速同步
+
+- 时间/电量胶囊从横屏工具栏移出，改为屏幕顶部中央独立常驻的 SwiftUI 按钮；竖屏位于 TrueDepth 安全区下沿，横屏仍固定在顶部中间。
+- 轻点胶囊只展开贝小果 SwiftUI 工具栏；工具栏仍按原有规则自动隐藏，不在视频画面或 AVKit 视图层级添加手势。
+- 修复 iOS 16+ 原生 AVKit 倍速与应用 `PlayerManager.speed` 状态脱节：同步 `AVPlayer.defaultRate`，监听系统选择，并在恢复播放时尊重系统选中的速率。
+- iOS 15 保留原有应用倍速与播放恢复路径；不改视频取源、AVPlayerItem、Range/CENC、HLS、换集、弹幕、电视接力和进度记录。
+- CI 将验证 iOS 15 最低部署目标、Core 测试、模拟器构建、设备 Archive 与 IPA 打包；原生菜单实际效果仍需真机验收。
+
 ## v1.0.19 · 恢复 iOS 原生播放器触控
 
 - 撤销 v1.0.18 在播放器表面安装的 SwiftUI `simultaneousGesture(including: .all)`；它扩展到 AVKit 子视图后造成原生播放/暂停、时间轴等按钮响应异常。

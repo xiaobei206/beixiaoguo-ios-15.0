@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 触控热修复：移除 v1.0.18 在整个播放器表面启用的 SwiftUI simultaneousGesture(including: .all)，避免它覆盖 AVKit 子视图并干扰原生播放/暂停、时间轴等控件。恢复 AVPlayerViewController 原生触控处理，不在播放器父层注册全局手势；贝小果工具栏保持原有显示/自动隐藏行为。本次不宣称已解决单击同时唤出两套控制栏。媒体取源、AVPlayerItem、Range/CENC、换集、弹幕、电视接力、进度及倍速同步均不变。CI 附 Core 测试、模拟器构建、设备 Archive、SideStore IPA、安装说明和 SHA-256."
+          NOTES="v${VERSION} 播放器交互优化：时间/电量胶囊改为屏幕顶部中央独立常驻 SwiftUI 按钮，竖屏位于 TrueDepth 安全区下沿、横屏保持顶部居中；轻点只展开贝小果工具栏，不在 AVKit 视图层级添加手势。修复 iOS 16+ 原生 AVKit 倍速与 PlayerManager.speed 不同步：观察并同步 AVPlayer.defaultRate，恢复播放时尊重系统所选速度；iOS 15 保留现有自定义倍速路径。工具栏布局/自动隐藏、媒体取源、AVPlayerItem、Range/CENC、HLS、换集、弹幕、电视接力和进度记录保持不变。CI 附 Core 测试、iOS 15.0 模拟器构建、设备 Archive、SideStore IPA、安装说明和 SHA-256；真实设备的原生倍速效果仍需验收."
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
