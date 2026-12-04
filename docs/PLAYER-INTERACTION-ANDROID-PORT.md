@@ -1,5 +1,7 @@
 # Android-style custom player interaction
 
+Release target: v1.0.21 / Build 21. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
+
 ## Goal
 
 Use the current player interaction in `xiaobei206/kaixinguo-android` as the behavioral reference while retaining the iOS 15 app's existing AVPlayer / media-loading pipeline. This replaces the previous dual-control-layer arrangement.

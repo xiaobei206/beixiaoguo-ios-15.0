@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放器交互优化：时间/电量胶囊改为屏幕顶部中央独立常驻 SwiftUI 按钮，竖屏位于 TrueDepth 安全区下沿、横屏保持顶部居中；轻点只展开贝小果工具栏，不在 AVKit 视图层级添加手势。修复 iOS 16+ 原生 AVKit 倍速与 PlayerManager.speed 不同步：观察并同步 AVPlayer.defaultRate，恢复播放时尊重系统所选速度；iOS 15 保留现有自定义倍速路径。工具栏布局/自动隐藏、媒体取源、AVPlayerItem、Range/CENC、HLS、换集、弹幕、电视接力和进度记录保持不变。CI 附 Core 测试、iOS 15.0 模拟器构建、设备 Archive、SideStore IPA、安装说明和 SHA-256；真实设备的原生倍速效果仍需验收."
+          NOTES="v${VERSION} Android 风格自绘播放器：AVPlayerLayer 只负责视频画面，移除 AVPlayerViewController 原生控制栏，SwiftUI 统一负责播放/暂停、±10 秒、进度拖动、手势、自动隐藏和选集抽屉。画中画使用 AVPictureInPictureController，独立放在左上剧集信息下方；AirPlay 使用系统 AVRoutePickerView，自有电视投屏仍为独立入口。竖屏提供季度/集数选择抽屉，横屏显示中央时间电量胶囊与锁定按钮。三点菜单包含倍速、清晰度、定时关闭、播放诊断、弹幕、收藏、剧集详情和更新检查。电池图标阈值：>=50% 白色、21–49% 黄色、<=20% 红色。保持 iOS 15.0 最低部署目标和现有 AVPlayer/Range/CENC/HLS/进度逻辑。CI 附 Core 测试、真实 SDK smoke test、模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256。真机 PiP、AirPlay 和手势验收仍需用户完成."
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."

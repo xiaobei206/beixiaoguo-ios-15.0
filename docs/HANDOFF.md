@@ -4,7 +4,7 @@
 
 Repository: `xiaobei206/beixiaoguo-ios-15.0`  
 Branch: `main`  
-Baseline commit before this change: `d9256cc167de7292c005c8f6d35fc0a9d8c369a6`  
+Custom-player implementation baseline: `8a6ce7afd3c9c762399730ba4bad8ea347f5ee75`  
 Minimum deployment target: iOS 15.0  
 Reference implementation: `xiaobei206/kaixinguo-android`, especially `app/src/main/kotlin/com/kadaliao/kaixinguo/ui/PlayerScreen.kt`.
 
@@ -27,7 +27,7 @@ Read `docs/PLAYER-INTERACTION-ANDROID-PORT.md` for the full control/gesture cont
 - Do not merge system AirPlay and local TV handoff into one button or one action.
 - Do not move the PiP button to the lower-right or inside the More menu.
 - Do not add an iOS 16-only SwiftUI API; the iOS 15.0 target is required.
-- This is not a formal release commit. Do not add the `publish-release` commit-message marker or bump release assets until CI and real-device interaction are reviewed.
+- Use a unique release/build version for every installable test package. The previous v1.0.20 tag points to the pre-custom-player commit `d9256cc`; the custom-player package must use v1.0.21 / Build 21.
 
 ## Verification still required
 
@@ -51,3 +51,11 @@ The iOS compatibility script was updated with the custom player: it now requires
 ## CI guardrail fix
 
 - The top-row lock action passes the current landscape state to the shared dual-lock handler instead of a hard-coded value; this satisfies the static regression guard and keeps the helper generic.
+
+## Release identity correction
+
+- Formal Release v1.0.20 is tagged to commit `d9256cc167de7292c005c8f6d35fc0a9d8c369a6`, which predates the custom SwiftUI player.
+- The custom-player commit is `8a6ce7afd3c9c762399730ba4bad8ea347f5ee75`; its Actions artifact built successfully but shared the old 1.0.20 marketing/build version.
+- This follow-up bumps marketing version and build to 1.0.21 / 21 and lets the workflow publish v1.0.21 only after its full test/build job succeeds.
+- CI for the custom player at commit 8a6ce7 passed iOS 15 compatibility checks, Core tests, real SDK smoke test, simulator build, device archive and SideStore IPA packaging.
+- Physical-device acceptance remains required for PiP start/stop, AirPlay routing, local TV handoff, touch gestures and portrait/landscape placement.
