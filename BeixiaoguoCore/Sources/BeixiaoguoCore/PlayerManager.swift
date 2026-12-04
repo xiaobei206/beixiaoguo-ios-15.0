@@ -6,6 +6,14 @@ import Openhongguo
 public enum PlayerDoubleSpeedState: Equatable {
     case off
     case held
+    case locked
+}
+
+/// Direction sampled while a temporary/locked 2x hold is active.
+public enum PlayerDoubleSpeedHoldDirection: Equatable {
+    case none
+    case up
+    case down
 }
 
 @MainActor
@@ -35,25 +43,12 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmedBytes: Int64 = 0
     @Published public private(set) var activeCacheProgress: StreamCacheProgress?
     @Published public private(set) var prewarmCacheProgress: [Int: StreamCacheProgress] = [:]
-    @Published public var speed: Float = 1.0 {
-        didSet {
-            if doubleSpeedState == .off {
-                baseSpeed = abs(speed - 2.0) < 0.001 ? oldValue : speed
-            }
-#if os(iOS)
-            // AVKit's native speed menu uses AVPlayer.defaultRate on iOS 16+.
-            if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
-                avPlayer.defaultRate = speed
-            }
-#endif
-            if avPlayer.rate > 0, abs(avPlayer.rate - speed) > 0.001 {
-                avPlayer.rate = speed
-            }
-        }
-    }
-
+    /// Effective playback rate; during temporary/locked hold this is 2x.
+    /// baseSpeed independently retains the user's normal speed-menu selection.
+    @Published public private(set) var speed: Float = 1.0
+    @Published public private(set) var baseSpeed: Float = 1.0
     @Published public private(set) var doubleSpeedState: PlayerDoubleSpeedState = .off
-    private var baseSpeed: Float = 1.0
+    private var holdStartedFromLock = false
 
     public let avPlayer = AVPlayer()
     public var onProgress: ((ProgressSnapshot) -> Void)?
@@ -89,13 +84,15 @@ public final class PlayerManager: ObservableObject {
         if #available(iOS 16.0, *) {
             avPlayer.defaultRate = speed
             defaultRateObservation = avPlayer.observe(\.defaultRate, options: [.initial, .new]) { [weak self] player, _ in
-                let selectedRate = player.defaultRate
-                Task { @MainActor [weak self] in
-                    guard let self,
-                          selectedRate.isFinite,
-                          selectedRate > 0,
-                          abs(self.speed - selectedRate) > 0.001 else { return }
-                    self.speed = selectedRate
+                let observedRate = player.defaultRate
+                Task { @MainActor [weak self, weak player] in
+                    guard let self, let player,
+                          observedRate.isFinite,
+                          observedRate > 0,
+                          abs(player.defaultRate - observedRate) < 0.001,
+                          self.doubleSpeedState == .off,
+                          abs(self.speed - observedRate) > 0.001 else { return }
+                    self.selectSpeed(observedRate)
                 }
             }
         }
@@ -176,24 +173,64 @@ public final class PlayerManager: ObservableObject {
         else { resumeAtSelectedSpeed() }
     }
 
-    /// Temporarily switch to 2x while the press is held.
-    public func beginHold() {
-        guard !isLoading, doubleSpeedState == .off else { return }
-        baseSpeed = speed
-        doubleSpeedState = .held
-        speed = 2.0
-        if avPlayer.rate > 0 {
-            avPlayer.rate = 2.0
-        } else {
-            resumeAtSelectedSpeed()
-        }
+    /// Explicit speed-menu selection (and genuine external rate selection).
+    public func selectSpeed(_ rate: Float) {
+        guard rate.isFinite, rate > 0 else { return }
+        baseSpeed = rate
+        holdStartedFromLock = false
+        doubleSpeedState = .off
+        applyEffectiveSpeed(rate)
     }
 
-    /// Restore the previously selected rate when the temporary 2x hold ends.
-    public func endHold() {
+    /// Start temporary 2x and remember whether this hold started from a lock.
+    public func beginHold() {
+        guard !isLoading, doubleSpeedState == .off || doubleSpeedState == .locked else { return }
+        holdStartedFromLock = doubleSpeedState == .locked
+        if !holdStartedFromLock { baseSpeed = speed }
+        doubleSpeedState = .held
+        applyEffectiveSpeed(2.0)
+        if avPlayer.rate <= 0 { resumeAtSelectedSpeed() }
+    }
+
+    /// Down locks 2x; when already locked, up unlocks and restores baseSpeed.
+    /// A repeated hold released without upward movement keeps the existing lock.
+    public func endHold(direction: PlayerDoubleSpeedHoldDirection = .none) {
         guard doubleSpeedState == .held else { return }
+        if holdStartedFromLock {
+            if direction == .up {
+                doubleSpeedState = .off
+                applyEffectiveSpeed(baseSpeed)
+            } else {
+                doubleSpeedState = .locked
+                applyEffectiveSpeed(2.0)
+            }
+        } else if direction == .down {
+            doubleSpeedState = .locked
+            applyEffectiveSpeed(2.0)
+        } else {
+            doubleSpeedState = .off
+            applyEffectiveSpeed(baseSpeed)
+        }
+        holdStartedFromLock = false
+    }
+
+    private func clearDoubleSpeedStateForDismissal() {
+        holdStartedFromLock = false
         doubleSpeedState = .off
-        speed = baseSpeed
+        applyEffectiveSpeed(baseSpeed)
+    }
+
+    private func applyEffectiveSpeed(_ rate: Float) {
+        guard rate.isFinite, rate > 0 else { return }
+        speed = rate
+#if os(iOS)
+        if #available(iOS 16.0, *), abs(avPlayer.defaultRate - rate) > 0.001 {
+            avPlayer.defaultRate = rate
+        }
+#endif
+        if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {
+            avPlayer.rate = rate
+        }
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -268,6 +305,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func dismiss() {
+        clearDoubleSpeedStateForDismissal()
         generation += 1
         saveProgress()
         prewarmTask?.cancel()
@@ -447,6 +485,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func resumeAtSelectedSpeed() {
+        applyEffectiveSpeed(speed)
 #if os(iOS)
         if #available(iOS 16.0, *) {
             avPlayer.play()

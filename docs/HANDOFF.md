@@ -1,5 +1,16 @@
 # iOS 15 player development handoff
 
+## Current release correction — v1.0.28
+
+- Release/build target: 1.0.28 / Build 28; minimum iOS 15.0.
+- One DragGesture replaces competing drag and simultaneous long-press recognizers. A 450 ms Task starts temporary 2x only if movement stays within 12 pt; movement past 12 pt cancels the pending hold and remains an episode/brightness/seek gesture.
+- @GestureState cleans interrupted gestures. PlayerManager separates baseSpeed from effective speed and models off/held/locked. Normal release restores baseSpeed; down locks 2x without changing baseSpeed; while locked, no-swipe release retains lock, up unlocks and restores baseSpeed. Menu selection clears lock; dismissal restores baseSpeed.
+- iOS 16+ defaultRate KVO ignores stale self-generated rate events during holds/locks.
+- Local TV handoff matches PiP's 44×44 pt dark circle and fine white outline, with a 22×22 pt glyph and no fixed inner outer frame.
+- Manual swipe, autoplay, drawer selection and season selection use the shared 0.5-second post-start auto-hide path. Locked 2x only leaves a small status label.
+- Added PlayerManager tests for 5x restoration, lock/unlock, no-swipe repeat hold, menu speed selection and dismissal. Real iOS 15.6 / 16.1 touch and icon verification remains required.
+
+
 ## Current target
 
 Repository: `xiaobei206/beixiaoguo-ios-15.0`  

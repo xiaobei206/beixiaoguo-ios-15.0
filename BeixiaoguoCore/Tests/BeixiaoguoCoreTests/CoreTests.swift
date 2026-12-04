@@ -104,3 +104,65 @@ final class AnonymousSDKSmokeTests: XCTestCase {
         _ = try await client.hotSearch()
     }
 }
+
+
+final class PlayerManagerDoubleSpeedTests: XCTestCase {
+    func testTemporaryHoldRestoresSelectedFiveTimesSpeed() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            manager.selectSpeed(5.0)
+            manager.beginHold()
+            XCTAssertEqual(manager.doubleSpeedState, .held)
+            XCTAssertEqual(manager.speed, 2.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+            manager.endHold(direction: .none)
+            XCTAssertEqual(manager.doubleSpeedState, .off)
+            XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+        }
+    }
+    func testLockSurvivesRepeatHoldAndUnlocksOnlyOnUp() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            manager.selectSpeed(5.0)
+            manager.beginHold()
+            manager.endHold(direction: .down)
+            XCTAssertEqual(manager.doubleSpeedState, .locked)
+            XCTAssertEqual(manager.speed, 2.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+            manager.beginHold()
+            manager.endHold(direction: .none)
+            XCTAssertEqual(manager.doubleSpeedState, .locked)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+            manager.beginHold()
+            manager.endHold(direction: .up)
+            XCTAssertEqual(manager.doubleSpeedState, .off)
+            XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+        }
+    }
+    func testManualSpeedSelectionClearsLock() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            manager.selectSpeed(5.0)
+            manager.beginHold()
+            manager.endHold(direction: .down)
+            manager.selectSpeed(3.0)
+            XCTAssertEqual(manager.doubleSpeedState, .off)
+            XCTAssertEqual(manager.speed, 3.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 3.0, accuracy: 0.001)
+        }
+    }
+    func testDismissRestoresBaseSpeedAndClearsLock() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            manager.selectSpeed(5.0)
+            manager.beginHold()
+            manager.endHold(direction: .down)
+            manager.dismiss()
+            XCTAssertEqual(manager.doubleSpeedState, .off)
+            XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
+            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+        }
+    }
+}

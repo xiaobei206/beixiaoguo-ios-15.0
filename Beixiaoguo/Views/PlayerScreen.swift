@@ -55,6 +55,12 @@ struct PlayerScreen: View {
     @State private var gestureMode: PlayerGestureMode = .idle
     @State private var gestureStartBrightness: CGFloat = 0.5
     @State private var gestureWasPlaying = false
+    @GestureState private var isVideoTouchActive = false
+    @State private var holdSpeedTask: Task<Void, Never>?
+    @State private var holdStartedLocked = false
+    @State private var holdReferenceY: CGFloat = 0
+    @State private var holdSwipeDirection: PlayerDoubleSpeedHoldDirection = .none
+    @State private var lastNonNilEpisodeID: String?
     @State private var swipeOffset: CGFloat = 0
     @State private var selectedEpisodeRange = 0
     @State private var sleepChoice: PlayerSleepChoice = .off
@@ -154,10 +160,20 @@ struct PlayerScreen: View {
         .statusBarHidden(true)
         .onAppear {
             controlsVisible = true
+            lastNonNilEpisodeID = player.currentEpisode?.id
             scheduleAutoHide()
         }
         .onDisappear {
             autoHideTask?.cancel()
+            holdSpeedTask?.cancel()
+            holdSpeedTask = nil
+            if player.doubleSpeedState == .held {
+                player.endHold(direction: .none)
+            }
+            gestureStartPoint = nil
+            gestureMode = .idle
+            holdStartedLocked = false
+            holdSwipeDirection = .none
             seekThumbnail.cancel()
             if !pictureInPicture.isActive {
                 sleepTimerTask?.cancel()
@@ -191,7 +207,13 @@ struct PlayerScreen: View {
         .onChange(of: player.isLoading) { loading in
             if loading { isVideoFrameReady = false }
         }
-        .onChange(of: player.currentEpisode?.id) { _ in
+        .onChange(of: player.currentEpisode?.id) { newEpisodeID in
+            if let newEpisodeID {
+                if let previousID = lastNonNilEpisodeID, previousID != newEpisodeID {
+                    hideChromeAfterEpisodeChange = true
+                }
+                lastNonNilEpisodeID = newEpisodeID
+            }
             if sleepChoice == .episodeEnd { sleepChoice = .off }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
             controlsVisible = true
@@ -311,6 +333,9 @@ struct PlayerScreen: View {
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($isVideoTouchActive) { _, touching, _ in
+                            touching = true
+                        }
                         .onChanged { value in
                             handleVideoGestureChanged(value, size: size)
                         }
@@ -318,12 +343,9 @@ struct PlayerScreen: View {
                             handleVideoGestureEnded(value, size: size)
                         }
                 )
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)
-                        .onChanged { recognized in
-                            if recognized { beginDoubleSpeedHold() }
-                        }
-                )
+                .onChange(of: isVideoTouchActive) { touching in
+                    if !touching { cancelInterruptedVideoGesture() }
+                }
                 .allowsHitTesting(!dualLocked && !player.isLoading)
 
             if let target = seekGestureTarget ?? (isScrubbing ? scrubPosition : nil) {
@@ -366,6 +388,23 @@ struct PlayerScreen: View {
                 .zIndex(6)
             }
 
+            if player.doubleSpeedState == .locked && gestureMode != .holding {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("2× 已锁定")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundColor(.white.opacity(0.92))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.52), in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, topInset + (isLandscape ? 54 : 88))
+                .allowsHitTesting(false)
+                .zIndex(6)
+            }
+
             if diagnosticsVisible {
                 playbackDiagnosticsOverlay(
                     horizontalInset: horizontalInset,
@@ -398,13 +437,15 @@ struct PlayerScreen: View {
                     showCast = true
                 } label: {
                     TVHandoffGlyph()
-                        .frame(width: 24, height: 28)
+                        .frame(width: 22, height: 22)
                         .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .background(Color.black.opacity(0.62), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 1))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("局域网电视投屏")
-                .position(x: horizontalInset + 38 + 70, y: topInset + 48 + 22)
+                .position(x: horizontalInset + 38 + 76, y: topInset + 48 + 22)
                 .zIndex(5)
 
                 if !(isScrubbing || seekGestureTarget != nil || gestureMode == .holding || player.isLoading) {
@@ -572,7 +613,7 @@ struct PlayerScreen: View {
         Menu {
             ForEach(playbackRates, id: \.self) { rate in
                 Button {
-                    player.speed = rate
+                    player.selectSpeed(rate)
                     revealControls()
                 } label: {
                     if abs(player.speed - rate) < 0.001 {
@@ -1173,7 +1214,7 @@ struct PlayerScreen: View {
                                 systemImage: abs(player.speed - rate) < 0.001 ? "checkmark.circle.fill" : "circle",
                                 selected: abs(player.speed - rate) < 0.001
                             ) {
-                                player.speed = rate
+                                player.selectSpeed(rate)
                                 showMoreMenu = false
                                 revealControls()
                             }
@@ -1482,6 +1523,7 @@ struct PlayerScreen: View {
             gestureMode = controlsVisible ? .undecided : .revealOnly
             gestureStartBrightness = CGFloat(UIScreen.main.brightness)
             gestureWasPlaying = player.isPlaying
+            scheduleDoubleSpeedHold()
             if gestureMode == .revealOnly {
                 controlsVisible = true
                 scheduleAutoHide()
@@ -1493,6 +1535,11 @@ struct PlayerScreen: View {
         let dx = value.translation.width
         let dy = value.translation.height
         let distance = hypot(dx, dy)
+
+        if distance > 12, gestureMode != .holding {
+            holdSpeedTask?.cancel()
+            holdSpeedTask = nil
+        }
 
         // Match Android: once movement crosses touch slop, this is a swipe,
         // even when the controls were hidden at touch-down.
@@ -1527,14 +1574,21 @@ struct PlayerScreen: View {
             seekGestureTarget = min(player.duration, max(0, target))
             if let target = seekGestureTarget { requestSeekThumbnail(at: target) }
         case .holding:
-            // Once the two-second stationary hold starts, finger direction has no meaning.
-            break
+            let holdDy = value.location.y - holdReferenceY
+            let threshold: CGFloat = 40
+            if holdStartedLocked {
+                holdSwipeDirection = holdDy <= -threshold ? .up : .none
+            } else {
+                holdSwipeDirection = holdDy >= threshold ? .down : .none
+            }
         case .idle, .undecided, .revealOnly:
             break
         }
     }
 
     private func handleVideoGestureEnded(_ value: DragGesture.Value, size: CGSize) {
+        holdSpeedTask?.cancel()
+        holdSpeedTask = nil
         let mode = gestureMode
         let dx = value.translation.width
         let dy = value.translation.height
@@ -1575,13 +1629,14 @@ struct PlayerScreen: View {
             seekThumbnail.clearImage(after: 0.4)
             if !resume { scheduleAutoHide() }
         case .holding:
-            player.endHold()
-            // The long-press branch cancelled auto-hide on entry; restart it on release.
+            player.endHold(direction: holdSwipeDirection)
             scheduleAutoHide()
         }
 
         gestureStartPoint = nil
         gestureMode = .idle
+        holdSwipeDirection = .none
+        holdStartedLocked = false
         if mode != .vertical {
             swipeOffset = 0
         }
@@ -1634,15 +1689,52 @@ struct PlayerScreen: View {
         }
     }
 
+    private func scheduleDoubleSpeedHold() {
+        holdSpeedTask?.cancel()
+        holdSpeedTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled,
+                  isVideoTouchActive,
+                  gestureStartPoint != nil,
+                  (gestureMode == .undecided || gestureMode == .revealOnly),
+                  !player.isLoading else { return }
+            beginDoubleSpeedHold()
+        }
+    }
+
     private func beginDoubleSpeedHold() {
-        guard gestureMode == .undecided || gestureMode == .revealOnly,
-              !player.isLoading else { return }
+        guard (gestureMode == .undecided || gestureMode == .revealOnly), !player.isLoading else { return }
+        holdStartedLocked = player.doubleSpeedState == .locked
+        holdReferenceY = gestureStartPoint?.y ?? 0
+        holdSwipeDirection = .none
         player.beginHold()
-        guard player.doubleSpeedState == .held else { return }
+        guard player.doubleSpeedState == .held else {
+            holdStartedLocked = false
+            return
+        }
         gestureMode = .holding
         controlsVisible = true
         autoHideTask?.cancel()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func cancelInterruptedVideoGesture() {
+        guard gestureMode != .idle || gestureStartPoint != nil ||
+              holdSpeedTask != nil || player.doubleSpeedState == .held else { return }
+        holdSpeedTask?.cancel()
+        holdSpeedTask = nil
+        if player.doubleSpeedState == .held { player.endHold(direction: .none) }
+        if gestureMode == .seeking {
+            seekGestureTarget = nil
+            seekThumbnail.clearImage(after: 0.4)
+            if seekGestureWasPlaying && player.avPlayer.rate <= 0 { player.togglePlayback() }
+        }
+        gestureStartPoint = nil
+        gestureMode = .idle
+        holdStartedLocked = false
+        holdSwipeDirection = .none
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { swipeOffset = 0 }
+        scheduleAutoHide()
     }
 
     private func skip(by seconds: Double) {
@@ -1956,7 +2048,6 @@ private struct TVHandoffGlyph: View {
             .frame(width: 24 * scale, height: 24 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 24, height: 28)
     }
 }
 

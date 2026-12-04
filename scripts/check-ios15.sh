@@ -156,10 +156,16 @@ grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
-grep -Fq '.frame(width: 24, height: 28)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The local TV glyph must be twice the previous visual size while preserving its 44pt hit target."
-  exit 1
-}
+grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || { echo "Missing local TV handoff button."; exit 1; }
+grep -Fq '.frame(width: 22, height: 22)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV glyph visual frame is not explicit."; exit 1; }
+grep -Fq '.background(Color.black.opacity(0.62), in: Circle())' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV button must match PiP circular background."; exit 1; }
+grep -Fq 'overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 1))' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV button must match PiP outline."; exit 1; }
+python3 - <<'PY'
+from pathlib import Path
+s = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+glyph = s[s.index("private struct TVHandoffGlyph: View"):s.index("private struct AirPlayRouteButton: UIViewRepresentable")]
+assert ".frame(width: 24, height: 28)" not in glyph
+PY
 grep -Fq 'playbackRateButton()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Speed selection must remain accessible in both orientations."
   exit 1
@@ -216,8 +222,8 @@ count = hero.index(r'Text("全\(series.episodeCount)集")')
 favorite = hero.index("model.toggleFavorite")
 assert title < count < favorite, "Detail hero order must be title, full episode count, favorite."
 PY
-# The custom AVPlayerLayer player may use simultaneous long-press recognition for
-# the Android-style temporary 2x gesture, but must not install tap recognizers.
+# The custom AVPlayerLayer player uses one DragGesture with a delayed Task for
+# temporary 2x; it must not install competing long-press or tap recognizers.
 if grep -Fq 'UITapGestureRecognizer' Beixiaoguo/Views/PlayerScreen.swift; then
   echo "PlayerScreen must not install competing tap recognizers."
   exit 1
@@ -239,34 +245,24 @@ grep -Fq 'percent < 50' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Battery icon must be yellow from 21 through 49 percent."
   exit 1
 }
-grep -Fq 'x: horizontalInset + 38 + 22' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The floating PiP button must be anchored under the upper-left episode metadata."
-  exit 1
-}
+grep -Fq 'x: horizontalInset + 38 + 22' Beixiaoguo/Views/PlayerScreen.swift || { echo "PiP must stay under episode metadata."; exit 1; }
+grep -Fq 'lastNonNilEpisodeID' Beixiaoguo/Views/PlayerScreen.swift || { echo "All episode transition paths must be tracked."; exit 1; }
+grep -Fq 'scheduleAutoHide(after: 0.5)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Episode transitions must auto-hide after 0.5s."; exit 1; }
+grep -Fq 'if player.doubleSpeedState == .locked && gestureMode != .holding' Beixiaoguo/Views/PlayerScreen.swift || { echo "Locked speed must not pin the toolbar."; exit 1; }
 grep -Fq 'private func episodeDrawerOverlay' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Portrait must keep the custom episode drawer."
   exit 1
 }
-grep -Fq 'LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Double-speed hold must require two seconds of stationary long press."
-  exit 1
-}
-grep -Fq 'if gestureMode == .revealOnly && distance > 12' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Swipes must remain active when the control bar was hidden at touch-down."
-  exit 1
-}
-grep -Fq 'LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Temporary 2x must require a deliberate stationary two-second hold."
-  exit 1
-}
-grep -Fq 'player.beginHold()' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Long press must enter the PlayerManager temporary-speed state."
-  exit 1
-}
-grep -Fq 'player.endHold()' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Releasing temporary 2x must restore the selected playback rate."
-  exit 1
-}
+grep -Fq '@GestureState private var isVideoTouchActive = false' Beixiaoguo/Views/PlayerScreen.swift || { echo "Missing gesture cancellation state."; exit 1; }
+grep -Fq '.updating($isVideoTouchActive)' Beixiaoguo/Views/PlayerScreen.swift || { echo "DragGesture must update gesture cancellation state."; exit 1; }
+if grep -Fq 'LongPressGesture(' Beixiaoguo/Views/PlayerScreen.swift || grep -Fq '.simultaneousGesture(' Beixiaoguo/Views/PlayerScreen.swift; then echo "Competing long-press recognizer is forbidden."; exit 1; fi
+grep -Fq 'Task.sleep(nanoseconds: 450_000_000)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Hold must use the agreed 450 ms delay."; exit 1; }
+grep -Fq 'cancelInterruptedVideoGesture()' Beixiaoguo/Views/PlayerScreen.swift || { echo "Missing interrupted-gesture cleanup."; exit 1; }
+grep -Fq 'player.endHold(direction: holdSwipeDirection)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Hold direction must reach PlayerManager."; exit 1; }
+grep -Fq 'case locked' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Missing locked 2x state."; exit 1; }
+grep -Fq 'public func selectSpeed(_ rate: Float)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Menu rate must use explicit selectSpeed."; exit 1; }
+grep -Fq 'self.doubleSpeedState == .off' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "KVO must not poison baseSpeed while held/locked."; exit 1; }
+grep -Fq 'public func endHold(direction: PlayerDoubleSpeedHoldDirection = .none)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Hold end must encode up/down/release."; exit 1; }
 grep -Fq 'scheduleAutoHide()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Completed player interactions must restart the control auto-hide timer."
   exit 1
@@ -279,8 +275,8 @@ grep -Fq 'self.scheduleAutoHideAfterSeekResume()' Beixiaoguo/Views/PlayerScreen.
   echo "A resumed horizontal seek must restart auto-hide after playback state settles."
   exit 1
 }
-if grep -R -n -E 'case locked|doubleSpeedState == \.locked|endHold\(swiped:|holdWasLocked|holdSwiped|上滑松开取消锁定|下滑松开锁定' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
-  echo "Swipe-to-lock/unlock 2x behavior must be fully removed."
+if grep -R -n -E 'endHold\(swiped:|holdWasLocked|holdSwiped|上滑松开取消锁定|下滑松开锁定' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
+  echo "Obsolete hold-state APIs or stale labels must not return."
   exit 1
 fi
 grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift || {
