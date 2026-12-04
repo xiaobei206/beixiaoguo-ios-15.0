@@ -1,6 +1,14 @@
 # iOS 15 player development handoff
 
-## Current release correction — v1.0.28
+## Current release correction — v1.0.29
+
+- Release/build target: 1.0.29 / Build 29; minimum iOS 15.0.
+- Vertical swipe transition is a push: the outgoing episode exits in the swipe direction; after the new episode identity arrives, the incoming video is staged without animation at the opposite edge under the first-frame cover, then enters only after its first frame is ready. Up -> next enters from the bottom; down -> previous enters from the top.
+- Playback caching is unchanged: the default balanced profile waits for 3 seconds of stable playback, prepares two upcoming episodes and prefetches MP4 body bytes into bounded RAM (default budget up to 128 MiB; per-upcoming-episode target up to 32 MiB). HLS currently prepares playback resources only; segment-body prefetch remains separate. No media body is intentionally written to flash.
+- CI static regression gate now checks that the incoming edge is opposite the swipe and is staged without animation before the first-frame entrance.
+- Real iOS 15.6 / 16.1 physical-device verification of the corrected transition remains required.
+
+## v1.0.28 historical release notes
 
 - Release/build target: 1.0.28 / Build 28; minimum iOS 15.0.
 - One DragGesture replaces competing drag and simultaneous long-press recognizers. A 450 ms Task starts temporary 2x only if movement stays within 12 pt; movement past 12 pt cancels the pending hold and remains an episode/brightness/seek gesture.

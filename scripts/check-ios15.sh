@@ -297,6 +297,20 @@ grep -Fq 'observeReadyForDisplay()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Episode transitions must observe AVPlayerLayer first-frame readiness."
   exit 1
 }
+
+python3 - <<'PY'
+from pathlib import Path
+
+source = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+start = source.index("private func moveEpisode(next:")
+end = source.index("private func scheduleDoubleSpeedHold()", start)
+transition = source[start:end]
+outgoing = transition.index("swipeOffset = next ? -height : height")
+incoming = transition.index("swipeOffset = next ? height : -height")
+assert outgoing < incoming, "Incoming episode must enter from the side opposite the swipe."
+assert "transaction.disablesAnimations = true" in transition, "Incoming edge placement must not animate across the screen."
+assert incoming < transition.index("isVideoFrameReady"), "Incoming episode must be staged before the first-frame entrance animation."
+PY
 grep -Fq 'mediaPrefetchEnabled' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
   echo "Resource prewarm and media-body RAM prefetch must have independent configuration."
   exit 1

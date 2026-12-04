@@ -1667,9 +1667,24 @@ struct PlayerScreen: View {
 
             let deadline = Date().addingTimeInterval(18)
             var sawLoading = false
+            var didPositionIncomingEpisode = false
             while Date() < deadline {
                 guard transition == episodeTransitionGeneration else { return }
                 if player.isLoading { sawLoading = true }
+
+                // The outgoing item has already left in the swipe direction.
+                // Stage the incoming item at the opposite edge before its first
+                // visible frame can enter, without animating across the screen.
+                if !didPositionIncomingEpisode, player.currentEpisode?.id != oldEpisodeID {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        swipeOffset = next ? height : -height
+                    }
+                    didPositionIncomingEpisode = true
+                    sawLoading = true
+                }
+
                 if sawLoading && !player.isLoading &&
                     player.currentEpisode?.id != oldEpisodeID && isVideoFrameReady { break }
                 if player.errorMessage != nil { break }
