@@ -78,7 +78,8 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Media prefetch: bounded 1 MiB Range chunks, per-response length validation, truthful cached/total byte reporting, CENC decryption at original file offsets, and no media-body flash writes.
 - Preparation/resolution is distinct from the media RAM cache. Upcoming MP4 episodes use the configured bounded cache; small short dramas can be fully cached when they fit. HLS currently receives resource preparation only; its segment-body prefetch remains a separate follow-up and must not be reported as cached.
 - During current playback, remaining RAM budget is used to extend the active MP4 prefix after upcoming episode first-play data has been prioritized. Buffering pauses speculative downloads while retaining already downloaded bytes.
-- The player waits for AVPlayerItem readyToPlay before resuming a new episode; the transition pauses the old item and keeps it slid away until the new episode has loaded.
+- Playback Lab exposes independent resource-prewarm and media-body-to-RAM switches. With body prefetch disabled, MP4/CENC file metadata is still prepared but media-body bytes are not downloaded speculatively. Existing v1 settings decode with body prefetch defaulting to enabled.
+- The player waits for AVPlayerItem readyToPlay before resuming a new episode and observes AVPlayerLayer.isReadyForDisplay; the transition pauses and covers the old item until the new frame is available.
 - Seek preview: horizontal lower-half scrub and timeline drag share AVAssetImageGenerator thumbnails, target time, total duration and progress; center play/pause button is hidden while either scrub interaction is active.
 - Touch behavior: long press temporarily selects 2x; swipe down locks; next hold swipe up restores the previous speed.
 - Header arrangement: speed / AirPlay / More first row; rotate at the far right of second row; PiP and local TV handoff remain separate below episode metadata.

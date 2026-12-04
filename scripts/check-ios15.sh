@@ -229,6 +229,18 @@ grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift ||
   echo "Seek gestures and timeline dragging must provide actual video-frame thumbnails."
   exit 1
 }
+grep -Fq 'observeReadyForDisplay()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Episode transitions must observe AVPlayerLayer first-frame readiness."
+  exit 1
+}
+grep -Fq 'mediaPrefetchEnabled' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
+  echo "Resource prewarm and media-body RAM prefetch must have independent configuration."
+  exit 1
+}
+grep -Fq 'Toggle("同时预下载视频正文到 RAM"' Beixiaoguo/Views/PlaybackLabView.swift || {
+  echo "Playback Lab must expose the independent media-body prefetch switch."
+  exit 1
+}
 grep -Fq 'scheduleAutoHide(after: 0.5)' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Previous/next episode changes must hide controls after 0.5 seconds."
   exit 1
