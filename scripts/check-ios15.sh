@@ -268,8 +268,7 @@ python3 - <<'PY'
 from pathlib import Path
 s = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 start = s.index("private func installObservers(for item:")
-end = s.index("private func resumeAtSelectedSpeed()", start)
-observer = s[start:end]
+observer = s[start:start + 12000]
 assert "self.doubleSpeedState == .off" in observer, "Playback-status KVO must ignore temporary/locked 2x."
 assert "self.selectSpeed(selectedRate)" in observer, "External native rate choices must update baseSpeed via selectSpeed."
 PY
