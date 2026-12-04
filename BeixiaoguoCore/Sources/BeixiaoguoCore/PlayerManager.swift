@@ -241,6 +241,8 @@ public final class PlayerManager: ObservableObject {
     public func refreshPrewarmSettings() {
         prewarmTask?.cancel()
         prewarmTask = nil
+        activeLoader?.cancelPreload()
+        for loader in prefetchLoaders.values { loader.cancelPreload() }
         guard labConfig.prewarmEnabled else {
             releasePrefetches()
             prewarmStatus = "自动预热已关闭"
