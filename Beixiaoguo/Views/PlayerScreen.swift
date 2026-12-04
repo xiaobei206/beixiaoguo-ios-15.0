@@ -36,6 +36,7 @@ struct PlayerScreen: View {
     @State private var controlsVisible = true
     @State private var hideChromeAfterEpisodeChange = false
     @State private var isEpisodeTransitioning = false
+    @State private var isVideoFrameReady = false
     @State private var episodeTransitionGeneration = 0
     @State private var holdWasLocked = false
     @State private var holdSwiped = false
@@ -188,6 +189,9 @@ struct PlayerScreen: View {
                 scheduleAutoHide()
             }
         }
+        .onChange(of: player.isLoading) { loading in
+            if loading { isVideoFrameReady = false }
+        }
         .onChange(of: player.currentEpisode?.id) { _ in
             if sleepChoice == .episodeEnd { sleepChoice = .off }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
@@ -262,7 +266,11 @@ struct PlayerScreen: View {
         bottomInset: CGFloat
     ) -> some View {
         ZStack {
-            PlayerLayerSurface(player: player.avPlayer, pictureInPicture: pictureInPicture)
+            PlayerLayerSurface(
+                player: player.avPlayer,
+                pictureInPicture: pictureInPicture,
+                onReadyForDisplay: { ready in isVideoFrameReady = ready }
+            )
                 .frame(width: size.width, height: size.height)
                 .offset(y: swipeOffset)
 
@@ -284,7 +292,9 @@ struct PlayerScreen: View {
                 )
                 .simultaneousGesture(
                     LongPressGesture(minimumDuration: 0.45, maximumDistance: 38)
-                        .onEnded { _ in beginDoubleSpeedHold() }
+                        .onChanged { recognized in
+                            if recognized { beginDoubleSpeedHold() }
+                        }
                 )
                 .allowsHitTesting(!dualLocked && !player.isLoading)
 
@@ -295,7 +305,7 @@ struct PlayerScreen: View {
                     .zIndex(3)
             }
 
-            if player.isLoading {
+            if player.isLoading || (player.currentEpisode != nil && !isVideoFrameReady) {
                 Color.black
                     .frame(width: size.width, height: size.height)
                     .overlay {
@@ -1547,7 +1557,8 @@ struct PlayerScreen: View {
             while Date() < deadline {
                 guard transition == episodeTransitionGeneration else { return }
                 if player.isLoading { sawLoading = true }
-                if sawLoading && !player.isLoading && player.currentEpisode?.id != oldEpisodeID { break }
+                if sawLoading && !player.isLoading &&
+                    player.currentEpisode?.id != oldEpisodeID && isVideoFrameReady { break }
                 if player.errorMessage != nil { break }
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
@@ -1564,7 +1575,8 @@ struct PlayerScreen: View {
     }
 
     private func beginDoubleSpeedHold() {
-        guard gestureMode == .undecided, player.isPlaying, !player.isLoading else { return }
+        guard gestureMode == .undecided || gestureMode == .revealOnly,
+              player.isPlaying, !player.isLoading else { return }
         holdWasLocked = abs(player.speed - 2.0) < 0.001
         holdSwiped = false
         player.beginHold()
@@ -2034,6 +2046,17 @@ private final class PlayerLayerView: UIView {
         layer as! AVPlayerLayer
     }
 
+    var onReadyForDisplay: ((Bool) -> Void)? {
+        didSet {
+            readyObservation?.invalidate()
+            readyObservation = playerLayer.observe(\\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                let ready = layer.isReadyForDisplay
+                DispatchQueue.main.async { self?.onReadyForDisplay?(ready) }
+            }
+        }
+    }
+    private var readyObservation: NSKeyValueObservation?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -2045,20 +2068,27 @@ private final class PlayerLayerView: UIView {
         backgroundColor = .black
         playerLayer.videoGravity = .resizeAspect
     }
+
+    deinit {
+        readyObservation?.invalidate()
+    }
 }
 
 private struct PlayerLayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pictureInPicture: PictureInPictureManager
+    let onReadyForDisplay: (Bool) -> Void
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
+        view.onReadyForDisplay = onReadyForDisplay
         view.playerLayer.player = player
         pictureInPicture.attach(to: view.playerLayer)
         return view
     }
 
     func updateUIView(_ uiView: PlayerLayerView, context: Context) {
+        uiView.onReadyForDisplay = onReadyForDisplay
         if uiView.playerLayer.player !== player {
             uiView.playerLayer.player = player
         }
