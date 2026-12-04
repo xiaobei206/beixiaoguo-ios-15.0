@@ -10,6 +10,10 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var currentTitle = ""
     @Published public private(set) var currentEpisode: Episode?
+    @Published public private(set) var currentEpisodes: [Episode] = []
+    @Published public private(set) var currentAlbum: Album?
+    @Published public private(set) var currentSeriesCoverURL = ""
+    @Published public private(set) var currentSeriesSubtitle = ""
     @Published public private(set) var currentIndex = 0
     @Published public private(set) var availableDefinitions: [String] = []
     @Published public private(set) var currentDefinition = ""
@@ -85,7 +89,13 @@ public final class PlayerManager: ObservableObject {
 #endif
     }
 
-    public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
+    public func play(
+        series: Series,
+        episodes: [Episode],
+        at index: Int,
+        resumeAt: Double = 0,
+        album: Album? = nil
+    ) async {
         guard episodes.indices.contains(index), episodes[index].playable else {
             errorMessage = "这一集暂时不可播放"
             onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
@@ -99,6 +109,10 @@ public final class PlayerManager: ObservableObject {
         let safeResumeAt = max(0, resumeAt.isFinite ? resumeAt : 0)
         currentSeries = series
         episodeList = episodes
+        currentEpisodes = episodes
+        currentAlbum = album
+        currentSeriesCoverURL = series.coverUrl
+        currentSeriesSubtitle = series.rightText
         currentEpisode = nil
         currentTitle = series.title
         currentIndex = index
@@ -222,6 +236,10 @@ public final class PlayerManager: ObservableObject {
         currentEpisode = nil
         currentSeries = nil
         episodeList = []
+        currentEpisodes = []
+        currentAlbum = nil
+        currentSeriesCoverURL = ""
+        currentSeriesSubtitle = ""
         danmaku = []
         danmakuGeneration += 1
         danmakuRevision += 1

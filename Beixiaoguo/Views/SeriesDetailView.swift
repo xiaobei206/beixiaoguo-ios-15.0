@@ -273,7 +273,8 @@ struct SeriesDetailView: View {
                 series: series,
                 episodes: episodes,
                 at: index,
-                resumeAt: safePosition
+                resumeAt: safePosition,
+                album: album
             )
         }
     }

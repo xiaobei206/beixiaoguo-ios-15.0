@@ -372,7 +372,17 @@ public final class AppModel: ObservableObject {
 
             let resumeAt = max(0, record.position.isFinite ? record.position : 0)
             appendDiagnostic("从观看历史恢复：\(record.title)，第 \(episodes[index].number) 集，\(Int(resumeAt)) 秒")
-            await player.play(series: series, episodes: episodes, at: index, resumeAt: resumeAt)
+            var album: Album?
+            if series.isMultiSeason || !series.relatedAlbumId.isEmpty {
+                album = try? await fetchSeasons(record.seriesID)
+            }
+            await player.play(
+                series: series,
+                episodes: episodes,
+                at: index,
+                resumeAt: resumeAt,
+                album: album
+            )
         } catch {
             historyResumeError = error.localizedDescription
             appendDiagnostic("观看历史恢复失败：\(record.seriesID)，\(error.localizedDescription)")
