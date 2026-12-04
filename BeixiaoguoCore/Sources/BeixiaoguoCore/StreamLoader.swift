@@ -3,6 +3,28 @@ import CENC
 import Foundation
 import UniformTypeIdentifiers
 
+/// A truthful snapshot of the media bytes currently retained by a StreamLoader.
+public struct StreamCacheProgress: Equatable, Sendable {
+    public let cachedBytes: Int64
+    public let totalBytes: Int64
+    public let targetBytes: Int64
+
+    public init(cachedBytes: Int64, totalBytes: Int64, targetBytes: Int64) {
+        self.cachedBytes = max(0, cachedBytes)
+        self.totalBytes = max(0, totalBytes)
+        self.targetBytes = max(0, min(targetBytes, totalBytes))
+    }
+
+    public var isComplete: Bool {
+        totalBytes > 0 && cachedBytes >= totalBytes
+    }
+
+    public var fraction: Double {
+        let denominator = max(Int64(1), targetBytes)
+        return min(1, Double(cachedBytes) / Double(denominator))
+    }
+}
+
 /// StreamLoader plays one episode's file on the CDN through AVFoundation.
 /// The asset it makes has a URL of its own scheme, so AVFoundation asks the
 /// loader for each byte range it wants; the loader downloads the range and
@@ -38,6 +60,8 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
     private var preloading = false
     private var preloadTask: Task<Void, Never>?
     private var preloadGeneration = 0
+    private var preloadCompletion: ((Result<StreamCacheProgress, Error>) -> Void)?
+    private var preloadProgressHandler: ((StreamCacheProgress) -> Void)?
 
     /// What waits for the file to be learned; `soft` for a read ahead,
     /// whose failure doesn't stop the episode trying again as it plays.
@@ -101,6 +125,11 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
             preloadGeneration += 1
             preloadTask?.cancel()
             preloadTask = nil
+            preloading = false
+            let completion = preloadCompletion
+            preloadCompletion = nil
+            preloadProgressHandler = nil
+            completion?(.failure(CancellationError()))
             for t in transfers.values {
                 t.task.cancel()
             }
@@ -183,57 +212,147 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
 
     // MARK: - Reading ahead
 
-    /// Reads the file's first `bytes` ahead, decrypted, so the episode
-    /// starts at once when it plays: what AVFoundation or a device on the
-    /// network asks for of them is served from memory.
-    public func preload(_ bytes: Int64, completion: ((Int) -> Void)? = nil) {
+    /// Reads ahead in bounded chunks, decrypting at the original file offset.
+    /// A small file is cached in full whenever it fits the requested RAM budget.
+    public func preload(
+        _ bytes: Int64,
+        onProgress: ((StreamCacheProgress) -> Void)? = nil,
+        completion: ((Result<StreamCacheProgress, Error>) -> Void)? = nil
+    ) {
         queue.async { [self] in
-            guard !invalidated, !preloading else { completion?(prefix.count); return }
+            guard !invalidated else {
+                completion?(.failure(CancellationError()))
+                return
+            }
+            guard !preloading else {
+                completion?(.failure(AppError("此媒体资源正在预缓存")))
+                return
+            }
             preloading = true
             let generation = preloadGeneration
-            withFile(soft: true) { [self] result in
-                guard case .success(let size) = result, !invalidated else {
-                    preloading = false
-                    completion?(prefix.count)
-                    return
-                }
-                let from = Int64(prefix.count), to = min(size, bytes)
-                guard from < to else {
-                    preloading = false
-                    completion?(prefix.count)
-                    return
-                }
-                let source = sources[good]
-                preloadTask = Task { [weak self] in
-                    guard let self else { return }
-                    let got = try? await fetch(source, from, to - 1).0
-                    queue.async { [self] in
-                        preloadTask = nil
-                        preloading = false
-                        guard generation == preloadGeneration, !invalidated else {
-                            completion?(prefix.count)
-                            return
+            preloadCompletion = completion
+            preloadProgressHandler = onProgress
+
+            withFile(soft: false) { [self] result in
+                guard generation == preloadGeneration, !invalidated else { return }
+                switch result {
+                case .failure(let error):
+                    finishPreload(.failure(error), generation: generation)
+                case .success(let size):
+                    let target = min(size, max(0, bytes))
+                    let start = Int64(prefix.count)
+                    if start >= target {
+                        finishPreload(.success(StreamCacheProgress(
+                            cachedBytes: Int64(prefix.count),
+                            totalBytes: size,
+                            targetBytes: target
+                        )), generation: generation)
+                        return
+                    }
+
+                    let source = sources[good]
+                    preloadTask = Task { [weak self] in
+                        guard let self else { return }
+                        var cursor = start
+                        do {
+                            while cursor < target {
+                                try Task.checkCancellation()
+                                let end = min(target, cursor + 1024 * 1024)
+                                let (raw, actualSize) = try await self.fetch(source, cursor, end - 1)
+                                guard actualSize == size else {
+                                    throw AppError("预缓存期间媒体文件长度发生变化")
+                                }
+                                guard Int64(raw.count) == end - cursor else {
+                                    throw AppError("媒体预缓存数据不完整：期望 \(end - cursor) 字节，实际 \(raw.count) 字节")
+                                }
+
+                                let chunk = Data(raw)
+                                let offset = cursor
+                                let _: StreamCacheProgress = try await withCheckedThrowingContinuation { continuation in
+                                    self.queue.async { [self] in
+                                        guard generation == preloadGeneration, !invalidated else {
+                                            continuation.resume(throwing: CancellationError())
+                                            return
+                                        }
+                                        guard Int64(prefix.count) == offset else {
+                                            continuation.resume(throwing: AppError("媒体缓存偏移不连续，已停止预取"))
+                                            return
+                                        }
+                                        var clear = chunk
+                                        file?.layout?.decrypt(&clear, at: offset)
+                                        prefix.append(clear)
+                                        let snapshot = StreamCacheProgress(
+                                            cachedBytes: Int64(prefix.count),
+                                            totalBytes: size,
+                                            targetBytes: target
+                                        )
+                                        preloadProgressHandler?(snapshot)
+                                        continuation.resume(returning: snapshot)
+                                    }
+                                }
+                                cursor = end
+                            }
+
+                            self.queue.async { [self] in
+                                finishPreload(.success(StreamCacheProgress(
+                                    cachedBytes: Int64(prefix.count),
+                                    totalBytes: size,
+                                    targetBytes: target
+                                )), generation: generation)
+                                debugLog("stream: read ahead \(prefix.count)/\(size) bytes")
+                            }
+                        } catch {
+                            self.queue.async { [self] in
+                                finishPreload(.failure(error), generation: generation)
+                            }
                         }
-                        if let got, Int64(prefix.count) == from {
-                            var clear = Data(got)
-                            file?.layout?.decrypt(&clear, at: from)
-                            prefix.append(clear)
-                            debugLog("stream: read ahead \(prefix.count) bytes")
-                        }
-                        completion?(prefix.count)
                     }
                 }
             }
         }
     }
 
-    /// Release speculative media bytes but retain the small initial header.
-    public func releasePreload() {
+    private func finishPreload(
+        _ result: Result<StreamCacheProgress, Error>,
+        generation: Int
+    ) {
+        guard generation == preloadGeneration else { return }
+        preloading = false
+        preloadTask = nil
+        let completion = preloadCompletion
+        preloadCompletion = nil
+        preloadProgressHandler = nil
+        completion?(result)
+    }
+
+    /// Stop a speculative download while retaining the bytes already cached in RAM.
+    public func cancelPreload() {
         queue.async { [self] in
+            guard preloading else { return }
             preloadGeneration += 1
             preloadTask?.cancel()
             preloadTask = nil
             preloading = false
+            let completion = preloadCompletion
+            preloadCompletion = nil
+            preloadProgressHandler = nil
+            completion?(.failure(CancellationError()))
+        }
+    }
+
+    /// Release speculative media bytes but retain the small initial header.
+    public func releasePreload() {
+        queue.async { [self] in
+            if preloading {
+                preloadGeneration += 1
+                preloadTask?.cancel()
+                preloadTask = nil
+                preloading = false
+                let completion = preloadCompletion
+                preloadCompletion = nil
+                preloadProgressHandler = nil
+                completion?(.failure(CancellationError()))
+            }
             let keep = min(prefix.count, 64 * 1024)
             if prefix.count > keep { prefix = Data(prefix.prefix(keep)) }
         }

@@ -59,3 +59,13 @@ The iOS compatibility script was updated with the custom player: it now requires
 - This follow-up bumps marketing version and build to 1.0.21 / 21 and lets the workflow publish v1.0.21 only after its full test/build job succeeds.
 - CI for the custom player at commit 8a6ce7 passed iOS 15 compatibility checks, Core tests, real SDK smoke test, simulator build, device archive and SideStore IPA packaging.
 - Physical-device acceptance remains required for PiP start/stop, AirPlay routing, local TV handoff, touch gestures and portrait/landscape placement.
+
+
+## v1.0.22 playback cache foundation (in progress)
+
+- Separate truthful RAM media-byte progress from resource preparation; a resolved playback URL is not reported as a fully cached episode.
+- StreamLoader preloads in 1 MiB HTTP Range chunks, validates every response length, decrypts at the original CENC byte offset and only reports bytes actually retained.
+- Small MP4 episodes are cached in full whenever they fit the bounded per-episode RAM allocation; larger files stay within the configured RAM budget. Media bodies are never written to flash.
+- Balanced profile begins preparation after 3 seconds and targets the next two episodes; active playback receives a later RAM fill pass after upcoming first-play data is prepared.
+- Transient pause/buffering cancels speculative tasks but preserves bytes already downloaded in RAM; preparation restarts when stable playback resumes.
+- Playback Lab reports active and upcoming episode cache progress separately.

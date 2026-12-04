@@ -47,8 +47,14 @@ struct PlaybackLabView: View {
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
                     statusRow("RAM 缓存预算", "\(draft.ramLimitMiB) MiB")
                     statusRow("预热状态", model.player.prewarmStatus)
-                    statusRow("已预热数据", Self.bytes(model.player.prewarmedBytes))
+                    statusRow("当前集 RAM 正文", model.player.activeCacheProgress.map(Self.cacheText) ?? "等待缓存")
+                    statusRow("累计 RAM 缓存", Self.bytes(model.player.prewarmedBytes))
                     statusRow("已准备剧集", model.player.prewarmEpisodes.isEmpty ? "暂无" : model.player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
+                    ForEach(model.player.prewarmCacheProgress.keys.sorted(), id: \.self) { number in
+                        if let progress = model.player.prewarmCacheProgress[number] {
+                            statusRow("第\(number)集 RAM 正文", Self.cacheText(progress))
+                        }
+                    }
                     statusRow("媒体正文闪存写入", "0 MiB · 不主动落盘")
                     Text("RAM 参数是应用自身缓存预算，不是向 iOS 预留内存。系统内存紧张时会取消预热并释放非当前集缓存。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
@@ -133,6 +139,14 @@ struct PlaybackLabView: View {
             Spacer(minLength: 10)
             Text(value).font(.caption.weight(.medium)).foregroundColor(.white).multilineTextAlignment(.trailing)
         }
+    }
+
+    private static func cacheText(_ progress: StreamCacheProgress) -> String {
+        let cached = Double(progress.cachedBytes) / 1_048_576
+        let total = Double(progress.totalBytes) / 1_048_576
+        return progress.isComplete
+            ? String(format: "整集完成 · %.1f MiB", total)
+            : String(format: "%.1f / %.1f MiB", cached, total)
     }
 
     private static func bytes(_ count: Int64) -> String {

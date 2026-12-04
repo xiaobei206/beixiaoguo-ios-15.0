@@ -32,6 +32,33 @@ final class CoreTests: XCTestCase {
     }
 }
 
+final class StreamCacheProgressTests: XCTestCase {
+    func testCacheProgressDistinguishesPartialFromCompleteBody() {
+        let partial = StreamCacheProgress(
+            cachedBytes: 32 * 1024 * 1024,
+            totalBytes: 80 * 1024 * 1024,
+            targetBytes: 32 * 1024 * 1024
+        )
+        XCTAssertFalse(partial.isComplete)
+        XCTAssertEqual(partial.fraction, 1.0, accuracy: 0.0001)
+
+        let complete = StreamCacheProgress(
+            cachedBytes: 12 * 1024 * 1024,
+            totalBytes: 12 * 1024 * 1024,
+            targetBytes: 32 * 1024 * 1024
+        )
+        XCTAssertTrue(complete.isComplete)
+        XCTAssertEqual(complete.fraction, 1.0, accuracy: 0.0001)
+    }
+
+    func testCacheProgressClampsInvalidByteCounts() {
+        let progress = StreamCacheProgress(cachedBytes: -1, totalBytes: 10, targetBytes: 20)
+        XCTAssertEqual(progress.cachedBytes, 0)
+        XCTAssertEqual(progress.targetBytes, 10)
+        XCTAssertFalse(progress.isComplete)
+    }
+}
+
 final class AnonymousSDKSmokeTests: XCTestCase {
     func testAnonymousDiscoveryAgainstRealServiceWhenEnabled() async throws {
         guard ProcessInfo.processInfo.environment["OPENHONGGUO_ONLINE_TESTS"] == "1" else {

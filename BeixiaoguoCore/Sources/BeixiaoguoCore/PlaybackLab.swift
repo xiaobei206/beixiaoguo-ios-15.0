@@ -39,8 +39,8 @@ public struct PlaybackLabConfig: Codable, Equatable {
     public init(
         profile: PlaybackLabPreset = .balanced,
         prewarmEnabled: Bool = true,
-        delaySeconds: Int = 7,
-        resourceDepth: Int = 1,
+        delaySeconds: Int = 3,
+        resourceDepth: Int = 2,
         ramLimitMiB: Int = 128,
         prefetchLimitMiB: Int = 32
     ) {
@@ -71,17 +71,17 @@ public struct PlaybackLabConfig: Codable, Equatable {
         switch preset {
         case .balanced:
             return PlaybackLabConfig(
-                profile: .balanced, prewarmEnabled: true, delaySeconds: 7,
-                resourceDepth: 1, ramLimitMiB: min(128, deviceBudget), prefetchLimitMiB: 32
+                profile: .balanced, prewarmEnabled: true, delaySeconds: 3,
+                resourceDepth: 2, ramLimitMiB: min(128, deviceBudget), prefetchLimitMiB: 32
             )
         case .optimized:
             return PlaybackLabConfig(
-                profile: .optimized, prewarmEnabled: true, delaySeconds: 5,
+                profile: .optimized, prewarmEnabled: true, delaySeconds: 3,
                 resourceDepth: 2, ramLimitMiB: min(256, deviceBudget), prefetchLimitMiB: 48
             )
         case .performance:
             return PlaybackLabConfig(
-                profile: .performance, prewarmEnabled: true, delaySeconds: 3,
+                profile: .performance, prewarmEnabled: true, delaySeconds: 2,
                 resourceDepth: 2, ramLimitMiB: min(320, deviceBudget), prefetchLimitMiB: 64
             )
         case .custom:
