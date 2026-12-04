@@ -37,3 +37,7 @@ Read `docs/PLAYER-INTERACTION-ANDROID-PORT.md` for the full control/gesture cont
 4. Verify AirPlay and local TV handoff independently.
 5. Verify custom timeline scrubbing, play/pause, ±10 seconds, gestures, season switching, episode selection, diagnostics toggle and sleep timer.
 6. No CI result substitutes for the above real-device checks.
+
+## Static CI guardrails
+
+The iOS compatibility script was updated with the custom player: it now requires AVPlayerLayer, the real AVPictureInPictureController and AVRoutePickerView, the upper-left floating PiP affordance, portrait episode drawer, More-menu toggles and the agreed battery thresholds. It explicitly rejects AVPlayerViewController and native playback controls, and no longer requires a tappable permanent clock/battery capsule.

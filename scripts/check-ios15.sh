@@ -142,7 +142,7 @@ if grep -Fq 'colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .cle
   exit 1
 fi
 # Preserve the v1.0.9 player capabilities while adjusting only its layout.
-grep -Fq '5.0].map(Float.init)' Beixiaoguo/Views/PlayerScreen.swift || {
+grep -Fq 'private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0]' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Custom player speed controls must keep the 3x/4x/5x options."
   exit 1
 }
@@ -150,16 +150,33 @@ grep -Fq 'toggleDualLock(isLandscape: isLandscape)' Beixiaoguo/Views/PlayerScree
   echo "Player must retain touch/orientation dual lock."
   exit 1
 }
-grep -Fq 'toolbarIcon("tv")' Beixiaoguo/Views/PlayerScreen.swift || {
+grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
-grep -Fq 'showsPlaybackControls = true' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "AVKit playback controls must remain available beneath app controls."
+grep -Fq 'AVPlayerLayer' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The custom player must render through AVPlayerLayer."
   exit 1
 }
-grep -Fq 'allowsPictureInPicturePlayback = true' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Player must retain system picture-in-picture support."
+if grep -Fq 'AVPlayerViewController' Beixiaoguo/Views/PlayerScreen.swift ||
+   grep -Fq 'showsPlaybackControls' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "Player must not mount a second native AVKit control layer."
+  exit 1
+fi
+grep -Fq 'AVPictureInPictureController(playerLayer: layer)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The custom PiP button must attach to the actual AVPlayerLayer."
+  exit 1
+}
+grep -Fq 'startPictureInPicture()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The custom PiP button must start real system picture-in-picture."
+  exit 1
+}
+grep -Fq 'AVRoutePickerView' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The AirPlay button must use Apple's route picker."
+  exit 1
+}
+grep -Fq 'accessibilityLabel("画中画")' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The dedicated PiP entry must remain discoverable."
   exit 1
 }
 python3 - <<'PY'
@@ -178,17 +195,33 @@ if grep -Fq '.simultaneousGesture(' Beixiaoguo/Views/PlayerScreen.swift ||
   echo "PlayerScreen must not install app-level tap recognizers over AVKit controls."
   exit 1
 fi
-# The time/battery capsule is the only persistent SwiftUI reveal affordance.
-grep -Fq 'ClockBatteryPill {' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Player must retain the persistent top clock/battery reveal button."
+# The clock/battery capsule is landscape-only and never doubles as a persistent reveal button.
+grep -Fq 'ClockBatteryPill()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Landscape must retain the centered clock/battery capsule."
   exit 1
 }
-grep -Fq 'Button(action: onTap)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The clock/battery capsule must be a local SwiftUI button."
+if grep -Fq 'Button(action: onTap)' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "The time/battery capsule must not be a permanent reveal control."
+  exit 1
+fi
+grep -Fq 'percent <= 20' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Battery icon must be red at 20 percent and below."
   exit 1
 }
-grep -Fq 'ClockBatteryPill {' Beixiaoguo/Views/PlayerScreen.swift && grep -Fq 'revealControls()' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The clock/battery button must reveal the app toolbar."
+grep -Fq 'percent < 50' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Battery icon must be yellow from 21 through 49 percent."
+  exit 1
+}
+grep -Fq 'x: horizontalInset + 38 + 22' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The floating PiP button must be anchored under the upper-left episode metadata."
+  exit 1
+}
+grep -Fq 'private func episodeDrawerOverlay' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait must keep the custom episode drawer."
+  exit 1
+}
+grep -Fq 'private func menuToggleRow' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "More menu must retain the switch-style diagnostic and danmaku entries."
   exit 1
 }
 # AVPlayer.defaultRate exists after iOS 15 and must always be availability-guarded.
