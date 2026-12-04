@@ -20,7 +20,10 @@ public struct StreamCacheProgress: Equatable, Sendable {
     }
 
     public var fraction: Double {
-        let denominator = max(Int64(1), targetBytes)
+        // A short episode is complete when its entire file is cached, even if
+        // the configured per-episode ceiling is larger than that file.
+        let effectiveTarget = totalBytes > 0 ? min(targetBytes, totalBytes) : targetBytes
+        let denominator = max(Int64(1), effectiveTarget)
         return min(1, Double(cachedBytes) / Double(denominator))
     }
 }
