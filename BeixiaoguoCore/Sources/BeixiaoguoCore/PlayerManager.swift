@@ -655,15 +655,17 @@ public final class PlayerManager: ObservableObject {
                 self.labConfig.ramLimitMiB,
                 max(32, physicalMiB / 32)
             )
+            // Keep every allocation inside the single RAM ceiling, including
+            // low-memory devices and custom configurations with two upcoming episodes.
             let currentTargetMiB = min(
                 effectiveBudgetMiB,
-                max(self.labConfig.prefetchLimitMiB, effectiveBudgetMiB / 2)
+                max(8, min(self.labConfig.prefetchLimitMiB, effectiveBudgetMiB / 2))
             )
             let upcomingCount = max(1, min(depth, self.episodeList.count - sourceIndex - 1))
             let upcomingBudgetMiB = max(0, effectiveBudgetMiB - currentTargetMiB)
             let perUpcomingMiB = min(
                 self.labConfig.prefetchLimitMiB,
-                max(8, upcomingBudgetMiB / upcomingCount)
+                max(0, upcomingBudgetMiB / upcomingCount)
             )
             self.prewarmStatus = "准备下一集和后续剧集；RAM 总预算 \(effectiveBudgetMiB) MiB"
 
