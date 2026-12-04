@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放界面交互修正：撤销 v1.0.17 未通过真机验收的 UIKit 画布点击识别器，改由 SwiftUI playerSurface 使用 simultaneousGesture 与 AVKit 子视图手势并行观察轻点，目标为一次轻点同时显示原生控制栏和贝小果工具栏；不增加常驻按钮，工具栏仍自动隐藏。保持工具栏布局及 AVPlayerViewController 原生控件；不修改 AVPlayerItem、媒体加载、Range/CENC、HLS、换集、弹幕、电视接力或进度记录；未处理独立倍速异常。CI 提供 SDK 测试、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA、安装说明和 SHA-256；iOS 15.6/16.1 真机交互仍需验收."
+          NOTES="v${VERSION} 触控热修复：移除 v1.0.18 在整个播放器表面启用的 SwiftUI simultaneousGesture(including: .all)，避免它覆盖 AVKit 子视图并干扰原生播放/暂停、时间轴等控件。恢复 AVPlayerViewController 原生触控处理，不在播放器父层注册全局手势；贝小果工具栏保持原有显示/自动隐藏行为。本次不宣称已解决单击同时唤出两套控制栏。媒体取源、AVPlayerItem、Range/CENC、换集、弹幕、电视接力、进度及倍速同步均不变。CI 附 Core 测试、模拟器构建、设备 Archive、SideStore IPA、安装说明和 SHA-256."
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."

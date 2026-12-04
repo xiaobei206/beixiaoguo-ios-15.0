@@ -1,10 +1,10 @@
-## v1.0.18 · SwiftUI / AVKit 同步唤出控制栏
+## v1.0.19 · 恢复 iOS 原生播放器触控
 
-- 撤销 v1.0.17 未通过真机验收的 UIKit 画布点击识别器；改由播放器外层 SwiftUI 容器使用 `simultaneousGesture` 与 AVKit 子视图手势并行观察轻点。
-- 目标交互仍为一次轻点同时显示 iOS 原生控制栏和贝小果工具栏；不增加常驻按钮，应用工具栏保持 3 秒后自动隐藏。
-- 不再向 AVPlayerViewController 的视图层级安装自定义 UIKit 手势，也不再基于触摸视图祖先是否为 UIControl 作过滤。
-- 保持现有工具栏布局与原生控件区域不变；不修改 AVPlayerItem、媒体加载、Range/CENC、HLS、换集、弹幕、电视接力、进度记录或倍速同步。
-- CI 构建只验证编译与打包；轻点同时唤出仍需用户在 iOS 15.6 / 16.1 真机验收。
+- 撤销 v1.0.18 在播放器表面安装的 SwiftUI `simultaneousGesture(including: .all)`；它扩展到 AVKit 子视图后造成原生播放/暂停、时间轴等按钮响应异常。
+- 恢复 AVPlayerViewController 原生控件独占触摸处理，不在播放器父层或 AVKit 控件层级安装点击手势。
+- 贝小果工具栏保留播放开始时短暂显示及既有自动隐藏逻辑；单击画面同时唤出两套控制栏暂时不再宣称已实现。
+- 不改播放器布局、AVPlayerItem、媒体取源、Range/CENC、HLS、换集、弹幕、电视接力、进度或倍速同步。
+- 增加静态防回归检查，禁止在 PlayerScreen 播放器层级重新加入会覆盖 AVKit 子视图的全局同步点击手势。
 
 ## v1.0.16 · openhongguo v1.0.6 与路由协议同步
 

@@ -1,33 +1,27 @@
-# Player canvas-tap handling
+# Player canvas-tap status
 
-## Goal
+## Current decision
 
-A single tap on the video surface should reveal both AVKit's native playback controls and Beixiaoguo's SwiftUI toolbar. The app toolbar must still auto-hide during ordinary playback; no persistent buttons are added.
+Do not install a global SwiftUI or UIKit tap recognizer over the `AVPlayerViewController` view hierarchy. The v1.0.18 `simultaneousGesture(including: .all)` experiment caused the user's native AVKit controls to become unreliable, including the central play/pause control. It is removed in v1.0.19.
 
-## Why v1.0.17 was not accepted
+The player now leaves all hit testing and gestures to AVKit. The Beixiaoguo SwiftUI toolbar retains its existing presentation and auto-hide rules (including the brief display when playback starts), but a canvas tap is not currently used to reveal it.
 
-The v1.0.17 UIKit tap recognizer attached to `AVPlayerViewController.view` did not reveal the SwiftUI toolbar on the user's device: AVKit's native controls appeared, while the app toolbar remained hidden. The user confirmed that this was a complete no-change result.
+## Required behavior (not yet solved)
 
-The previous recognizer also filtered touches by walking every ancestor and rejecting any `UIControl`. That heuristic was too broad for an AVKit-owned view hierarchy and was not validated on device.
+The desired interaction remains: after both control layers have auto-hidden, one tap on the video canvas should show AVKit's native controls and Beixiaoguo's app toolbar together. No persistent controls should be added; the toolbar must remain in its current separate top band below AVKit's controls.
 
-## v1.0.18 implementation
+## Why prior approaches were rejected
 
-- Keep `AVPlayerViewController` as the sole playback controller.
-- Remove the custom UIKit `UITapGestureRecognizer` and its delegate from the controller view hierarchy.
-- Attach SwiftUI `simultaneousGesture(TapGesture(), including: .all)` to the enclosing player surface. The goal is to observe the same tap at the SwiftUI container level while AVKit's child controls continue handling their own gestures.
-- Keep the app toolbar in its existing top band below AVKit's controls: 82 pt clearance in portrait and 42 pt in landscape, with existing safe-area insets.
-- Preserve the existing three-second auto-hide behavior. Do not add persistent controls.
+- v1.0.17's UIKit observer on `AVPlayerViewController.view` did not reveal the app toolbar on the user's device, although native controls still appeared.
+- v1.0.18's SwiftUI `simultaneousGesture(including: .all)` reached AVKit child views and caused native controls to respond unreliably. Do not reintroduce this broad gesture mask.
 
 ## Scope protection
 
-No changes to AVPlayerItem creation/replacement, source selection, HLS, Range/CENC, episode switching, progress persistence, danmaku, TV handoff, or playback-rate synchronization. This change does not address the separate playback-speed issue.
+No changes to AVPlayerItem creation/replacement, source selection, HLS, Range/CENC, episode switching, progress persistence, danmaku, TV handoff, or playback-rate synchronization.
 
-## Verification
+## Regression acceptance for v1.0.19
 
-CI can verify compilation, tests, simulator build, device archive, and IPA packaging. It cannot verify simultaneous gesture recognition on a physical device.
-
-Device acceptance remains required on iOS 15.6 and iOS 16.1:
-1. Start playback and allow both control layers to disappear.
-2. Tap the video surface once; verify native AVKit controls and the SwiftUI toolbar appear together.
-3. Verify the app toolbar hides again after three seconds of uninterrupted playback.
-4. Verify native play/pause, timeline scrubbing, AirPlay, PiP, and every app toolbar action still work.
+1. Native center play/pause must respond reliably to a single tap.
+2. Native timeline scrubbing, AirPlay and PiP controls must remain responsive.
+3. No parent-level tap recognizer may interfere with AVKit's child controls.
+4. The app toolbar retains its previous visibility behavior; simultaneous canvas-tap reveal is explicitly still pending.

@@ -171,4 +171,11 @@ count = hero.index(r'Text("全\(series.episodeCount)集")')
 favorite = hero.index("model.toggleFavorite")
 assert title < count < favorite, "Detail hero order must be title, full episode count, favorite."
 PY
+# Do not attach a container-wide SwiftUI tap gesture to AVKit controls:
+# doing so can compete with native play/pause and timeline interaction.
+if grep -Fq '.simultaneousGesture(' Beixiaoguo/Views/PlayerScreen.swift ||
+   grep -Fq 'UITapGestureRecognizer' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "PlayerScreen must not install app-level tap recognizers over AVKit controls."
+  exit 1
+fi
 echo "Static iOS 15.0 compatibility and UI regression checks passed."

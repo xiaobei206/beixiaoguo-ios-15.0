@@ -142,8 +142,8 @@ struct PlayerScreen: View {
 
     private func playerSurface(size: CGSize) -> some View {
         ZStack {
-            // AVKit owns playback controls; the enclosing SwiftUI surface
-            // observes taps simultaneously without installing a competing UIKit recognizer.
+            // Keep AVKit's control hierarchy untouched. No parent gesture is
+            // installed over native play/pause, timeline, AirPlay or PiP views.
             PlayerController(player: player.avPlayer)
                 .frame(width: size.width, height: size.height)
                 .background(Color.black)
@@ -156,15 +156,6 @@ struct PlayerScreen: View {
         .clipped()
         .background(Color.black)
         .contentShape(Rectangle())
-        // Observe taps at the SwiftUI container level, alongside AVKit's child
-        // recognizers. This leaves AVPlayerViewController's native controls in
-        // charge of their own touches and avoids a UIKit recognizer on AVKit views.
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                handleCanvasTap()
-            },
-            including: .all
-        )
         .allowsHitTesting(!dualLocked)
     }
 
@@ -408,14 +399,6 @@ struct PlayerScreen: View {
         } else {
             flashMessage("已解除触摸与屏幕方向双锁")
             scheduleAutoHide()
-        }
-    }
-
-    private func handleCanvasTap() {
-        if dualLocked {
-            flashMessage("触摸已锁定，请点击顶部锁图标解除双锁")
-        } else {
-            revealControls()
         }
     }
 
