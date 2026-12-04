@@ -416,7 +416,7 @@ public final class PlayerManager: ObservableObject {
             duration = 0
             lastProgressWriteSecond = -Double.infinity
             installObservers(for: item)
-            await waitUntilReadyToPlay(item, generation: requestGeneration)
+            try await waitUntilReadyToPlay(item, generation: requestGeneration)
             guard requestGeneration == generation else { return }
 
             if resumeAt > 0 {
