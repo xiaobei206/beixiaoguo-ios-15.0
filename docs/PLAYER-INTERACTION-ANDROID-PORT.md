@@ -52,3 +52,10 @@ GitHub Actions must pass Core tests, the iOS 15 simulator build, device archive,
 - [ ] Test each More menu item, including timer expiry, diagnostic overlay, danmaku switch, favorite, details return and update check.
 - [ ] Test season switch and episode selection in the portrait drawer; verify it is absent in landscape.
 - [ ] Confirm locked state still exposes an obvious unlock control.
+
+
+## Danmaku placement
+
+- The overlay is constrained to the current AVPlayerLayer.videoRect (the actual aspect-fit image area), not the full device screen or the safe-area-excluded player canvas.
+- The four lanes begin at approximately 36% of the visible video image height, clamped to fit the available frame. In portrait this keeps comments away from the Dynamic Island/notch and top action row while placing them in the middle/lower viewing area.
+- videoRect is refreshed after AVPlayerLayer layout and first-frame readiness; aspect-ratio changes resize and reposition the overlay with the video.

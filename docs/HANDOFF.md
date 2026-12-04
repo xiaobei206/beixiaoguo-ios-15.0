@@ -86,3 +86,5 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Android timing: control bar 3 seconds idle; transient messages 2 seconds; after switching previous/next episode, controls hide after 0.5 seconds. Menu sheets/panels remain explicitly user-dismissed.
 - CI is required for each commit. Physical iOS 15.6 / 16.1 verification remains outstanding for thumbnails, hold gesture, CENC, first-frame transition, AirPlay, local-TV handoff and PiP.
 
+
+- Danmaku overlay now follows AVPlayerLayer.videoRect instead of covering the entire screen: it is sized and positioned to the actual aspect-fit video image, with its four-lane block beginning around 36% of that image height so portrait comments stay clear of the notch and header buttons.

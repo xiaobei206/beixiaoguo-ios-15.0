@@ -241,6 +241,18 @@ grep -Fq 'Toggle("同时预下载视频正文到 RAM"' Beixiaoguo/Views/Playback
   echo "Playback Lab must expose the independent media-body prefetch switch."
   exit 1
 }
+grep -Fq 'onVideoRectChange: { rect in' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku must follow the actual AVPlayerLayer video rect."
+  exit 1
+}
+grep -Fq '.position(x: playerVideoRect.midX, y: playerVideoRect.midY)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku must be aligned to the actual video image bounds."
+  exit 1
+}
+grep -Fq 'bounds.height * 0.36' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku lanes must be placed below the portrait top controls."
+  exit 1
+}
 grep -Fq 'scheduleAutoHide(after: 0.5)' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Previous/next episode changes must hide controls after 0.5 seconds."
   exit 1
