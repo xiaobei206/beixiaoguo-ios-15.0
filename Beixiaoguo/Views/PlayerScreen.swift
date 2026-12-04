@@ -135,6 +135,18 @@ struct PlayerScreen: View {
             if hasStatusMessage {
                 statusOverlay(size: size, bottomInset: bottomInset)
             }
+
+            // The small clock/battery button remains visible when the toolbar hides.
+            HStack {
+                Spacer(minLength: 0)
+                ClockBatteryPill {
+                    revealControls()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, (isLandscape ? topInset : max(topInset, CGFloat(54))) + 4)
+            .frame(width: size.width, alignment: .top)
+            .zIndex(4)
         }
         .frame(width: size.width, height: size.height)
         .background(Color.black)
@@ -215,13 +227,7 @@ struct PlayerScreen: View {
             }
             .frame(maxWidth: isLandscape ? 135 : .infinity, alignment: .leading)
 
-            if isLandscape {
-                Spacer(minLength: 2)
-                ClockBatteryPill()
-                Spacer(minLength: 2)
-            } else {
-                Spacer(minLength: 0)
-            }
+            Spacer(minLength: 0)
 
             // Keep the right-side actions together with their own spacing.
             HStack(spacing: 8) {
@@ -438,33 +444,43 @@ struct PlayerScreen: View {
 }
 
 private struct ClockBatteryPill: View {
+    let onTap: () -> Void
+
     @State private var now = Date()
     @State private var batteryLevel = UIDevice.current.batteryLevel
     @State private var batteryState = UIDevice.current.batteryState
     private let ticker = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 5) {
-            Text(timeText)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-            Image(systemName: batterySymbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(batteryTint)
-            Text(batteryText)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(batteryTint)
-            if batteryState == .charging || batteryState == .full {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.white)
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                Text(timeText)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Image(systemName: batterySymbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(batteryTint)
+                Text(batteryText)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(batteryTint)
+                if batteryState == .charging || batteryState == .full {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundColor(.white)
+                }
             }
+            .foregroundColor(.white.opacity(0.94))
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Color.white.opacity(0.12), in: Capsule())
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
         }
-        .foregroundColor(.white.opacity(0.94))
-        .padding(.horizontal, 9)
-        .frame(height: 28)
-        .background(Color.white.opacity(0.12), in: Capsule())
+        .buttonStyle(.plain)
+        .accessibilityLabel("显示播放器工具栏")
+        .accessibilityValue("当前时间 \(timeText)，电量 \(batteryText)")
+        .accessibilityHint("轻点展开贝小果播放器操作")
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshBattery()
@@ -476,8 +492,6 @@ private struct ClockBatteryPill: View {
             now = date
             refreshBattery()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("当前时间 \(timeText)，电量 \(batteryText)")
     }
 
     private var timeText: String {
@@ -513,7 +527,6 @@ private struct ClockBatteryPill: View {
         batteryState = UIDevice.current.batteryState
     }
 }
-
 private struct DanmakuRenderItem {
     let text: String
     let offsetMs: Double

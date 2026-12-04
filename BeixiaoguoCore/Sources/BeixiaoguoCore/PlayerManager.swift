@@ -26,9 +26,12 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmedBytes: Int64 = 0
     @Published public var speed: Float = 1.0 {
         didSet {
-            // Keep a currently playing item at the selected rate. On iOS 15,
-            // AVPlayer has no defaultRate property, so native AVKit resume is
-            // corrected when timeControlStatus returns to .playing below.
+#if os(iOS)
+            // AVKit's native speed menu uses AVPlayer.defaultRate on iOS 16+.
+            if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
+                avPlayer.defaultRate = speed
+            }
+#endif
             if avPlayer.rate > 0, abs(avPlayer.rate - speed) > 0.001 {
                 avPlayer.rate = speed
             }
@@ -49,6 +52,7 @@ public final class PlayerManager: ObservableObject {
     private var failureObserver: NSObjectProtocol?
     private var itemStatusObservation: NSKeyValueObservation?
     private var playerStatusObservation: NSKeyValueObservation?
+    private var defaultRateObservation: NSKeyValueObservation?
     private var preferredQuality: String?
     private var generation = 0
     private var danmakuTask: Task<Void, Never>?
@@ -65,7 +69,20 @@ public final class PlayerManager: ObservableObject {
         avPlayer.allowsExternalPlayback = true
 #if os(iOS)
         avPlayer.usesExternalPlaybackWhileExternalScreenIsActive = true
-        #endif
+        if #available(iOS 16.0, *) {
+            avPlayer.defaultRate = speed
+            defaultRateObservation = avPlayer.observe(\.defaultRate, options: [.initial, .new]) { [weak self] player, _ in
+                let selectedRate = player.defaultRate
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          selectedRate.isFinite,
+                          selectedRate > 0,
+                          abs(self.speed - selectedRate) > 0.001 else { return }
+                    self.speed = selectedRate
+                }
+            }
+        }
+#endif
     }
 
     public func play(series: Series, episodes: [Episode], at index: Int, resumeAt: Double = 0) async {
@@ -127,7 +144,7 @@ public final class PlayerManager: ObservableObject {
 
     public func togglePlayback() {
         if avPlayer.rate > 0 { avPlayer.pause() }
-        else { avPlayer.playImmediately(atRate: speed) }
+        else { resumeAtSelectedSpeed() }
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -318,7 +335,7 @@ public final class PlayerManager: ObservableObject {
             }
             guard requestGeneration == generation else { return }
 
-            avPlayer.playImmediately(atRate: speed)
+            resumeAtSelectedSpeed()
             onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
             saveProgress()
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
@@ -328,6 +345,18 @@ public final class PlayerManager: ObservableObject {
             errorMessage = error.localizedDescription
             onDiagnostic?("播放失败：\(error.localizedDescription)")
         }
+    }
+
+    private func resumeAtSelectedSpeed() {
+#if os(iOS)
+        if #available(iOS 16.0, *) {
+            avPlayer.play()
+        } else {
+            avPlayer.playImmediately(atRate: speed)
+        }
+#else
+        avPlayer.playImmediately(atRate: speed)
+#endif
     }
 
     private func installObservers(for item: AVPlayerItem) {
@@ -372,12 +401,22 @@ public final class PlayerManager: ObservableObject {
                 guard let self else { return }
                 self.isPlaying = player.timeControlStatus == .playing
                 if player.timeControlStatus == .playing {
-                    // AVKit's native play button resumes with the player's
-                    // default 1× rate on iOS 15. Re-apply the user's chosen
-                    // rate as soon as the item transitions back to playing.
+#if os(iOS)
+                    if #available(iOS 16.0, *) {
+                        // Import the native AVKit speed choice; don't overwrite it.
+                        let selectedRate = player.defaultRate
+                        if selectedRate.isFinite, selectedRate > 0,
+                           abs(selectedRate - self.speed) > 0.001 {
+                            self.speed = selectedRate
+                        }
+                    } else if abs(player.rate - self.speed) > 0.001 {
+                        player.rate = self.speed
+                    }
+#else
                     if abs(player.rate - self.speed) > 0.001 {
                         player.rate = self.speed
                     }
+#endif
                     if self.prewarmStatus == "等待播放开始" || self.prewarmStatus == "参数已保存，等待稳定播放" {
                         self.schedulePrewarm()
                     }
