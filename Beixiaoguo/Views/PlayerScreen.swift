@@ -15,7 +15,7 @@ private enum PlayerSleepChoice: Equatable {
 }
 
 private enum PlayerGestureMode: Equatable {
-    case idle, undecided, revealOnly, vertical, brightness, seeking
+    case idle, undecided, revealOnly, vertical, brightness, seeking, holding
 }
 
 private struct PlayerEpisodeRow: Identifiable {
@@ -28,11 +28,18 @@ struct PlayerScreen: View {
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var model: AppModel
     @StateObject private var pictureInPicture = PictureInPictureManager()
+    @StateObject private var seekThumbnail = SeekThumbnailProvider()
 
     @State private var showCast = false
     @State private var showEpisodes = false
     @State private var episodeDrawerExpanded = false
     @State private var controlsVisible = true
+    @State private var hideChromeAfterEpisodeChange = false
+    @State private var isEpisodeTransitioning = false
+    @State private var episodeTransitionGeneration = 0
+    @State private var holdWasLocked = false
+    @State private var holdSwiped = false
+    @State private var lastSeekThumbnailRequest = 0.0
     @State private var dualLocked = false
     @State private var statusMessage: String?
     @State private var autoHideTask: Task<Void, Never>?
@@ -151,6 +158,7 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             autoHideTask?.cancel()
+            seekThumbnail.cancel()
             if !pictureInPicture.isActive {
                 sleepTimerTask?.cancel()
             }
@@ -158,7 +166,12 @@ struct PlayerScreen: View {
         }
         .onChange(of: player.isPlaying) { playing in
             if playing {
-                scheduleAutoHide()
+                if hideChromeAfterEpisodeChange {
+                    hideChromeAfterEpisodeChange = false
+                    scheduleAutoHide(after: 0.5)
+                } else {
+                    scheduleAutoHide()
+                }
             } else {
                 autoHideTask?.cancel()
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
@@ -178,8 +191,9 @@ struct PlayerScreen: View {
         .onChange(of: player.currentEpisode?.id) { _ in
             if sleepChoice == .episodeEnd { sleepChoice = .off }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
+            hideChromeAfterEpisodeChange = true
             controlsVisible = true
-            scheduleAutoHide()
+            autoHideTask?.cancel()
         }
         .onChange(of: player.position) { position in
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
@@ -268,13 +282,50 @@ struct PlayerScreen: View {
                             handleVideoGestureEnded(value, size: size)
                         }
                 )
-                .allowsHitTesting(!dualLocked)
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 38)
+                        .onEnded { _ in beginDoubleSpeedHold() }
+                )
+                .allowsHitTesting(!dualLocked && !player.isLoading)
 
-            if let target = seekGestureTarget {
+            if let target = seekGestureTarget ?? (isScrubbing ? scrubPosition : nil) {
                 seekGesturePreview(target: target, start: seekGestureStart)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(false)
-                    .zIndex(1)
+                    .zIndex(3)
+            }
+
+            if player.isLoading {
+                Color.black
+                    .frame(width: size.width, height: size.height)
+                    .overlay {
+                        VStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text("正在准备视频画面…")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.82))
+                        }
+                    }
+                    .allowsHitTesting(true)
+                    .zIndex(3)
+            }
+
+            if gestureMode == .holding {
+                VStack(spacing: 5) {
+                    Text(holdWasLocked ? "2 倍速已锁定" : "2 倍速播放中")
+                        .font(.system(size: 14, weight: .bold))
+                    Text(holdWasLocked ? "上滑松开取消锁定" : "下滑松开锁定 2 倍速")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.78))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.black.opacity(0.70), in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, topInset + 88)
+                .allowsHitTesting(false)
+                .zIndex(6)
             }
 
             if diagnosticsVisible {
@@ -305,6 +356,20 @@ struct PlayerScreen: View {
                     .zIndex(5)
 
                 Button {
+                    autoHideTask?.cancel()
+                    showCast = true
+                } label: {
+                    TVHandoffGlyph()
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("局域网电视投屏")
+                .position(x: horizontalInset + 38 + 70, y: topInset + 48 + 22)
+                .zIndex(5)
+
+                if !(isScrubbing || seekGestureTarget != nil || gestureMode == .holding || player.isLoading) {
+                Button {
                     player.togglePlayback()
                     controlsVisible = true
                     scheduleAutoHide()
@@ -320,6 +385,7 @@ struct PlayerScreen: View {
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
                 .position(x: size.width / 2, y: size.height / 2)
                 .zIndex(5)
+                }
 
                 bottomControls(size: size, bottomInset: bottomInset)
                     .frame(width: size.width)
@@ -380,37 +446,80 @@ struct PlayerScreen: View {
         horizontalInset: CGFloat
     ) -> some View {
         ZStack(alignment: .top) {
-            HStack(spacing: 5) {
-                Button {
-                    dismissPlayer()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 34, height: 40)
-                        .contentShape(Rectangle())
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Button {
+                        dismissPlayer()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回剧集详情")
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.currentEpisode.map { "第\\($0.number)集" } ?? "正在播放")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text(player.currentTitle.isEmpty ? "贝小果播放器" : player.currentTitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: isLandscape ? 155 : .infinity, alignment: .leading)
+
+                    Spacer(minLength: 2)
+
+                    HStack(spacing: isLandscape ? 2 : 3) {
+                        Menu {
+                            ForEach(playbackRates, id: \\.self) { rate in
+                                Button {
+                                    player.speed = rate
+                                    revealControls()
+                                } label: {
+                                    if abs(player.speed - rate) < 0.001 {
+                                        Label(playbackRateText(rate), systemImage: "checkmark")
+                                    } else {
+                                        Text(playbackRateText(rate))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(playbackRateText(player.speed))
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .frame(width: 42, height: 34)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("播放倍速")
+
+                        AirPlayRouteButton()
+                            .frame(width: 38, height: 42)
+                            .accessibilityLabel("AirPlay")
+
+                        Button {
+                            morePage = .main
+                            showMoreMenu = true
+                        } label: {
+                            toolbarIcon("ellipsis")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("更多播放器选项")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回剧集详情")
+                .frame(height: 44)
+                .padding(.horizontal, horizontalInset)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.currentEpisode.map { "第\($0.number)集" } ?? "正在播放")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Text(player.currentTitle.isEmpty ? "贝小果播放器" : player.currentTitle)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.72))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: isLandscape ? 155 : .infinity, alignment: .leading)
-
-                Spacer(minLength: 2)
-
-                HStack(spacing: isLandscape ? 2 : 3) {
+                HStack(spacing: 3) {
+                    Spacer()
                     if isLandscape {
                         Button {
-                            toggleDualLock(isLandscape: isLandscape)
+                            toggleDualLock(isLandscape: true)
                         } label: {
                             toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
                                 .foregroundColor(dualLocked ? Color(red: 0.96, green: 0.79, blue: 0.38) : .white)
@@ -418,30 +527,6 @@ struct PlayerScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(dualLocked ? "解除触摸与方向锁定" : "锁定触摸与屏幕方向")
                     }
-
-                    Menu {
-                        ForEach(playbackRates, id: \.self) { rate in
-                            Button {
-                                player.speed = rate
-                                revealControls()
-                            } label: {
-                                if abs(player.speed - rate) < 0.001 {
-                                    Label(playbackRateText(rate), systemImage: "checkmark")
-                                } else {
-                                    Text(playbackRateText(rate))
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(playbackRateText(player.speed))
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .frame(width: 42, height: 34)
-                            .background(Color.white.opacity(0.14), in: Capsule())
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("播放倍速")
-
                     Button {
                         rotatePlayer(isLandscape: isLandscape)
                     } label: {
@@ -451,34 +536,10 @@ struct PlayerScreen: View {
                     .disabled(dualLocked)
                     .opacity(dualLocked ? 0.42 : 1)
                     .accessibilityLabel(isLandscape ? "切换为竖屏" : "切换为横屏")
-
-                    AirPlayRouteButton()
-                        .frame(width: 38, height: 42)
-                        .accessibilityLabel("AirPlay")
-
-                    Button {
-                        autoHideTask?.cancel()
-                        showCast = true
-                    } label: {
-                        TVHandoffGlyph()
-                            .frame(width: 38, height: 42)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("局域网电视投屏")
-
-                    Button {
-                        morePage = .main
-                        showMoreMenu = true
-                    } label: {
-                        toolbarIcon("ellipsis")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("更多播放器选项")
                 }
+                .frame(height: 38)
+                .padding(.horizontal, horizontalInset)
             }
-            .frame(height: 44)
-            .padding(.horizontal, horizontalInset)
             .padding(.top, topInset + 4)
             .background(
                 LinearGradient(
@@ -495,7 +556,7 @@ struct PlayerScreen: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(width: size.width, height: topInset + 56, alignment: .top)
+        .frame(width: size.width, height: topInset + 88, alignment: .top)
     }
 
     private func toolbarIcon(_ symbol: String) -> some View {
@@ -593,12 +654,14 @@ struct PlayerScreen: View {
                         guard player.duration > 0, geometry.size.width > 0 else { return }
                         if !isScrubbing {
                             scrubWasPlaying = player.isPlaying
+                            seekGestureStart = player.position
                             isScrubbing = true
                             autoHideTask?.cancel()
                             if scrubWasPlaying { player.avPlayer.pause() }
                         }
                         let fraction = min(1, max(0, value.location.x / geometry.size.width))
                         scrubPosition = Double(fraction) * player.duration
+                        if let target = scrubPosition { requestSeekThumbnail(at: target) }
                     }
                     .onEnded { value in
                         guard player.duration > 0, geometry.size.width > 0 else {
@@ -1280,13 +1343,35 @@ struct PlayerScreen: View {
 
     private func seekGesturePreview(target: Double, start: Double) -> some View {
         let delta = target - start
-        return VStack(spacing: 8) {
-            Text("\(delta >= 0 ? "快进" : "后退") \(clock(abs(delta)))")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundColor(.white)
-            Text("\(clock(target)) / \(clock(player.duration))")
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundColor(.white.opacity(0.78))
+        return VStack(spacing: 9) {
+            Group {
+                if let image = seekThumbnail.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    ZStack {
+                        Color.white.opacity(0.08)
+                        ProgressView().tint(.white.opacity(0.82))
+                    }
+                }
+            }
+            .frame(width: 232, height: 130)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            )
+
+            HStack(spacing: 5) {
+                Text(clock(target))
+                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                Text("/ \\(clock(player.duration))")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.74))
+            }
+
             Capsule()
                 .fill(Color.white.opacity(0.25))
                 .frame(width: 180, height: 4)
@@ -1294,12 +1379,33 @@ struct PlayerScreen: View {
                     GeometryReader { geometry in
                         Capsule()
                             .fill(accent)
-                            .frame(width: geometry.size.width * CGFloat(player.duration > 0 ? target / player.duration : 0), height: 4)
+                            .frame(
+                                width: geometry.size.width * CGFloat(player.duration > 0 ? target / player.duration : 0),
+                                height: 4
+                            )
                     }
                 }
+
+            if abs(delta) >= 1 {
+                Text("\\(delta >= 0 ? "快进" : "后退") \\(clock(abs(delta)))")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.white.opacity(0.62))
+            }
         }
-        .padding(15)
-        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(13)
+        .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private func requestSeekThumbnail(at seconds: Double) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSeekThumbnailRequest >= 0.11 else { return }
+        lastSeekThumbnailRequest = now
+        guard let asset = player.avPlayer.currentItem?.asset else { return }
+        seekThumbnail.request(asset: asset, seconds: seconds)
     }
 
     private func handleVideoGestureChanged(_ value: DragGesture.Value, size: CGSize) {
@@ -1344,6 +1450,13 @@ struct PlayerScreen: View {
         case .seeking:
             let target = seekGestureStart + Double(dx / max(1, size.width)) * player.duration
             seekGestureTarget = min(player.duration, max(0, target))
+            if let target = seekGestureTarget { requestSeekThumbnail(at: target) }
+        case .holding:
+            let wantsSwipe = holdWasLocked ? dy < -40 : dy > 40
+            if wantsSwipe != holdSwiped {
+                holdSwiped = wantsSwipe
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         case .idle, .undecided, .revealOnly:
             break
         }
@@ -1385,7 +1498,16 @@ struct PlayerScreen: View {
             let resume = seekGestureWasPlaying
             seekGestureTarget = nil
             seekAndRestore(to: target, wasPlaying: resume)
+            seekThumbnail.clearImage(after: 0.4)
             if !resume { scheduleAutoHide() }
+        case .holding:
+            player.endHold(swiped: holdSwiped)
+            if holdWasLocked && player.doubleSpeedState == .off {
+                flashMessage("已恢复原倍速")
+            } else if !holdWasLocked && player.doubleSpeedState == .locked {
+                flashMessage("已锁定 2 倍速，长按上滑可取消")
+            }
+            holdSwiped = false
         }
 
         gestureStartPoint = nil
@@ -1397,29 +1519,60 @@ struct PlayerScreen: View {
     }
 
     private func moveEpisode(next: Bool, height: CGFloat) {
-        let available = next ? player.currentIndex + 1 < player.currentEpisodes.count : player.currentIndex > 0
-        guard available else {
+        guard !isEpisodeTransitioning else { return }
+        let targetIndex = next ? player.currentIndex + 1 : player.currentIndex - 1
+        guard player.currentEpisodes.indices.contains(targetIndex) else {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { swipeOffset = 0 }
             flashMessage(next ? "已经是最后一集" : "已经是第一集")
             return
         }
 
+        isEpisodeTransitioning = true
+        episodeTransitionGeneration += 1
+        let transition = episodeTransitionGeneration
+        let oldEpisodeID = player.currentEpisode?.id
+        hideChromeAfterEpisodeChange = true
         autoHideTask?.cancel()
         withAnimation(.easeIn(duration: 0.16)) {
             swipeOffset = next ? -height : height
         }
+
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 170_000_000)
-            if next {
-                player.nextEpisode()
-            } else {
-                player.previousEpisode()
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard transition == episodeTransitionGeneration else { return }
+            player.playEpisode(at: targetIndex)
+
+            let deadline = Date().addingTimeInterval(18)
+            var sawLoading = false
+            while Date() < deadline {
+                guard transition == episodeTransitionGeneration else { return }
+                if player.isLoading { sawLoading = true }
+                if sawLoading && !player.isLoading && player.currentEpisode?.id != oldEpisodeID { break }
+                if player.errorMessage != nil { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
             }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            withAnimation(.easeOut(duration: 0.16)) { swipeOffset = 0 }
+
+            guard transition == episodeTransitionGeneration else { return }
+            withAnimation(.easeOut(duration: 0.18)) { swipeOffset = 0 }
+            isEpisodeTransitioning = false
             controlsVisible = true
-            scheduleAutoHide()
+            if player.isPlaying {
+                hideChromeAfterEpisodeChange = false
+                scheduleAutoHide(after: 0.5)
+            }
         }
+    }
+
+    private func beginDoubleSpeedHold() {
+        guard gestureMode == .undecided, player.isPlaying, !player.isLoading else { return }
+        holdWasLocked = abs(player.speed - 2.0) < 0.001
+        holdSwiped = false
+        player.beginHold()
+        guard player.doubleSpeedState != .off else { return }
+        gestureMode = .holding
+        controlsVisible = true
+        autoHideTask?.cancel()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     private func skip(by seconds: Double) {
@@ -1496,7 +1649,7 @@ struct PlayerScreen: View {
         scheduleAutoHide()
     }
 
-    private func scheduleAutoHide() {
+    private func scheduleAutoHide(after seconds: TimeInterval = 3.0) {
         autoHideTask?.cancel()
         guard player.isPlaying, !dualLocked, !showCast, !showMoreMenu, !showEpisodes,
               statusMessage == nil, !isScrubbing, seekGestureTarget == nil else {
@@ -1505,7 +1658,7 @@ struct PlayerScreen: View {
         }
         controlsVisible = true
         autoHideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
             guard !Task.isCancelled, player.isPlaying, !dualLocked, !showCast,
                   !showMoreMenu, !showEpisodes, statusMessage == nil,
                   !isScrubbing, seekGestureTarget == nil else { return }
@@ -1519,7 +1672,7 @@ struct PlayerScreen: View {
             controlsVisible = true
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             if statusMessage == message {
                 withAnimation(.easeInOut(duration: 0.16)) { statusMessage = nil }
                 scheduleAutoHide()
@@ -1624,23 +1777,102 @@ private struct GitHubReleaseInfo: Decodable {
     let name: String?
 }
 
+private final class SeekThumbnailProvider: ObservableObject {
+    @Published private(set) var image: UIImage?
+    private var generator: AVAssetImageGenerator?
+    private var assetIdentity: ObjectIdentifier?
+    private var requestGeneration = 0
+    private var clearTask: Task<Void, Never>?
+
+    func request(asset: AVAsset, seconds: Double) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        let identity = ObjectIdentifier(asset as AnyObject)
+        if assetIdentity != identity {
+            generator?.cancelAllCGImageGeneration()
+            generator = AVAssetImageGenerator(asset: asset)
+            generator?.appliesPreferredTrackTransform = true
+            generator?.maximumSize = CGSize(width: 480, height: 320)
+            generator?.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
+            generator?.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
+            assetIdentity = identity
+            image = nil
+        }
+        guard let generator else { return }
+        clearTask?.cancel()
+        generator.cancelAllCGImageGeneration()
+        requestGeneration += 1
+        let generation = requestGeneration
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { [weak self] _, cgImage, _, result, _ in
+            guard result == .succeeded, let cgImage else { return }
+            let frame = UIImage(cgImage: cgImage)
+            DispatchQueue.main.async {
+                guard let self, self.requestGeneration == generation else { return }
+                self.image = frame
+            }
+        }
+    }
+
+    func clearImage(after seconds: TimeInterval) {
+        clearTask?.cancel()
+        let generation = requestGeneration
+        clearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.requestGeneration == generation else { return }
+            self.image = nil
+        }
+    }
+
+    func cancel() {
+        requestGeneration += 1
+        clearTask?.cancel()
+        generator?.cancelAllCGImageGeneration()
+        generator = nil
+        assetIdentity = nil
+        image = nil
+    }
+}
+
 private struct TVHandoffGlyph: View {
     var body: some View {
-        ZStack {
-            Image(systemName: "tv")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundColor(.white)
-            Canvas { context, size in
-                var paths = Path()
-                paths.move(to: CGPoint(x: 0.5, y: size.height * 0.66))
-                paths.addLine(to: CGPoint(x: size.width * 0.24, y: size.height * 0.46))
-                paths.move(to: CGPoint(x: 0.5, y: size.height * 0.86))
-                paths.addLine(to: CGPoint(x: size.width * 0.43, y: size.height * 0.50))
-                paths.move(to: CGPoint(x: size.width * 0.18, y: size.height * 0.88))
-                paths.addLine(to: CGPoint(x: size.width * 0.60, y: size.height * 0.50))
-                context.stroke(paths, with: .color(.white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        GeometryReader { geometry in
+            let scale = min(geometry.size.width, geometry.size.height) / 24
+            Path { path in
+                // Material Icons.Filled.Cast silhouette.
+                path.move(to: CGPoint(x: 1, y: 18))
+                path.addLine(to: CGPoint(x: 1, y: 21))
+                path.addLine(to: CGPoint(x: 4, y: 21))
+                path.addCurve(to: CGPoint(x: 1, y: 18), control1: CGPoint(x: 2.66, y: 18), control2: CGPoint(x: 1, y: 19.34))
+                path.move(to: CGPoint(x: 1, y: 14))
+                path.addLine(to: CGPoint(x: 1, y: 17))
+                path.addCurve(to: CGPoint(x: 6, y: 22), control1: CGPoint(x: 3.76, y: 17), control2: CGPoint(x: 6, y: 19.24))
+                path.addLine(to: CGPoint(x: 9, y: 22))
+                path.addCurve(to: CGPoint(x: 1, y: 14), control1: CGPoint(x: 9, y: 17.58), control2: CGPoint(x: 5.42, y: 14))
+                path.move(to: CGPoint(x: 1, y: 10))
+                path.addLine(to: CGPoint(x: 1, y: 13))
+                path.addCurve(to: CGPoint(x: 10, y: 22), control1: CGPoint(x: 5.97, y: 13), control2: CGPoint(x: 10, y: 17.03))
+                path.addLine(to: CGPoint(x: 13, y: 22))
+                path.addCurve(to: CGPoint(x: 1, y: 10), control1: CGPoint(x: 13, y: 15.37), control2: CGPoint(x: 7.63, y: 10))
+                path.move(to: CGPoint(x: 21, y: 3))
+                path.addLine(to: CGPoint(x: 3, y: 3))
+                path.addCurve(to: CGPoint(x: 1, y: 5), control1: CGPoint(x: 1.9, y: 3), control2: CGPoint(x: 1, y: 3.9))
+                path.addLine(to: CGPoint(x: 1, y: 8))
+                path.addLine(to: CGPoint(x: 3, y: 8))
+                path.addLine(to: CGPoint(x: 3, y: 5))
+                path.addLine(to: CGPoint(x: 21, y: 5))
+                path.addLine(to: CGPoint(x: 21, y: 19))
+                path.addLine(to: CGPoint(x: 14, y: 19))
+                path.addLine(to: CGPoint(x: 14, y: 22))
+                path.addLine(to: CGPoint(x: 21, y: 22))
+                path.addCurve(to: CGPoint(x: 23, y: 20), control1: CGPoint(x: 22.1, y: 22), control2: CGPoint(x: 23, y: 21.1))
+                path.addLine(to: CGPoint(x: 23, y: 5))
+                path.addCurve(to: CGPoint(x: 21, y: 3), control1: CGPoint(x: 23, y: 3.9), control2: CGPoint(x: 22.1, y: 3))
+                path.closeSubpath()
             }
-            .frame(width: 29, height: 29)
+            .applying(CGAffineTransform(scaleX: scale, y: scale))
+            .fill(Color.white)
+            .frame(width: 24 * scale, height: 24 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 38, height: 42)
     }
