@@ -195,7 +195,6 @@ struct PlayerScreen: View {
         .onChange(of: player.currentEpisode?.id) { _ in
             if sleepChoice == .episodeEnd { sleepChoice = .off }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
-            hideChromeAfterEpisodeChange = true
             controlsVisible = true
             autoHideTask?.cancel()
         }

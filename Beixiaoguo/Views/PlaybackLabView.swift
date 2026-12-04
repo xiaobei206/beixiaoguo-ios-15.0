@@ -29,6 +29,7 @@ struct PlaybackLabView: View {
                         get: { draft.mediaPrefetchEnabled },
                         set: { draft.mediaPrefetchEnabled = $0; draft.profile = .custom }
                     )).tint(gold).foregroundColor(.white)
+                        .disabled(!draft.prewarmEnabled)
                     Text("关闭正文预取时仍会提前解析播放地址和 MP4/CENC 文件结构；不会持续下载媒体正文，也不会写入闪存。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     valueSlider("稳定播放后开始预热", value: Binding(
@@ -56,7 +57,9 @@ struct PlaybackLabView: View {
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
                     statusRow("RAM 缓存预算", "\(draft.ramLimitMiB) MiB")
                     statusRow("预热状态", model.player.prewarmStatus)
-                    statusRow("当前集 RAM 正文", model.player.activeCacheProgress.map(Self.cacheText) ?? "等待缓存")
+                    statusRow("当前集 RAM 正文", model.playbackLab.config.mediaPrefetchEnabled
+                        ? (model.player.activeCacheProgress.map(Self.cacheText) ?? "等待缓存")
+                        : "正文预取已关闭")
                     statusRow("累计 RAM 缓存", Self.bytes(model.player.prewarmedBytes))
                     statusRow("已准备剧集", model.player.prewarmEpisodes.isEmpty ? "暂无" : model.player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
                     ForEach(model.player.prewarmCacheProgress.keys.sorted(), id: \.self) { number in
