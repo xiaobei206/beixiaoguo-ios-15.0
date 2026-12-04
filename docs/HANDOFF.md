@@ -27,7 +27,7 @@ Read `docs/PLAYER-INTERACTION-ANDROID-PORT.md` for the full control/gesture cont
 - Do not merge system AirPlay and local TV handoff into one button or one action.
 - Do not move the PiP button to the lower-right or inside the More menu.
 - Do not add an iOS 16-only SwiftUI API; the iOS 15.0 target is required.
-- Use a unique release/build version for every installable test package. The previous v1.0.20 tag points to the pre-custom-player commit `d9256cc`; the custom-player package must use v1.0.21 / Build 21.
+- Use a unique release/build version for every installable test package. The previous v1.0.20 tag points to the pre-custom-player commit `d9256cc`; the current player work is version v1.0.22 / Build 22.
 
 ## Verification still required
 

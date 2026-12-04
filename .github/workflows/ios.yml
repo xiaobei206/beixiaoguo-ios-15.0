@@ -41,7 +41,7 @@ jobs:
           xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo -showBuildSettings -json \
             | python3 scripts/check-xcode-settings.py
 
-      - name: Resolve SDK v1.0.6 and verify SwiftPM checksum
+      - name: Resolve SDK v1.0.7 and verify SwiftPM checksum
         run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
 
       - name: Deterministic unit tests
@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} Android 风格自绘播放器：AVPlayerLayer 只负责视频画面，移除 AVPlayerViewController 原生控制栏，SwiftUI 统一负责播放/暂停、±10 秒、进度拖动、手势、自动隐藏和选集抽屉。画中画使用 AVPictureInPictureController，独立放在左上剧集信息下方；AirPlay 使用系统 AVRoutePickerView，自有电视投屏仍为独立入口。竖屏提供季度/集数选择抽屉，横屏显示中央时间电量胶囊与锁定按钮。三点菜单包含倍速、清晰度、定时关闭、播放诊断、弹幕、收藏、剧集详情和更新检查。电池图标阈值：>=50% 白色、21–49% 黄色、<=20% 红色。保持 iOS 15.0 最低部署目标和现有 AVPlayer/Range/CENC/HLS/进度逻辑。CI 附 Core 测试、真实 SDK smoke test、模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256。真机 PiP、AirPlay 和手势验收仍需用户完成."
+          NOTES="v${VERSION} 播放体验改造（最低 iOS 15.0）：Openhongguo SDK 精确升级至 1.0.7；MP4 采用有界 RAM 分块预取，显示真实缓存进度，不主动写入闪存；预热与正文缓存分开管理，短暂缓冲时保留已有 RAM 数据。切集会立即暂停旧集，并等待新 AVPlayerItem readyToPlay 后再完成滑屏；横向 seek 与底部进度条共享 AVAssetImageGenerator 缩略图、目标时间和总时长预览，拖动时隐藏中央播放键。增加 Android 长按临时 2x、下滑锁定、上滑恢复；旋转置于 More 下方第二行最右侧，PiP / 局域网电视投屏仍独立。控制栏 3 秒自动隐藏、临时提示 2 秒消失，上一集/下一集切换后 0.5 秒收起。CI 附 Core 单测、真实 SDK smoke test、模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256；iOS 15.6 / 16.1 真机体验仍需验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
