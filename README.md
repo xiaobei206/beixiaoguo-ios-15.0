@@ -1,15 +1,16 @@
-## v1.0.15 · openhongguo v1.0.5 与手动匿名设备管理
+## v1.0.16 · openhongguo v1.0.6 与路由协议同步
 
 Release candidate: v1.0.15 · SDK v1.0.5 · manual anonymous identity reset.
 
 
-- SDK 精确依赖升级到自有正式 Release v1.0.5。
+- SDK 精确依赖升级到自有正式 Release v1.0.6，并验证 SwiftPM XCFramework checksum。
+- 详情、排行、弹幕接口同步原生 V5 签名与请求元数据；播放先尝试 VideoTab，按 SDK 有界规则回退 single / multi / legacy。
 - 设置与诊断页新增“更换匿名设备”；确认后只更换本机 SDK 匿名身份，不删除收藏、历史、播放进度和设置。
 - 注册失败时 SDK 会尝试恢复原匿名档案；手动操作结果显示在设置页，并记录在诊断事件中。
 - 保持 iOS 15.0 最低部署目标、AVPlayer、Range/CENC、倍速、弹幕和电视接力功能。
 - 构建/CI 通过不代表已在 iOS 15.6 / 16.1 真机完成异常分集实播验收。
 
-## v1.0.14 · 同步 openhongguo v1.0.4
+## v1.0.15 · 同步 openhongguo v1.0.5
 
 - 本次正式发布由包含 `publish-release` 标记的主分支提交触发；构建将上传 CI 验证的 iOS Device Archive 与未签名 SideStore IPA。实机播放仍需用户设备验收。
 

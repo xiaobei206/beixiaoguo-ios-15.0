@@ -41,7 +41,7 @@ jobs:
           xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo -showBuildSettings -json \
             | python3 scripts/check-xcode-settings.py
 
-      - name: Resolve SDK v1.0.4 and verify SwiftPM checksum
+      - name: Resolve SDK v1.0.6 and verify SwiftPM checksum
         run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
 
       - name: Deterministic unit tests
@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放器交互修复：将画布点击观察器放入 AVPlayerViewController.contentOverlayView，使视频画布点击同时唤出系统控制与应用工具栏，并避免覆盖 AVKit 原生播放、进度、AirPlay、PiP 控件。横屏时间电量随工具栏一起自动隐藏，顶部操作栏避开原生控件。同步 openhongguo v1.0.4 的 fallback_api 编码兼容回退、Range/CENC 播放、倍速恢复、弹幕、电视接力和进度记录不变。附 CI 测试、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA、安装说明和 SHA-256。iOS 15.6/16.1 真机交互仍需设备验收。"
+          NOTES="v${VERSION} 播放器交互修复：将画布点击观察器放入 AVPlayerViewController.contentOverlayView，使视频画布点击同时唤出系统控制与应用工具栏，并避免覆盖 AVKit 原生播放、进度、AirPlay、PiP 控件。横屏时间电量随工具栏一起自动隐藏，顶部操作栏避开原生控件。同步 openhongguo v1.0.6 的 V5 详情签名、VideoTab 优先取源及有界回退、Range/CENC 播放、倍速恢复、弹幕、电视接力和进度记录不变。附 CI 测试、iOS 15.0 模拟器构建、设备 Archive、未签名 SideStore IPA、安装说明和 SHA-256。iOS 15.6/16.1 真机交互仍需设备验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
