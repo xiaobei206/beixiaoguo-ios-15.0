@@ -3,6 +3,12 @@ import Combine
 import Foundation
 import Openhongguo
 
+public enum PlayerDoubleSpeedState: Equatable {
+    case off
+    case held
+    case locked
+}
+
 @MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
@@ -32,6 +38,12 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var prewarmCacheProgress: [Int: StreamCacheProgress] = [:]
     @Published public var speed: Float = 1.0 {
         didSet {
+            if doubleSpeedState == .off {
+                baseSpeed = abs(speed - 2.0) < 0.001 ? oldValue : speed
+            } else if doubleSpeedState == .locked && abs(speed - 2.0) >= 0.001 {
+                doubleSpeedState = .off
+                baseSpeed = speed
+            }
 #if os(iOS)
             // AVKit's native speed menu uses AVPlayer.defaultRate on iOS 16+.
             if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
@@ -43,6 +55,9 @@ public final class PlayerManager: ObservableObject {
             }
         }
     }
+
+    @Published public private(set) var doubleSpeedState: PlayerDoubleSpeedState = .off
+    private var baseSpeed: Float = 1.0
 
     public let avPlayer = AVPlayer()
     public var onProgress: ((ProgressSnapshot) -> Void)?
@@ -163,6 +178,44 @@ public final class PlayerManager: ObservableObject {
     public func togglePlayback() {
         if avPlayer.rate > 0 { avPlayer.pause() }
         else { resumeAtSelectedSpeed() }
+    }
+
+    /// Begin the Android-style temporary 2x hold state.
+    public func beginHold() {
+        guard !isLoading else { return }
+        if abs(speed - 2.0) < 0.001 {
+            doubleSpeedState = .locked
+            return
+        }
+        baseSpeed = speed
+        doubleSpeedState = .held
+        speed = 2.0
+        if avPlayer.rate > 0 {
+            avPlayer.rate = 2.0
+        } else {
+            resumeAtSelectedSpeed()
+        }
+    }
+
+    /// A swipe while held locks 2x; a swipe up during a later locked hold restores base speed.
+    public func endHold(swiped: Bool) {
+        switch doubleSpeedState {
+        case .held:
+            if swiped {
+                doubleSpeedState = .locked
+                speed = 2.0
+            } else {
+                doubleSpeedState = .off
+                speed = baseSpeed
+            }
+        case .locked:
+            if swiped {
+                doubleSpeedState = .off
+                speed = baseSpeed
+            }
+        case .off:
+            break
+        }
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -363,6 +416,8 @@ public final class PlayerManager: ObservableObject {
             duration = 0
             lastProgressWriteSecond = -Double.infinity
             installObservers(for: item)
+            await waitUntilReadyToPlay(item, generation: requestGeneration)
+            guard requestGeneration == generation else { return }
 
             if resumeAt > 0 {
                 await avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
@@ -379,6 +434,25 @@ public final class PlayerManager: ObservableObject {
             errorMessage = error.localizedDescription
             onDiagnostic?("播放失败：\(error.localizedDescription)")
         }
+    }
+
+    private func waitUntilReadyToPlay(_ item: AVPlayerItem, generation: Int) async throws {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            guard generation == self.generation else { throw CancellationError() }
+            switch item.status {
+            case .readyToPlay:
+                return
+            case .failed:
+                throw item.error ?? AppError("AVPlayerItem 加载失败")
+            case .unknown:
+                break
+            @unknown default:
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        throw AppError("等待视频资源就绪超时")
     }
 
     private func resumeAtSelectedSpeed() {
