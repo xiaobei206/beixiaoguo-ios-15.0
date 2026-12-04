@@ -1,6 +1,6 @@
 # Android-style custom player interaction
 
-Release target: v1.0.22 / Build 22. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
+Release target: v1.0.23 / Build 23. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
 
 ## Goal
 
@@ -57,5 +57,5 @@ GitHub Actions must pass Core tests, the iOS 15 simulator build, device archive,
 ## Danmaku placement
 
 - The overlay is constrained to the current AVPlayerLayer.videoRect (the actual aspect-fit image area), not the full device screen or the safe-area-excluded player canvas.
-- The four lanes begin at approximately 36% of the visible video image height, clamped to fit the available frame. In portrait this keeps comments away from the Dynamic Island/notch and top action row while placing them in the middle/lower viewing area.
+- The four lanes begin at approximately 68% of the visible video image height for portrait-shaped video, close to the lower playback area; landscape-shaped video retains a 36% start. Both are clamped to fit above the video image bottom and leave room for the transport controls.
 - videoRect is refreshed after AVPlayerLayer layout and first-frame readiness; aspect-ratio changes resize and reposition the overlay with the video.

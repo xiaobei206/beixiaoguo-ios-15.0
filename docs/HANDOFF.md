@@ -27,7 +27,7 @@ Read `docs/PLAYER-INTERACTION-ANDROID-PORT.md` for the full control/gesture cont
 - Do not merge system AirPlay and local TV handoff into one button or one action.
 - Do not move the PiP button to the lower-right or inside the More menu.
 - Do not add an iOS 16-only SwiftUI API; the iOS 15.0 target is required.
-- Use a unique release/build version for every installable test package. The previous v1.0.20 tag points to the pre-custom-player commit `d9256cc`; the current player work is version v1.0.22 / Build 22.
+- Use a unique release/build version for every installable test package. The previous v1.0.20 tag points to the pre-custom-player commit `d9256cc`; the current player work is version v1.0.23 / Build 23.
 
 ## Verification still required
 
@@ -71,7 +71,7 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Playback Lab reports active and upcoming episode cache progress separately.
 
 
-## v1.0.22 · current playback work
+## v1.0.22 · playback cache baseline
 
 - Release/build identity: 1.0.22 / Build 22; minimum deployment target remains iOS 15.0.
 - SDK: Openhongguo exact 1.0.7; official XCFramework checksum is pinned and guarded by scripts/check-ios15.sh.
@@ -88,3 +88,9 @@ The iOS compatibility script was updated with the custom player: it now requires
 
 
 - Danmaku overlay now follows AVPlayerLayer.videoRect instead of covering the entire screen: it is sized and positioned to the actual aspect-fit video image, with its four-lane block beginning around 36% of that image height so portrait comments stay clear of the notch and header buttons.
+
+
+## v1.0.23 · portrait danmaku positioning correction
+- Release/build identity: 1.0.23 / Build 23; Openhongguo SDK remains pinned to exact 1.0.7.
+- For portrait-shaped visible video rectangles, the four danmaku lanes start at approximately 68% of the actual video image height; landscape-shaped video remains at 36%. The lane block is clamped above the image bottom to preserve room for transport controls.
+- The earlier 36% baseline was too close to the middle of the image and did not satisfy the requested lower placement. Real-device visual verification on iOS 15.6 / 16.1 is still pending.
