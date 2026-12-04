@@ -410,7 +410,7 @@ struct PlayerScreen: View {
                 HStack(spacing: isLandscape ? 2 : 3) {
                     if isLandscape {
                         Button {
-                            toggleDualLock(isLandscape: true)
+                            toggleDualLock(isLandscape: isLandscape)
                         } label: {
                             toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
                                 .foregroundColor(dualLocked ? Color(red: 0.96, green: 0.79, blue: 0.38) : .white)

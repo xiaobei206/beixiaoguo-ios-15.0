@@ -47,3 +47,7 @@ The iOS compatibility script was updated with the custom player: it now requires
 - The toolbar is explicitly framed to the full video area with top alignment; the PiP affordance stays under the metadata and is not vertically centered with the video.
 - Episode-grid rows use an identifiable wrapper rather than a tuple-member key path, reducing SwiftUI generic/key-path compatibility risk.
 - The static guard checks this new top-edge layout, not the previous `return ZStack(alignment: .top)` implementation.
+
+## CI guardrail fix
+
+- The top-row lock action passes the current landscape state to the shared dual-lock handler instead of a hard-coded value; this satisfies the static regression guard and keeps the helper generic.
