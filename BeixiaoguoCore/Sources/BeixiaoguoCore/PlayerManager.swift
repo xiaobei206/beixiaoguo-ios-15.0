@@ -776,7 +776,11 @@ public final class PlayerManager: ObservableObject {
             // After upcoming first-play data is ready, use the current allocation
             // to extend the active episode's RAM prefix in bounded chunks.
             if let loader = self.activeLoader, self.avPlayer.rate > 0 {
-                let activeTargetBytes = Int64(currentTargetMiB) * 1024 * 1024
+                let retainedUpcomingBytes = self.prewarmCacheProgress.values.reduce(Int64(0)) {
+                    $0 + $1.cachedBytes
+                }
+                let totalBudgetBytes = Int64(effectiveBudgetMiB) * 1024 * 1024
+                let activeTargetBytes = max(0, totalBudgetBytes - retainedUpcomingBytes)
                 let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
                     loader.preload(
                         activeTargetBytes,
