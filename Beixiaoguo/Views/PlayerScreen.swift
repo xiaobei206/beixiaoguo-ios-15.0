@@ -37,6 +37,7 @@ struct PlayerScreen: View {
     @State private var hideChromeAfterEpisodeChange = false
     @State private var isEpisodeTransitioning = false
     @State private var isVideoFrameReady = false
+    @State private var playerVideoRect = CGRect.zero
     @State private var episodeTransitionGeneration = 0
     @State private var holdWasLocked = false
     @State private var holdSwiped = false
@@ -268,15 +269,27 @@ struct PlayerScreen: View {
             PlayerLayerSurface(
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
-                onReadyForDisplay: { ready in isVideoFrameReady = ready }
+                onReadyForDisplay: { ready in isVideoFrameReady = ready },
+                onVideoRectChange: { rect in
+                    guard rect.width > 1, rect.height > 1 else { return }
+                    if abs(playerVideoRect.minX - rect.minX) > 1 ||
+                       abs(playerVideoRect.minY - rect.minY) > 1 ||
+                       abs(playerVideoRect.width - rect.width) > 1 ||
+                       abs(playerVideoRect.height - rect.height) > 1 {
+                        playerVideoRect = rect
+                    }
+                }
             )
                 .frame(width: size.width, height: size.height)
                 .offset(y: swipeOffset)
 
-            DanmakuOverlay(player: player)
-                .frame(width: size.width, height: size.height)
-                .offset(y: swipeOffset)
-                .allowsHitTesting(false)
+            if playerVideoRect.width > 1, playerVideoRect.height > 1 {
+                DanmakuOverlay(player: player)
+                    .frame(width: playerVideoRect.width, height: playerVideoRect.height)
+                    .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
+                    .offset(y: swipeOffset)
+                    .allowsHitTesting(false)
+            }
 
             Color.clear
                 .contentShape(Rectangle())
@@ -2046,14 +2059,36 @@ private final class PlayerLayerView: UIView {
     }
 
     var onReadyForDisplay: ((Bool) -> Void)?
+    var onVideoRectChange: ((CGRect) -> Void)?
     private var readyObservation: NSKeyValueObservation?
+    private var lastReportedVideoRect = CGRect.null
+
+    func reportVideoRect() {
+        let rect = playerLayer.videoRect
+        guard rect.width > 1, rect.height > 1 else { return }
+        guard lastReportedVideoRect.isNull ||
+              abs(lastReportedVideoRect.minX - rect.minX) > 1 ||
+              abs(lastReportedVideoRect.minY - rect.minY) > 1 ||
+              abs(lastReportedVideoRect.width - rect.width) > 1 ||
+              abs(lastReportedVideoRect.height - rect.height) > 1 else { return }
+        lastReportedVideoRect = rect
+        onVideoRectChange?(rect)
+    }
 
     func observeReadyForDisplay() {
         readyObservation?.invalidate()
         readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             let ready = layer.isReadyForDisplay
-            DispatchQueue.main.async { self?.onReadyForDisplay?(ready) }
+            DispatchQueue.main.async {
+                self?.onReadyForDisplay?(ready)
+                self?.reportVideoRect()
+            }
         }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        reportVideoRect()
     }
 
     override init(frame: CGRect) {
@@ -2077,10 +2112,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pictureInPicture: PictureInPictureManager
     let onReadyForDisplay: (Bool) -> Void
+    let onVideoRectChange: (CGRect) -> Void
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
         view.onReadyForDisplay = onReadyForDisplay
+        view.onVideoRectChange = onVideoRectChange
         view.playerLayer.player = player
         view.observeReadyForDisplay()
         pictureInPicture.attach(to: view.playerLayer)
@@ -2089,10 +2126,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
 
     func updateUIView(_ uiView: PlayerLayerView, context: Context) {
         uiView.onReadyForDisplay = onReadyForDisplay
+        uiView.onVideoRectChange = onVideoRectChange
         if uiView.playerLayer.player !== player {
             uiView.playerLayer.player = player
         }
         uiView.playerLayer.videoGravity = .resizeAspect
+        uiView.setNeedsLayout()
         pictureInPicture.attach(to: uiView.playerLayer)
     }
 }
@@ -2374,7 +2413,11 @@ private final class DanmakuDrawingView: UIView {
         let screenWidth = bounds.width
         let textHeight = font.lineHeight + 6
         let laneHeight = font.lineHeight + 8
-        let y = 10 + CGFloat(flight.lane) * laneHeight
+        let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
+        let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
+        // Keep barrage within the actual video image and below portrait header chrome.
+        let laneStartY = min(maxStartY, max(10, bounds.height * 0.30))
+        let y = laneStartY + CGFloat(flight.lane) * laneHeight
 
         let textLayer = CATextLayer()
         textLayer.string = flight.text
