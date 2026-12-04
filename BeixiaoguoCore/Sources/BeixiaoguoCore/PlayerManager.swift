@@ -462,6 +462,7 @@ public final class PlayerManager: ObservableObject {
                     self.activeLoader?.cancelPreload()
                     for loader in self.prefetchLoaders.values { loader.cancelPreload() }
                     self.prewarmStatus = "播放暂缓，已保留现有 RAM 缓存；恢复后继续"
+                }
             }
         }
 
