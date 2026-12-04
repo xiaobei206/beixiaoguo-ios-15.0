@@ -69,3 +69,19 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Balanced profile begins preparation after 3 seconds and targets the next two episodes; active playback receives a later RAM fill pass after upcoming first-play data is prepared.
 - Transient pause/buffering cancels speculative tasks but preserves bytes already downloaded in RAM; preparation restarts when stable playback resumes.
 - Playback Lab reports active and upcoming episode cache progress separately.
+
+
+## v1.0.22 · current playback work
+
+- Release/build identity: 1.0.22 / Build 22; minimum deployment target remains iOS 15.0.
+- SDK: Openhongguo exact 1.0.7; official XCFramework checksum is pinned and guarded by scripts/check-ios15.sh.
+- Media prefetch: bounded 1 MiB Range chunks, per-response length validation, truthful cached/total byte reporting, CENC decryption at original file offsets, and no media-body flash writes.
+- Preparation/resolution is distinct from the media RAM cache. Upcoming MP4 episodes use the configured bounded cache; small short dramas can be fully cached when they fit. HLS currently receives resource preparation only; its segment-body prefetch remains a separate follow-up and must not be reported as cached.
+- During current playback, remaining RAM budget is used to extend the active MP4 prefix after upcoming episode first-play data has been prioritized. Buffering pauses speculative downloads while retaining already downloaded bytes.
+- The player waits for AVPlayerItem readyToPlay before resuming a new episode; the transition pauses the old item and keeps it slid away until the new episode has loaded.
+- Seek preview: horizontal lower-half scrub and timeline drag share AVAssetImageGenerator thumbnails, target time, total duration and progress; center play/pause button is hidden while either scrub interaction is active.
+- Touch behavior: long press temporarily selects 2x; swipe down locks; next hold swipe up restores the previous speed.
+- Header arrangement: speed / AirPlay / More first row; rotate at the far right of second row; PiP and local TV handoff remain separate below episode metadata.
+- Android timing: control bar 3 seconds idle; transient messages 2 seconds; after switching previous/next episode, controls hide after 0.5 seconds. Menu sheets/panels remain explicitly user-dismissed.
+- CI is required for each commit. Physical iOS 15.6 / 16.1 verification remains outstanding for thumbnails, hold gesture, CENC, first-frame transition, AirPlay, local-TV handoff and PiP.
+
