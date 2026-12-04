@@ -59,6 +59,33 @@ final class StreamCacheProgressTests: XCTestCase {
     }
 }
 
+final class PlaybackLabConfigTests: XCTestCase {
+    func testLegacyPlaybackLabSettingsDefaultBodyPrefetchToEnabled() throws {
+        let json = """
+        {
+          "profile": "balanced",
+          "prewarmEnabled": true,
+          "delaySeconds": 3,
+          "resourceDepth": 2,
+          "ramLimitMiB": 128,
+          "prefetchLimitMiB": 32
+        }
+        """
+        let config = try JSONDecoder().decode(PlaybackLabConfig.self, from: Data(json.utf8))
+        XCTAssertTrue(config.prewarmEnabled)
+        XCTAssertTrue(config.mediaPrefetchEnabled)
+        XCTAssertEqual(config.prefetchLimitMiB, 32)
+    }
+
+    func testBodyPrefetchSwitchRoundTrips() throws {
+        var config = PlaybackLabConfig.preset(.balanced)
+        config.mediaPrefetchEnabled = false
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(PlaybackLabConfig.self, from: data)
+        XCTAssertFalse(decoded.mediaPrefetchEnabled)
+    }
+}
+
 final class AnonymousSDKSmokeTests: XCTestCase {
     func testAnonymousDiscoveryAgainstRealServiceWhenEnabled() async throws {
         guard ProcessInfo.processInfo.environment["OPENHONGGUO_ONLINE_TESTS"] == "1" else {

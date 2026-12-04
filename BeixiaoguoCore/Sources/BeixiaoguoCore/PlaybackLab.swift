@@ -20,9 +20,9 @@ public enum PlaybackLabPreset: String, Codable, CaseIterable, Identifiable {
 
     public var summary: String {
         switch self {
-        case .balanced: return "预热下一集，RAM 适中，视频正文不写闪存"
-        case .optimized: return "预热后续两集，适合连续追剧"
-        case .performance: return "提高预热预算，仍服从系统内存压力"
+        case .balanced: return "提前准备后续两集；可独立开启 RAM 正文预取"
+        case .optimized: return "提高 RAM 预取额度，适合连续追剧"
+        case .performance: return "优先当前与下一集，仍服从系统内存压力"
         case .custom: return "使用下方自定义参数"
         }
     }
@@ -31,6 +31,7 @@ public enum PlaybackLabPreset: String, Codable, CaseIterable, Identifiable {
 public struct PlaybackLabConfig: Codable, Equatable {
     public var profile: PlaybackLabPreset
     public var prewarmEnabled: Bool
+    public var mediaPrefetchEnabled: Bool
     public var delaySeconds: Int
     public var resourceDepth: Int
     public var ramLimitMiB: Int
@@ -39,6 +40,7 @@ public struct PlaybackLabConfig: Codable, Equatable {
     public init(
         profile: PlaybackLabPreset = .balanced,
         prewarmEnabled: Bool = true,
+        mediaPrefetchEnabled: Bool = true,
         delaySeconds: Int = 3,
         resourceDepth: Int = 2,
         ramLimitMiB: Int = 128,
@@ -46,10 +48,39 @@ public struct PlaybackLabConfig: Codable, Equatable {
     ) {
         self.profile = profile
         self.prewarmEnabled = prewarmEnabled
+        self.mediaPrefetchEnabled = mediaPrefetchEnabled
         self.delaySeconds = delaySeconds
         self.resourceDepth = resourceDepth
         self.ramLimitMiB = ramLimitMiB
         self.prefetchLimitMiB = prefetchLimitMiB
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case profile, prewarmEnabled, mediaPrefetchEnabled
+        case delaySeconds, resourceDepth, ramLimitMiB, prefetchLimitMiB
+    }
+
+    /// Preserve old Playback Lab settings created before the body-cache switch existed.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        profile = try values.decodeIfPresent(PlaybackLabPreset.self, forKey: .profile) ?? .balanced
+        prewarmEnabled = try values.decodeIfPresent(Bool.self, forKey: .prewarmEnabled) ?? true
+        mediaPrefetchEnabled = try values.decodeIfPresent(Bool.self, forKey: .mediaPrefetchEnabled) ?? true
+        delaySeconds = try values.decodeIfPresent(Int.self, forKey: .delaySeconds) ?? 3
+        resourceDepth = try values.decodeIfPresent(Int.self, forKey: .resourceDepth) ?? 2
+        ramLimitMiB = try values.decodeIfPresent(Int.self, forKey: .ramLimitMiB) ?? 128
+        prefetchLimitMiB = try values.decodeIfPresent(Int.self, forKey: .prefetchLimitMiB) ?? 32
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(profile, forKey: .profile)
+        try values.encode(prewarmEnabled, forKey: .prewarmEnabled)
+        try values.encode(mediaPrefetchEnabled, forKey: .mediaPrefetchEnabled)
+        try values.encode(delaySeconds, forKey: .delaySeconds)
+        try values.encode(resourceDepth, forKey: .resourceDepth)
+        try values.encode(ramLimitMiB, forKey: .ramLimitMiB)
+        try values.encode(prefetchLimitMiB, forKey: .prefetchLimitMiB)
     }
 
     public func normalized() -> PlaybackLabConfig {
@@ -88,6 +119,7 @@ public struct PlaybackLabConfig: Codable, Equatable {
             let base = PlaybackLabConfig.preset(.balanced, physicalMemory: physicalMemory)
             return PlaybackLabConfig(
                 profile: .custom, prewarmEnabled: base.prewarmEnabled,
+                mediaPrefetchEnabled: base.mediaPrefetchEnabled,
                 delaySeconds: base.delaySeconds, resourceDepth: base.resourceDepth,
                 ramLimitMiB: base.ramLimitMiB, prefetchLimitMiB: base.prefetchLimitMiB
             )

@@ -246,8 +246,18 @@ public final class PlayerManager: ObservableObject {
             prewarmStatus = "自动预热已关闭"
             return
         }
+        if !labConfig.mediaPrefetchEnabled {
+            activeLoader?.releasePreload()
+            for loader in prefetchLoaders.values { loader.releasePreload() }
+            activeCacheProgress = nil
+            prewarmCacheProgress = [:]
+            refreshPrewarmedByteCount()
+            prewarmStatus = "资源预热开启；媒体正文 RAM 预取已关闭"
+        }
         guard currentEpisode != nil, avPlayer.rate > 0 else {
-            prewarmStatus = "参数已保存，等待稳定播放"
+            if labConfig.mediaPrefetchEnabled {
+                prewarmStatus = "参数已保存，等待稳定播放"
+            }
             return
         }
         schedulePrewarm()
@@ -696,6 +706,25 @@ public final class PlayerManager: ObservableObject {
                         throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
                     }
 
+                    if !self.labConfig.mediaPrefetchEnabled {
+                        // Resolving and opening StreamLoader primes file metadata / CENC layout,
+                        // while deliberately avoiding any speculative video-body download.
+                        let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                            loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
+                        }
+                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                        switch resourceResult {
+                        case .success:
+                            if !self.prewarmEpisodes.contains(episodeNumber) {
+                                self.prewarmEpisodes.append(episodeNumber)
+                            }
+                            self.onDiagnostic?("第 \(episodeNumber) 集资源已预热；媒体正文预取已关闭")
+                        case .failure(let error):
+                            self.onDiagnostic?("第 \(episodeNumber) 集资源准备失败：\(error.localizedDescription)")
+                        }
+                        continue
+                    }
+
                     if stream.hls {
                         self.prewarmCacheProgress[episodeNumber] = nil
                         if !self.prewarmEpisodes.contains(episodeNumber) {
@@ -778,7 +807,8 @@ public final class PlayerManager: ObservableObject {
 
             // After upcoming first-play data is ready, use the current allocation
             // to extend the active episode's RAM prefix in bounded chunks.
-            if let loader = self.activeLoader, self.avPlayer.rate > 0 {
+            if self.labConfig.mediaPrefetchEnabled,
+               let loader = self.activeLoader, self.avPlayer.rate > 0 {
                 let retainedUpcomingBytes = self.prewarmCacheProgress.values.reduce(Int64(0)) {
                     $0 + $1.cachedBytes
                 }
@@ -811,8 +841,10 @@ public final class PlayerManager: ObservableObject {
 
             self.refreshPrewarmedByteCount()
             self.prewarmStatus = self.prewarmEpisodes.isEmpty
-                ? "资源已检查；没有可完整预缓存的后续集"
-                : "已准备 \(self.prewarmEpisodes.count) 集；缓存字节按实际下载量统计"
+                ? "没有可预热的后续集"
+                : (self.labConfig.mediaPrefetchEnabled
+                    ? "已准备 \(self.prewarmEpisodes.count) 集；正文缓存按实际字节统计"
+                    : "已准备 \(self.prewarmEpisodes.count) 集资源；正文预取已关闭")
             self.prewarmTask = nil
         }
     }
