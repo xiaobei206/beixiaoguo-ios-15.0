@@ -877,6 +877,10 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+    private static func mib(_ bytes: Int64) -> String {
+        String(format: "%.1f", Double(max(0, bytes)) / 1_048_576)
+    }
+
     private func refreshPrewarmedByteCount() {
         let headerBytes: Int64 = 64 * 1024
         let activeBytes = max(0, (activeCacheProgress?.cachedBytes ?? 0) - headerBytes)
