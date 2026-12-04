@@ -224,8 +224,8 @@ public final class PlayerManager: ObservableObject {
         guard rate.isFinite, rate > 0 else { return }
         speed = rate
 #if os(iOS)
-        if #available(iOS 16.0, *), abs(avPlayer.defaultRate - rate) > 0.001 {
-            avPlayer.defaultRate = rate
+        if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
+            avPlayer.defaultRate = speed
         }
 #endif
         if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {

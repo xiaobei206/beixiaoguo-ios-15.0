@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="v${VERSION} 播放器交互修正（最低 iOS 15.0）：Openhongguo SDK 精确锁定 1.0.7；保留 RAM 预取、Range/CENC、HLS、首帧切集保护、真实 seek 缩略图、PiP 与独立电视接力。普通上划下一集、下划上一集；原地长按满 2 秒且移动不超过 10 pt 时临时切换 2 倍速，松手恢复原倍速；完全移除上/下滑锁定/解锁倍速。控制栏每次轻点结束后恢复 3 秒自动隐藏；亮度提示自动清除；横向拖动预览恢复播放后重新启动隐藏计时。横屏按钮顺序固定为锁定、旋转、倍速、AirPlay、更多，并保持右上角单行。竖屏视频恢复全尺寸居中，弹幕仅在实际视频画幅上方空间足够时显示，不覆盖画面。局域网投屏图形为 24 × 28 pt，并保留 44 pt 点击区。CI 包含 Core 单测、真实 SDK smoke test、iOS 模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256；iOS 15.6 / 16.1 真机触控和布局仍需验收。"
+          NOTES="v${VERSION} 播放器交互修正（最低 iOS 15.0）：Openhongguo SDK 精确锁定 1.0.7；保留 RAM 预取、Range/CENC、HLS、首帧切集保护、真实 seek 缩略图、PiP 与独立电视接力。视频画面仅使用单个 DragGesture：手指原地按住 0.45 秒且移动不超过 12 pt 后临时切换 2 倍速；在等待期间移动超过 12 pt 会取消长按并继续执行上/下划切集、亮度或 seek。长按期间下滑 40 pt 锁定 2 倍速；锁定后再次长按不滑保持锁定，上滑 40 pt 解锁并恢复此前菜单倍速。临时/锁定 2 倍速不会覆盖 baseSpeed；手动选速解除锁定，退出播放器恢复 baseSpeed。@GestureState 负责中断清理。每种分集切换（滑屏、自动连播、选集、切季）均在新集开始播放后 0.5 秒隐藏工具栏；锁定状态仅显示小标签，不固定整条控制栏。局域网投屏按钮采用与 PiP 相同的 44×44 pt 深色圆底和细白描边，内图形约 22×22 pt。CI 包含 Core 单测、真实匿名 SDK smoke test、模拟器构建、设备 Archive、SideStore IPA、安装说明及 SHA-256；iOS 15.6 / 16.1 真机仍需验收。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
