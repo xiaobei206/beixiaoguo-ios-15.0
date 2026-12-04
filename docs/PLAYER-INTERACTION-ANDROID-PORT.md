@@ -1,6 +1,6 @@
 # Android-style custom player interaction
 
-Release target: v1.0.21 / Build 21. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
+Release target: v1.0.22 / Build 22. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
 
 ## Goal
 
@@ -8,7 +8,7 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 
 ## Layout
 
-- **Portrait top row:** back to the caller, episode number above the series title, speed, rotate, system AirPlay, local TV handoff, More.
+- **Portrait header:** back and episode metadata on the left; speed, system AirPlay and More on the first row; rotate at the far right of the second row. PiP and local TV handoff are separate buttons below the episode metadata.
 - **Picture in Picture:** independent 44 pt floating button below the episode metadata, aligned with the title start at the upper-left. It is not placed at the lower-right and is not hidden in More.
 - **Portrait bottom:** 10-second rewind/forward, current/total time and draggable timeline above a dedicated episode-sheet entry.
 - **Landscape:** no episode-sheet entry. Put the lock control in the top action row, and center the time/battery capsule at the top while player controls are visible. The capsule is not a permanent reveal affordance.
@@ -20,10 +20,10 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 - When controls are hidden, the first tap reveals them; it does not also pause the video.
 - When controls are visible, a video-canvas tap toggles play/pause.
 - The center play/pause button remains separate from the timeline.
-- The timeline is draggable and the left/right skip buttons seek by 10 seconds.
+- The timeline is draggable and the left/right skip buttons seek by 10 seconds. Timeline dragging and horizontal seek share the same thumbnail/time preview. The center play/pause button is hidden while either scrubbing interaction is active.
 - Vertical swipe up goes to the next episode; swipe down goes to the previous episode. Invalid boundary swipes show a short message instead of switching.
-- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a seek target and seeks on release.
-- Controls auto-hide after three seconds of playback idle. Paused, loading, locked, scrubbing, open-menu, open-sheet and transient-message states keep the relevant controls visible.
+- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. Long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed.
+- Controls auto-hide after three seconds of playback idle; transient messages disappear after two seconds; after switching previous/next episode, controls auto-hide after 0.5 seconds. Paused, loading, locked, scrubbing, open-menu and open-sheet states keep relevant controls visible. Menu panels themselves are dismissed by selection or an explicit close/outside action, not by a short timer.
 - The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection. Grid items use a stable identifiable row model, not tuple key paths.
 
 ## Rendering and system integration
