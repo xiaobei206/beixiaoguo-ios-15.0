@@ -653,8 +653,7 @@ public final class PlayerManager: ObservableObject {
         prewarmStatus = "等待稳定播放"
         let sourceIndex = currentIndex
         let requestGeneration = generation
-        prewarmTask = Task { [weak self] in
-            guard let self else { return }
+        prewarmTask = Task { @MainActor in
             let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard !Task.isCancelled,
