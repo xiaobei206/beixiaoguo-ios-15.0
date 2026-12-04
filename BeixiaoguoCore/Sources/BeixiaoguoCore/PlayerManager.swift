@@ -770,7 +770,7 @@ public final class PlayerManager: ObservableObject {
                             if !bodyPrefetchEnabled {
                                 // Prepare file length / CENC layout without downloading the body.
                                 let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                                    loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
+                                    loader.preload(64 * 1024, completion: { result in continuation.resume(returning: result) })
                                 }
                                 guard !Task.isCancelled, requestGeneration == self.generation else { break }
                                 switch resourceResult {
@@ -875,6 +875,15 @@ public final class PlayerManager: ObservableObject {
             }
             self.prewarmTask = nil
         }
+    }
+
+    private func refreshPrewarmedByteCount() {
+        let headerBytes: Int64 = 64 * 1024
+        let activeBytes = max(0, (activeCacheProgress?.cachedBytes ?? 0) - headerBytes)
+        let upcomingBytes = prewarmCacheProgress.values.reduce(Int64(0)) {
+            $0 + max(0, $1.cachedBytes - headerBytes)
+        }
+        prewarmedBytes = activeBytes + upcomingBytes
     }
 
     private func releasePrefetches() {
