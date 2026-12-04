@@ -249,8 +249,12 @@ grep -Fq '.position(x: playerVideoRect.midX, y: playerVideoRect.midY)' Beixiaogu
   echo "Danmaku must be aligned to the actual video image bounds."
   exit 1
 }
-grep -Fq 'bounds.height * 0.36' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Danmaku lanes must be placed below the portrait top controls."
+grep -Fq 'let danmakuStartRatio: CGFloat = bounds.height > bounds.width ? 0.68 : 0.36' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must be moved close to the lower playback area."
+  exit 1
+}
+grep -Fq 'bounds.height * danmakuStartRatio' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku placement must scale with the visible video frame."
   exit 1
 }
 grep -Fq 'scheduleAutoHide(after: 0.5)' Beixiaoguo/Views/PlayerScreen.swift || {

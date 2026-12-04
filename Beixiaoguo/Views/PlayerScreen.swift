@@ -2415,8 +2415,9 @@ private final class DanmakuDrawingView: UIView {
         let laneHeight = font.lineHeight + 8
         let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
         let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
-        // Keep barrage within the actual video image and below portrait header chrome.
-        let laneStartY = min(maxStartY, max(10, bounds.height * 0.36))
+        // Move portrait comments close to the lower playback area while leaving the controls clear.
+        let danmakuStartRatio: CGFloat = bounds.height > bounds.width ? 0.68 : 0.36
+        let laneStartY = min(maxStartY, max(10, bounds.height * danmakuStartRatio))
         let y = laneStartY + CGFloat(flight.lane) * laneHeight
 
         let textLayer = CATextLayer()
