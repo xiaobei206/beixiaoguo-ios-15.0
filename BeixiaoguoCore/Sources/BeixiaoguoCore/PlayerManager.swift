@@ -708,25 +708,6 @@ public final class PlayerManager: ObservableObject {
                         throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
                     }
 
-                    if !self.labConfig.mediaPrefetchEnabled {
-                        // Resolving and opening StreamLoader primes file metadata / CENC layout,
-                        // while deliberately avoiding any speculative video-body download.
-                        let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                            loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
-                        }
-                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
-                        switch resourceResult {
-                        case .success:
-                            if !self.prewarmEpisodes.contains(episodeNumber) {
-                                self.prewarmEpisodes.append(episodeNumber)
-                            }
-                            self.onDiagnostic?("第 \(episodeNumber) 集资源已预热；媒体正文预取已关闭")
-                        case .failure(let error):
-                            self.onDiagnostic?("第 \(episodeNumber) 集资源准备失败：\(error.localizedDescription)")
-                        }
-                        continue
-                    }
-
                     if stream.hls {
                         self.prewarmCacheProgress[episodeNumber] = nil
                         if !self.prewarmEpisodes.contains(episodeNumber) {
@@ -764,6 +745,25 @@ public final class PlayerManager: ObservableObject {
                         self.prefetchedStreamURLs[nextIndex] = stream.url
                     }
                     guard let loader else { throw AppError("无法创建下一集媒体缓存") }
+
+                    if !self.labConfig.mediaPrefetchEnabled {
+                        // Resolving and opening StreamLoader primes file metadata / CENC layout,
+                        // while deliberately avoiding any speculative video-body download.
+                        let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                            loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
+                        }
+                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                        switch resourceResult {
+                        case .success:
+                            if !self.prewarmEpisodes.contains(episodeNumber) {
+                                self.prewarmEpisodes.append(episodeNumber)
+                            }
+                            self.onDiagnostic?("第 \(episodeNumber) 集资源已预热；媒体正文预取已关闭")
+                        case .failure(let error):
+                            self.onDiagnostic?("第 \(episodeNumber) 集资源准备失败：\(error.localizedDescription)")
+                        }
+                        continue
+                    }
 
                     let targetBytes = Int64(perUpcomingMiB) * 1024 * 1024
                     let preloadResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in

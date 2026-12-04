@@ -21,7 +21,16 @@ struct PlaybackLabView: View {
 
                 VStack(alignment: .leading, spacing: 15) {
                     Text("Geek 参数").font(.headline).foregroundColor(gold)
-                    Toggle("自动预热后续剧集", isOn: $draft.prewarmEnabled).tint(gold).foregroundColor(.white)
+                    Toggle("自动准备后续剧集资源", isOn: Binding(
+                        get: { draft.prewarmEnabled },
+                        set: { draft.prewarmEnabled = $0; draft.profile = .custom }
+                    )).tint(gold).foregroundColor(.white)
+                    Toggle("同时预下载视频正文到 RAM", isOn: Binding(
+                        get: { draft.mediaPrefetchEnabled },
+                        set: { draft.mediaPrefetchEnabled = $0; draft.profile = .custom }
+                    )).tint(gold).foregroundColor(.white)
+                    Text("关闭正文预取时仍会提前解析播放地址和 MP4/CENC 文件结构；不会持续下载媒体正文，也不会写入闪存。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     valueSlider("稳定播放后开始预热", value: Binding(
                         get: { Double(draft.delaySeconds) },
                         set: { draft.delaySeconds = Int($0); draft.profile = .custom }
