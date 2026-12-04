@@ -267,9 +267,6 @@ struct PlayerScreen: View {
     ) -> some View {
         let portraitDanmakuTop = topInset + 88
         let portraitDanmakuBandHeight: CGFloat = 96
-        let portraitVideoTop = portraitDanmakuTop + portraitDanmakuBandHeight
-        let videoSurfaceHeight = max(CGFloat(1), size.height - portraitVideoTop)
-        let videoSurfaceOffsetY = isLandscape ? CGFloat(0) : portraitVideoTop
 
         return ZStack {
             PlayerLayerSurface(
@@ -278,7 +275,6 @@ struct PlayerScreen: View {
                 onReadyForDisplay: { ready in isVideoFrameReady = ready },
                 onVideoRectChange: { rect in
                     guard rect.width > 1, rect.height > 1 else { return }
-                    let rect = rect.offsetBy(dx: 0, dy: videoSurfaceOffsetY)
                     if abs(playerVideoRect.minX - rect.minX) > 1 ||
                        abs(playerVideoRect.minY - rect.minY) > 1 ||
                        abs(playerVideoRect.width - rect.width) > 1 ||
@@ -287,14 +283,8 @@ struct PlayerScreen: View {
                     }
                 }
             )
-                .frame(
-                    width: size.width,
-                    height: isLandscape ? size.height : videoSurfaceHeight
-                )
-                .position(
-                    x: size.width / 2,
-                    y: isLandscape ? size.height / 2 : portraitVideoTop + videoSurfaceHeight / 2
-                )
+                .frame(width: size.width, height: size.height)
+                .position(x: size.width / 2, y: size.height / 2)
                 .offset(y: swipeOffset)
 
             if playerVideoRect.width > 1, playerVideoRect.height > 1 {
@@ -305,13 +295,14 @@ struct PlayerScreen: View {
                         .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
-                } else {
-                    // Portrait: four lanes get their own clipped band above the video viewport.
+                } else if playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
+                    // Portrait: place comments immediately above the real video image.
+                    // If the source fills the screen vertically, do not paint comments over it.
                     DanmakuOverlay(player: player)
                         .frame(width: playerVideoRect.width, height: portraitDanmakuBandHeight)
                         .position(
                             x: playerVideoRect.midX,
-                            y: portraitDanmakuTop + portraitDanmakuBandHeight / 2
+                            y: playerVideoRect.minY - portraitDanmakuBandHeight / 2
                         )
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
@@ -330,7 +321,7 @@ struct PlayerScreen: View {
                         }
                 )
                 .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 10)
+                    LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)
                         .onChanged { recognized in
                             if recognized { beginDoubleSpeedHold() }
                         }
@@ -409,7 +400,7 @@ struct PlayerScreen: View {
                     showCast = true
                 } label: {
                     TVHandoffGlyph()
-                        .frame(width: 22, height: 22)
+                        .frame(width: 12, height: 14)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -527,13 +518,13 @@ struct PlayerScreen: View {
                     if isLandscape {
                         // Landscape actions all remain on one line at the upper-right.
                         HStack(spacing: 2) {
+                            orientationLockButton()
+                            rotateButton(isLandscape: true)
                             playbackRateButton()
                             AirPlayRouteButton()
                                 .frame(width: 38, height: 42)
                                 .accessibilityLabel("AirPlay")
                             moreOptionsButton()
-                            orientationLockButton()
-                            rotateButton(isLandscape: true)
                         }
                     } else {
                         // Portrait: rotation takes the old speed slot, so nothing crowds the notch.
@@ -1964,7 +1955,7 @@ private struct TVHandoffGlyph: View {
             .frame(width: 24 * scale, height: 24 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 38, height: 42)
+        .frame(width: 12, height: 14)
     }
 }
 

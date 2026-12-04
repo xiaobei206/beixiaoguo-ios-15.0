@@ -12,7 +12,7 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 - **Picture in Picture:** independent 44 pt floating button below the episode metadata, aligned with the title start at the upper-left. It is not placed at the lower-right and is not hidden in More.
 - **Local TV handoff:** the glyph is 22 pt inside a 44 pt hit target, visually balanced against the PiP icon.
 - **Portrait bottom:** 10-second rewind/forward, current/total time and draggable timeline above a dedicated episode-sheet entry.
-- **Landscape:** speed, AirPlay, More, touch/orientation lock and rotate are kept in one continuous row at the upper-right; no second toolbar row. There is no episode-sheet entry. The time/battery capsule stays centered at the top while player controls are visible.
+- **Landscape:** touch/orientation lock, rotate, speed, AirPlay and More are kept in this exact order in one continuous row at the upper-right; no second toolbar row. There is no episode-sheet entry. The time/battery capsule stays centered at the top while player controls are visible.
 - **Battery icon:** white at 50% and above; yellow from 21% through 49%; red at 20% and below. Time and percentage text remain white.
 - **More panel:** speed, quality, sleep timer, YouTube-style sliding switch for playback diagnostics, danmaku switch, favorite, series details, and GitHub latest-release checking.
 
@@ -23,7 +23,7 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 - The center play/pause button remains separate from the timeline.
 - The timeline is draggable and the left/right skip buttons seek by 10 seconds. Timeline dragging and horizontal seek share the same thumbnail/time preview. The center play/pause button is hidden while either scrubbing interaction is active.
 - Vertical swipe up goes to the next episode; swipe down goes to the previous episode. Invalid boundary swipes show a short message instead of switching.
-- Gesture arbitration follows Android's single-pointer flow: movement beyond 12 pt before the 0.45-second long-press timeout wins as a swipe; long-press is cancelled after 10 pt movement. A slow vertical swipe must not be reclassified as a 2x hold merely because the finger stayed within the old 38 pt allowance.
+- Ordinary vertical swipes switch episodes. Double-speed locking is a separate, deliberate gesture: hold still for 2 seconds (maximum 10 pt movement), then swipe down to lock 2x or swipe up on a later hold to restore the previous rate. Movement beyond 12 pt first commits the gesture to normal swipe handling, so a slow episode swipe cannot be reclassified as a 2x hold.
 - The locked/unlocked direction is read after PlayerManager begins the hold, matching Android when the speed menu itself is set to 2x; an upward swipe unlocks that state.
 - Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. A valid long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed. Directional locking is evaluated only after the long-press has actually won.
 - Controls auto-hide after three seconds of playback idle; transient messages disappear after two seconds; after switching previous/next episode, controls auto-hide after 0.5 seconds. Paused, loading, locked, scrubbing, open-menu and open-sheet states keep relevant controls visible. Menu panels themselves are dismissed by selection or an explicit close/outside action, not by a short timer.
@@ -59,6 +59,6 @@ GitHub Actions must pass Core tests, the iOS 15 simulator build, device archive,
 
 ## Danmaku placement
 
-- In **portrait device orientation**, danmaku uses a dedicated 96 pt band immediately below the two-row header. The player viewport starts below that band, and the drawing view is clipped to the band, so all four lanes stay outside the video frame even for portrait short-video sources.
+- In **portrait device orientation**, the video surface stays full-size and centered. Danmaku uses a clipped 96 pt band immediately above the actual aspect-fit video image only when that entire band fits below the top controls and above the image; if portrait footage fills the available height, danmaku is hidden rather than covering the video. This avoids shifting the video layer down just to create a comments area.
 - In **landscape device orientation**, danmaku is constrained to the actual AVPlayerLayer.videoRect and starts at approximately 12% of that image height, keeping all lanes in the upper part of the video.
 - videoRect is refreshed after AVPlayerLayer layout and first-frame readiness; the portrait reserved band is recalculated from the video-frame top whenever the device or source aspect ratio changes.

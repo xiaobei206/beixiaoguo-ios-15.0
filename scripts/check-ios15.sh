@@ -156,8 +156,8 @@ grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
-grep -Fq '.frame(width: 22, height: 22)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The local TV glyph must be visually comparable to the PiP glyph while preserving its 44pt hit target."
+grep -Fq '.frame(width: 12, height: 14)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The local TV glyph must be reduced to roughly one-third size while preserving its 44pt hit target."
   exit 1
 }
 grep -Fq 'playbackRateButton()' Beixiaoguo/Views/PlayerScreen.swift || {
@@ -172,6 +172,16 @@ grep -Fq 'orientationLockButton()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Landscape single-row toolbar must retain the touch/orientation lock."
   exit 1
 }
+python3 - <<'PY'
+from pathlib import Path
+s = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+start = s.index("if isLandscape {", s.index("private func topBar("))
+end = s.index("} else {", start)
+row = s[start:end]
+names = ["orientationLockButton()", "rotateButton(isLandscape: true)", "playbackRateButton()", "AirPlayRouteButton()", "moreOptionsButton()"]
+positions = [row.index(name) for name in names]
+assert positions == sorted(positions), "Landscape toolbar order must be lock, rotate, speed, AirPlay, More"
+PY
 grep -Fq 'AVPlayerLayer' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "The custom player must render through AVPlayerLayer."
   exit 1
@@ -237,8 +247,8 @@ grep -Fq 'private func episodeDrawerOverlay' Beixiaoguo/Views/PlayerScreen.swift
   echo "Portrait must keep the custom episode drawer."
   exit 1
 }
-grep -Fq 'LongPressGesture(minimumDuration: 0.45, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Long-press must cancel as soon as a normal swipe crosses the touch-slop distance."
+grep -Fq 'LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Double-speed hold must require two seconds of stationary long press."
   exit 1
 }
 grep -Fq 'if gestureMode == .revealOnly && distance > 12' Beixiaoguo/Views/PlayerScreen.swift || {
@@ -282,19 +292,19 @@ grep -Fq 'let portraitDanmakuTop = topInset + 88' Beixiaoguo/Views/PlayerScreen.
   exit 1
 }
 grep -Fq 'let portraitDanmakuBandHeight: CGFloat = 96' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait must reserve a full danmaku band above the video viewport."
+  echo "Portrait danmaku must keep a 96pt independent overlay band."
   exit 1
 }
-grep -Fq 'let portraitVideoTop = portraitDanmakuTop + portraitDanmakuBandHeight' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait video viewport must begin after the danmaku band."
+grep -Fq '.frame(width: size.width, height: size.height)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait video layer must keep its full-size centered viewport."
   exit 1
 }
-grep -Fq 'rect.offsetBy(dx: 0, dy: videoSurfaceOffsetY)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Video-frame coordinates must include the reserved portrait top inset."
+grep -Fq 'playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must only render when a full band fits above the actual video image."
   exit 1
 }
-grep -Fq 'y: portraitDanmakuTop + portraitDanmakuBandHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must be centered inside the separate region above the video."
+grep -Fq 'y: playerVideoRect.minY - portraitDanmakuBandHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must sit immediately above the actual video image."
   exit 1
 }
 grep -Fq 'let danmakuStartRatio: CGFloat = 0.12' Beixiaoguo/Views/PlayerScreen.swift || {

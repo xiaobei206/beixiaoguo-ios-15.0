@@ -98,11 +98,11 @@ The iOS compatibility script was updated with the custom player: it now requires
 
 ## v1.0.24 · Android gesture arbitration and orientation layout
 
-- Fix ordinary vertical swipes being swallowed by the simultaneous long-press recognizer: the long-press allowance is reduced from 38 pt to 10 pt, while vertical movement beyond 12 pt promotes a hidden-controls gesture from reveal-only to normal gesture handling.
+- Fix ordinary vertical swipes being swallowed by the simultaneous long-press recognizer: long press now requires 2.0 seconds and allows at most 10 pt movement; vertical movement beyond 12 pt promotes a hidden-controls gesture from reveal-only to normal gesture handling.
 - Match Android's routing contract: up/down swipes change episodes; only a stationary 0.45-second press enters temporary 2x, with down-to-lock and a later up-to-restore gesture.
 - Use the explicit `doubleSpeedState` when deciding whether a hold starts from a locked state; do not infer the lock solely from `speed == 2.0`.
-- Landscape actions (speed, AirPlay, More, dual lock, rotate) stay in one right-aligned row. Portrait places rotate in the old speed slot and speed below AirPlay.
+- Landscape actions stay in the order lock, rotate, speed, AirPlay, More in one right-aligned row. Portrait places rotate in the old speed slot and speed below AirPlay.
 - Local TV glyph is 22 pt inside the existing 44 pt target. PiP remains 44 pt.
-- Portrait danmaku owns a dedicated 96 pt band immediately below the two-row header; the player viewport begins below that band, so comments cannot enter the video image even for portrait short-video sources. Landscape danmaku remains inside the video's upper 12%.
+- Portrait video layer is full-size and centered again; it is not shifted down to make room for comments. Portrait danmaku appears in a clipped 96 pt band immediately above the actual video image only when that full band exists; if portrait footage fills the screen height, danmaku is hidden rather than painted over the video. Landscape danmaku remains inside the video's upper 12%.
 - Double-speed hold direction is sampled after PlayerManager.beginHold(), matching Android when the selected menu speed is already 2x.
 - CI static checks now assert these interaction and layout contracts. Physical iOS 15.6 / 16.1 verification is still required; simulator/CI cannot validate the actual touch feel or Dynamic Island spacing.
