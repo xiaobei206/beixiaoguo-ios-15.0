@@ -265,6 +265,9 @@ struct PlayerScreen: View {
         horizontalInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
+        let portraitDanmakuTop = topInset + 88
+        let portraitDanmakuHeight = playerVideoRect.minY - portraitDanmakuTop - 8
+
         ZStack {
             PlayerLayerSurface(
                 player: player.avPlayer,
@@ -284,11 +287,24 @@ struct PlayerScreen: View {
                 .offset(y: swipeOffset)
 
             if playerVideoRect.width > 1, playerVideoRect.height > 1 {
-                DanmakuOverlay(player: player)
-                    .frame(width: playerVideoRect.width, height: playerVideoRect.height)
-                    .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
-                    .offset(y: swipeOffset)
-                    .allowsHitTesting(false)
+                if isLandscape {
+                    // Landscape: comments stay inside the upper part of the visible video image.
+                    DanmakuOverlay(player: player)
+                        .frame(width: playerVideoRect.width, height: playerVideoRect.height)
+                        .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
+                        .offset(y: swipeOffset)
+                        .allowsHitTesting(false)
+                } else if portraitDanmakuHeight >= 96 {
+                    // Portrait: reserve the black band above the image; never cover the video itself.
+                    DanmakuOverlay(player: player)
+                        .frame(width: playerVideoRect.width, height: portraitDanmakuHeight)
+                        .position(
+                            x: playerVideoRect.midX,
+                            y: portraitDanmakuTop + portraitDanmakuHeight / 2
+                        )
+                        .offset(y: swipeOffset)
+                        .allowsHitTesting(false)
+                }
             }
 
             Color.clear
@@ -303,7 +319,7 @@ struct PlayerScreen: View {
                         }
                 )
                 .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 38)
+                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 10)
                         .onChanged { recognized in
                             if recognized { beginDoubleSpeedHold() }
                         }
@@ -382,6 +398,7 @@ struct PlayerScreen: View {
                     showCast = true
                 } label: {
                     TVHandoffGlyph()
+                        .frame(width: 22, height: 22)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -492,75 +509,45 @@ struct PlayerScreen: View {
                             .foregroundColor(.white.opacity(0.72))
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: isLandscape ? 155 : .infinity, alignment: .leading)
+                    .frame(maxWidth: isLandscape ? 156 : .infinity, alignment: .leading)
 
                     Spacer(minLength: 2)
 
-                    HStack(spacing: isLandscape ? 2 : 3) {
-                        Menu {
-                            ForEach(playbackRates, id: \.self) { rate in
-                                Button {
-                                    player.speed = rate
-                                    revealControls()
-                                } label: {
-                                    if abs(player.speed - rate) < 0.001 {
-                                        Label(playbackRateText(rate), systemImage: "checkmark")
-                                    } else {
-                                        Text(playbackRateText(rate))
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text(playbackRateText(player.speed))
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .frame(width: 42, height: 34)
-                                .background(Color.white.opacity(0.14), in: Capsule())
-                                .contentShape(Rectangle())
+                    if isLandscape {
+                        // Landscape actions all remain on one line at the upper-right.
+                        HStack(spacing: 2) {
+                            playbackRateButton()
+                            AirPlayRouteButton()
+                                .frame(width: 38, height: 42)
+                                .accessibilityLabel("AirPlay")
+                            moreOptionsButton()
+                            orientationLockButton()
+                            rotateButton(isLandscape: true)
                         }
-                        .accessibilityLabel("播放倍速")
-
-                        AirPlayRouteButton()
-                            .frame(width: 38, height: 42)
-                            .accessibilityLabel("AirPlay")
-
-                        Button {
-                            morePage = .main
-                            showMoreMenu = true
-                        } label: {
-                            toolbarIcon("ellipsis")
+                    } else {
+                        // Portrait: rotation takes the old speed slot, so nothing crowds the notch.
+                        HStack(spacing: 3) {
+                            rotateButton(isLandscape: false)
+                            AirPlayRouteButton()
+                                .frame(width: 38, height: 42)
+                                .accessibilityLabel("AirPlay")
+                            moreOptionsButton()
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("更多播放器选项")
                     }
                 }
                 .frame(height: 44)
                 .padding(.horizontal, horizontalInset)
 
-                HStack(spacing: 3) {
-                    Spacer()
-                    if isLandscape {
-                        Button {
-                            toggleDualLock(isLandscape: true)
-                        } label: {
-                            toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
-                                .foregroundColor(dualLocked ? Color(red: 0.96, green: 0.79, blue: 0.38) : .white)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(dualLocked ? "解除触摸与方向锁定" : "锁定触摸与屏幕方向")
+                if !isLandscape {
+                    // Center the speed capsule directly below the AirPlay control.
+                    HStack(spacing: 3) {
+                        Spacer(minLength: 0)
+                        playbackRateButton()
+                            .padding(.trailing, 37)
                     }
-                    Button {
-                        rotatePlayer(isLandscape: isLandscape)
-                    } label: {
-                        toolbarIcon("rotate.right")
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(dualLocked)
-                    .opacity(dualLocked ? 0.42 : 1)
-                    .accessibilityLabel(isLandscape ? "切换为竖屏" : "切换为横屏")
+                    .frame(height: 38)
+                    .padding(.horizontal, horizontalInset)
                 }
-                .frame(height: 38)
-                .padding(.horizontal, horizontalInset)
             }
             .padding(.top, topInset + 4)
             .background(
@@ -578,7 +565,66 @@ struct PlayerScreen: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(width: size.width, height: topInset + 88, alignment: .top)
+        .frame(width: size.width, height: topInset + (isLandscape ? 48 : 86), alignment: .top)
+    }
+
+    private func playbackRateButton() -> some View {
+        Menu {
+            ForEach(playbackRates, id: \.self) { rate in
+                Button {
+                    player.speed = rate
+                    revealControls()
+                } label: {
+                    if abs(player.speed - rate) < 0.001 {
+                        Label(playbackRateText(rate), systemImage: "checkmark")
+                    } else {
+                        Text(playbackRateText(rate))
+                    }
+                }
+            }
+        } label: {
+            Text(playbackRateText(player.speed))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .frame(width: 42, height: 34)
+                .background(Color.white.opacity(0.14), in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("播放倍速")
+    }
+
+    private func moreOptionsButton() -> some View {
+        Button {
+            morePage = .main
+            showMoreMenu = true
+        } label: {
+            toolbarIcon("ellipsis")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多播放器选项")
+    }
+
+    private func rotateButton(isLandscape: Bool) -> some View {
+        Button {
+            rotatePlayer(isLandscape: isLandscape)
+        } label: {
+            toolbarIcon("rotate.right")
+        }
+        .buttonStyle(.plain)
+        .disabled(dualLocked)
+        .opacity(dualLocked ? 0.42 : 1)
+        .accessibilityLabel(isLandscape ? "切换为竖屏" : "切换为横屏")
+    }
+
+    private func orientationLockButton() -> some View {
+        Button {
+            toggleDualLock(isLandscape: true)
+        } label: {
+            toolbarIcon(dualLocked ? "lock.fill" : "lock.open")
+                .foregroundColor(dualLocked ? Color(red: 0.96, green: 0.79, blue: 0.38) : .white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(dualLocked ? "解除触摸与方向锁定" : "锁定触摸与屏幕方向")
     }
 
     private func toolbarIcon(_ symbol: String) -> some View {
@@ -1448,6 +1494,13 @@ struct PlayerScreen: View {
         let dy = value.translation.height
         let distance = hypot(dx, dy)
 
+        // Match Android: once movement crosses touch slop, this is a swipe,
+        // even when the controls were hidden at touch-down.
+        if gestureMode == .revealOnly && distance > 12 {
+            gestureMode = .undecided
+            autoHideTask?.cancel()
+        }
+
         if gestureMode == .undecided && distance > 12, let start = gestureStartPoint {
             if abs(dy) > abs(dx) {
                 gestureMode = .vertical
@@ -1589,7 +1642,7 @@ struct PlayerScreen: View {
     private func beginDoubleSpeedHold() {
         guard gestureMode == .undecided || gestureMode == .revealOnly,
               player.isPlaying, !player.isLoading else { return }
-        holdWasLocked = abs(player.speed - 2.0) < 0.001
+        holdWasLocked = player.doubleSpeedState == .locked
         holdSwiped = false
         player.beginHold()
         guard player.doubleSpeedState != .off else { return }
@@ -2415,8 +2468,8 @@ private final class DanmakuDrawingView: UIView {
         let laneHeight = font.lineHeight + 8
         let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
         let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
-        // Move portrait comments close to the lower playback area while leaving the controls clear.
-        let danmakuStartRatio: CGFloat = bounds.height > bounds.width ? 0.68 : 0.36
+        // The parent places portrait comments outside the video; this ratio keeps both modes in the upper band.
+        let danmakuStartRatio: CGFloat = 0.12
         let laneStartY = min(maxStartY, max(10, bounds.height * danmakuStartRatio))
         let y = laneStartY + CGFloat(flight.lane) * laneHeight
 

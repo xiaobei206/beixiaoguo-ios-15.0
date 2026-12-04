@@ -94,3 +94,14 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Release/build identity: 1.0.23 / Build 23; Openhongguo SDK remains pinned to exact 1.0.7.
 - For portrait-shaped visible video rectangles, the four danmaku lanes start at approximately 68% of the actual video image height; landscape-shaped video remains at 36%. The lane block is clamped above the image bottom to preserve room for transport controls.
 - The earlier 36% baseline was too close to the middle of the image and did not satisfy the requested lower placement. Real-device visual verification on iOS 15.6 / 16.1 is still pending.
+
+
+## v1.0.24 · Android gesture arbitration and orientation layout
+
+- Fix ordinary vertical swipes being swallowed by the simultaneous long-press recognizer: the long-press allowance is reduced from 38 pt to 10 pt, while vertical movement beyond 12 pt promotes a hidden-controls gesture from reveal-only to normal gesture handling.
+- Match Android's routing contract: up/down swipes change episodes; only a stationary 0.45-second press enters temporary 2x, with down-to-lock and a later up-to-restore gesture.
+- Use the explicit `doubleSpeedState` when deciding whether a hold starts from a locked state; do not infer the lock solely from `speed == 2.0`.
+- Landscape actions (speed, AirPlay, More, dual lock, rotate) stay in one right-aligned row. Portrait places rotate in the old speed slot and speed below AirPlay.
+- Local TV glyph is 22 pt inside the existing 44 pt target. PiP remains 44 pt.
+- Portrait danmaku is clipped to a reserved region between the header and video frame; it is hidden if the region cannot fit four lanes. Landscape danmaku remains inside the video frame's upper 12%.
+- CI static checks now assert these interaction and layout contracts. Physical iOS 15.6 / 16.1 verification is still required; simulator/CI cannot validate the actual touch feel or Dynamic Island spacing.

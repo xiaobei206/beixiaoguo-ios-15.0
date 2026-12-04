@@ -1,6 +1,6 @@
 # Android-style custom player interaction
 
-Release target: v1.0.23 / Build 23. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
+Release target: v1.0.24 / Build 24. Openhongguo SDK is pinned to exact 1.0.7. The previous v1.0.20 formal tag predates this custom-player implementation; do not install it to evaluate this interaction.
 
 ## Goal
 
@@ -8,21 +8,23 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 
 ## Layout
 
-- **Portrait header:** back and episode metadata on the left; speed, system AirPlay and More on the first row; rotate at the far right of the second row. PiP and local TV handoff are separate buttons below the episode metadata.
+- **Portrait header:** back and episode metadata on the left; rotate takes the former speed-button position in the first row, followed by system AirPlay and More. The speed capsule sits directly below AirPlay on the second row, clear of the Dynamic Island/notch. PiP and local TV handoff are separate buttons below the episode metadata.
 - **Picture in Picture:** independent 44 pt floating button below the episode metadata, aligned with the title start at the upper-left. It is not placed at the lower-right and is not hidden in More.
+- **Local TV handoff:** the glyph is 22 pt inside a 44 pt hit target, visually balanced against the PiP icon.
 - **Portrait bottom:** 10-second rewind/forward, current/total time and draggable timeline above a dedicated episode-sheet entry.
-- **Landscape:** no episode-sheet entry. Put the lock control in the top action row, and center the time/battery capsule at the top while player controls are visible. The capsule is not a permanent reveal affordance.
+- **Landscape:** speed, AirPlay, More, touch/orientation lock and rotate are kept in one continuous row at the upper-right; no second toolbar row. There is no episode-sheet entry. The time/battery capsule stays centered at the top while player controls are visible.
 - **Battery icon:** white at 50% and above; yellow from 21% through 49%; red at 20% and below. Time and percentage text remain white.
 - **More panel:** speed, quality, sleep timer, YouTube-style sliding switch for playback diagnostics, danmaku switch, favorite, series details, and GitHub latest-release checking.
 
 ## Touch behavior
 
-- When controls are hidden, the first tap reveals them; it does not also pause the video.
+- When controls are hidden, a tap reveals them without also pausing. A movement beyond touch slop is still processed as a gesture; hidden controls must not swallow vertical episode changes or horizontal brightness/seek gestures.
 - When controls are visible, a video-canvas tap toggles play/pause.
 - The center play/pause button remains separate from the timeline.
 - The timeline is draggable and the left/right skip buttons seek by 10 seconds. Timeline dragging and horizontal seek share the same thumbnail/time preview. The center play/pause button is hidden while either scrubbing interaction is active.
 - Vertical swipe up goes to the next episode; swipe down goes to the previous episode. Invalid boundary swipes show a short message instead of switching.
-- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. Long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed.
+- Gesture arbitration follows Android's single-pointer flow: movement beyond 12 pt before the 0.45-second long-press timeout wins as a swipe; long-press is cancelled after 10 pt movement. A slow vertical swipe must not be reclassified as a 2x hold merely because the finger stayed within the old 38 pt allowance.
+- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. A valid long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed. Directional locking is evaluated only after the long-press has actually won.
 - Controls auto-hide after three seconds of playback idle; transient messages disappear after two seconds; after switching previous/next episode, controls auto-hide after 0.5 seconds. Paused, loading, locked, scrubbing, open-menu and open-sheet states keep relevant controls visible. Menu panels themselves are dismissed by selection or an explicit close/outside action, not by a short timer.
 - The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection. Grid items use a stable identifiable row model, not tuple key paths.
 
@@ -56,6 +58,6 @@ GitHub Actions must pass Core tests, the iOS 15 simulator build, device archive,
 
 ## Danmaku placement
 
-- The overlay is constrained to the current AVPlayerLayer.videoRect (the actual aspect-fit image area), not the full device screen or the safe-area-excluded player canvas.
-- The four lanes begin at approximately 68% of the visible video image height for portrait-shaped video, close to the lower playback area; landscape-shaped video retains a 36% start. Both are clamped to fit above the video image bottom and leave room for the transport controls.
-- videoRect is refreshed after AVPlayerLayer layout and first-frame readiness; aspect-ratio changes resize and reposition the overlay with the video.
+- In **portrait device orientation**, danmaku uses a separate band below the two-row header and above the actual AVPlayerLayer.videoRect. The drawing view is clipped to that band; when there is not enough vertical room for its four lanes, portrait danmaku is hidden rather than allowed to enter the video frame.
+- In **landscape device orientation**, danmaku is constrained to the actual AVPlayerLayer.videoRect and starts at approximately 12% of that image height, keeping all lanes in the upper part of the video.
+- videoRect is refreshed after AVPlayerLayer layout and first-frame readiness; the portrait reserved band is recalculated from the video-frame top whenever the device or source aspect ratio changes.

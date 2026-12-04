@@ -156,6 +156,22 @@ grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
+grep -Fq '.frame(width: 22, height: 22)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The local TV glyph must be visually comparable to the PiP glyph while preserving its 44pt hit target."
+  exit 1
+}
+grep -Fq 'playbackRateButton()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Speed selection must remain accessible in both orientations."
+  exit 1
+}
+grep -Fq '.padding(.trailing, 37)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait speed selector must align directly below AirPlay."
+  exit 1
+}
+grep -Fq 'orientationLockButton()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Landscape single-row toolbar must retain the touch/orientation lock."
+  exit 1
+}
 grep -Fq 'AVPlayerLayer' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "The custom player must render through AVPlayerLayer."
   exit 1
@@ -221,8 +237,16 @@ grep -Fq 'private func episodeDrawerOverlay' Beixiaoguo/Views/PlayerScreen.swift
   echo "Portrait must keep the custom episode drawer."
   exit 1
 }
-grep -Fq 'LongPressGesture(minimumDuration: 0.45' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Player must keep the Android-style long-press gesture for temporary 2x speed."
+grep -Fq 'LongPressGesture(minimumDuration: 0.45, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Long-press must cancel as soon as a normal swipe crosses the touch-slop distance."
+  exit 1
+}
+grep -Fq 'if gestureMode == .revealOnly && distance > 12' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Swipes must remain active when the control bar was hidden at touch-down."
+  exit 1
+}
+grep -Fq 'holdWasLocked = player.doubleSpeedState == .locked' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Hold direction must follow the explicit double-speed state, not a guessed playback rate."
   exit 1
 }
 grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift || {
@@ -249,8 +273,20 @@ grep -Fq '.position(x: playerVideoRect.midX, y: playerVideoRect.midY)' Beixiaogu
   echo "Danmaku must be aligned to the actual video image bounds."
   exit 1
 }
-grep -Fq 'let danmakuStartRatio: CGFloat = bounds.height > bounds.width ? 0.68 : 0.36' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must be moved close to the lower playback area."
+grep -Fq 'let portraitDanmakuTop = topInset + 88' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must start below the two-row header."
+  exit 1
+}
+grep -Fq 'portraitDanmakuHeight >= 96' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must be hidden rather than spilling into the video when the upper band is too short."
+  exit 1
+}
+grep -Fq 'y: portraitDanmakuTop + portraitDanmakuHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must be laid out in the band above the video frame."
+  exit 1
+}
+grep -Fq 'let danmakuStartRatio: CGFloat = 0.12' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku must stay in the upper 12-percent region in its assigned container."
   exit 1
 }
 grep -Fq 'bounds.height * danmakuStartRatio' Beixiaoguo/Views/PlayerScreen.swift || {
