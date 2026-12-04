@@ -1,23 +1,33 @@
-# Player canvas-tap fix
+# Player canvas-tap handling
 
 ## Goal
 
-A single tap on the video canvas should reveal both AVKit's native controls and Beixiaoguo's SwiftUI toolbar. Playback controls must still disappear during normal playback; no persistent buttons are added.
+A single tap on the video surface should reveal both AVKit's native playback controls and Beixiaoguo's SwiftUI toolbar. The app toolbar must still auto-hide during ordinary playback; no persistent buttons are added.
 
-## Implementation
+## Why v1.0.17 was not accepted
+
+The v1.0.17 UIKit tap recognizer attached to `AVPlayerViewController.view` did not reveal the SwiftUI toolbar on the user's device: AVKit's native controls appeared, while the app toolbar remained hidden. The user confirmed that this was a complete no-change result.
+
+The previous recognizer also filtered touches by walking every ancestor and rejecting any `UIControl`. That heuristic was too broad for an AVKit-owned view hierarchy and was not validated on device.
+
+## v1.0.18 implementation
 
 - Keep `AVPlayerViewController` as the sole playback controller.
-- Attach the canvas-tap observer to the controller root view rather than relying only on `contentOverlayView` hit-testing, which may not deliver canvas taps consistently in some AVKit/iOS 15 layouts.
-- Keep `cancelsTouchesInView = false`, both touch-delay flags disabled, and simultaneous gesture recognition enabled.
-- Reject touches that hit `UIControl` or one of its descendants/ancestors so native buttons and sliders retain their own actions.
-- Preserve existing SwiftUI toolbar placement and the existing auto-hide behavior. No changes to AVPlayerItem creation, stream loading, Range/CENC, episode switching, danmaku, or playback-rate synchronization.
+- Remove the custom UIKit `UITapGestureRecognizer` and its delegate from the controller view hierarchy.
+- Attach SwiftUI `simultaneousGesture(TapGesture(), including: .all)` to the enclosing player surface. The goal is to observe the same tap at the SwiftUI container level while AVKit's child controls continue handling their own gestures.
+- Keep the app toolbar in its existing top band below AVKit's controls: 82 pt clearance in portrait and 42 pt in landscape, with existing safe-area insets.
+- Preserve the existing three-second auto-hide behavior. Do not add persistent controls.
 
-## Layout
+## Scope protection
 
-The app toolbar continues to render in a separate top band below AVKit's control row: 82 pt of additional clearance in portrait and 42 pt in landscape, with the existing safe-area insets.
+No changes to AVPlayerItem creation/replacement, source selection, HLS, Range/CENC, episode switching, progress persistence, danmaku, TV handoff, or playback-rate synchronization. This change does not address the separate playback-speed issue.
 
-## Verification status
+## Verification
 
-- Source change committed to `main`; GitHub Actions build is running.
-- Real-device verification remains required on iOS 15.6 and iOS 16.1: tap the video canvas once and confirm both control layers appear; test native play/pause, timeline drag, AirPlay/PiP, and custom toolbar actions.
-- This change does not address the separate playback-speed reset issue.
+CI can verify compilation, tests, simulator build, device archive, and IPA packaging. It cannot verify simultaneous gesture recognition on a physical device.
+
+Device acceptance remains required on iOS 15.6 and iOS 16.1:
+1. Start playback and allow both control layers to disappear.
+2. Tap the video surface once; verify native AVKit controls and the SwiftUI toolbar appear together.
+3. Verify the app toolbar hides again after three seconds of uninterrupted playback.
+4. Verify native play/pause, timeline scrubbing, AirPlay, PiP, and every app toolbar action still work.

@@ -142,13 +142,11 @@ struct PlayerScreen: View {
 
     private func playerSurface(size: CGSize) -> some View {
         ZStack {
-            // Observe canvas taps inside AVPlayerViewController without adding
-            // a SwiftUI gesture layer above AVKit's native controls.
-            PlayerController(player: player.avPlayer) {
-                handleCanvasTap()
-            }
-            .frame(width: size.width, height: size.height)
-            .background(Color.black)
+            // AVKit owns playback controls; the enclosing SwiftUI surface
+            // observes taps simultaneously without installing a competing UIKit recognizer.
+            PlayerController(player: player.avPlayer)
+                .frame(width: size.width, height: size.height)
+                .background(Color.black)
 
             DanmakuOverlay(player: player)
                 .frame(width: size.width, height: size.height)
@@ -158,6 +156,15 @@ struct PlayerScreen: View {
         .clipped()
         .background(Color.black)
         .contentShape(Rectangle())
+        // Observe taps at the SwiftUI container level, alongside AVKit's child
+        // recognizers. This leaves AVPlayerViewController's native controls in
+        // charge of their own touches and avoids a UIKit recognizer on AVKit views.
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                handleCanvasTap()
+            },
+            including: .all
+        )
         .allowsHitTesting(!dualLocked)
     }
 
@@ -844,45 +851,6 @@ private final class DanmakuDrawingView: UIView {
 
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
-    let onCanvasTap: () -> Void
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onCanvasTap: () -> Void
-
-        init(onCanvasTap: @escaping () -> Void) {
-            self.onCanvasTap = onCanvasTap
-        }
-
-        @objc func handleCanvasTap(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended else { return }
-            onCanvasTap()
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            // AVKit must receive the same canvas tap to reveal its own controls.
-            true
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldReceive touch: UITouch
-        ) -> Bool {
-            // Leave native buttons and sliders entirely to AVKit.
-            var candidate = touch.view
-            while let view = candidate {
-                if view is UIControl { return false }
-                candidate = view.superview
-            }
-            return true
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onCanvasTap: onCanvasTap)
-    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -893,29 +861,10 @@ private struct PlayerController: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.updatesNowPlayingInfoCenter = true
-
-        // Load AVKit's view hierarchy before asking for its optional overlay view.
-        controller.loadViewIfNeeded()
-
-        let canvasTap = UITapGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handleCanvasTap(_:))
-        )
-        canvasTap.delegate = context.coordinator
-        canvasTap.cancelsTouchesInView = false
-        canvasTap.delaysTouchesBegan = false
-        canvasTap.delaysTouchesEnded = false
-        // Observe the controller's root view rather than relying on
-        // contentOverlayView hit-testing, which can miss canvas taps on some
-        // AVKit/iOS 15 layouts. This recognizer never cancels or delays touches,
-        // recognizes simultaneously with AVKit, and the delegate excludes native
-        // UIControls, so play/pause, the timeline, AirPlay and PiP keep ownership.
-        controller.view.addGestureRecognizer(canvasTap)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        context.coordinator.onCanvasTap = onCanvasTap
         if controller.player !== player { controller.player = player }
         controller.videoGravity = .resizeAspect
     }
