@@ -23,6 +23,8 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var currentTitle = ""
     @Published public private(set) var currentEpisode: Episode?
+    /// Whether the active stream is HLS; its segment bodies are not RAM-prefetched yet.
+    @Published public private(set) var currentStreamIsHLS: Bool?
     @Published public private(set) var currentEpisodes: [Episode] = []
     @Published public private(set) var currentAlbum: Album?
     @Published public private(set) var currentSeriesCoverURL = ""
@@ -69,6 +71,7 @@ public final class PlayerManager: ObservableObject {
     private var generation = 0
     private var danmakuTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
+    private var prewarmTaskID: UUID?
     private var prefetchLoaders: [Int: StreamLoader] = [:]
     private var prefetchedResults: [Int: PlaybackResult] = [:]
     private var prefetchedStreamURLs: [Int: String] = [:]
@@ -115,8 +118,7 @@ public final class PlayerManager: ObservableObject {
         // previous episode can be recorded under the newly selected series ID.
         if currentEpisode != nil { saveProgress() }
         avPlayer.pause()
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        cancelPrewarmTask()
         activeLoader?.cancelPreload()
         let safeResumeAt = max(0, resumeAt.isFinite ? resumeAt : 0)
         currentSeries = series
@@ -254,8 +256,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func refreshPrewarmSettings() {
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        cancelPrewarmTask()
         activeLoader?.cancelPreload()
         for loader in prefetchLoaders.values { loader.cancelPreload() }
 
@@ -272,7 +273,9 @@ public final class PlayerManager: ObservableObject {
             refreshPrewarmedByteCount()
         }
 
-        guard currentEpisode != nil, avPlayer.rate > 0 else {
+        guard currentEpisode != nil,
+              avPlayer.timeControlStatus == .playing,
+              avPlayer.rate > 0 else {
             prewarmStatus = (labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled)
                 ? "参数已保存，等待稳定播放"
                 : "资源预热与正文预取均已关闭"
@@ -283,8 +286,7 @@ public final class PlayerManager: ObservableObject {
 
     public func handleMemoryWarning() {
         onDiagnostic?("iOS 内存警告：取消预热并释放非当前集缓存")
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        cancelPrewarmTask()
         releasePrefetches()
         activeLoader?.releasePreload()
         prewarmStatus = "系统内存紧张，已释放预热缓存"
@@ -308,8 +310,7 @@ public final class PlayerManager: ObservableObject {
         clearDoubleSpeedStateForDismissal()
         generation += 1
         saveProgress()
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        cancelPrewarmTask()
         activeLoader?.cancelPreload()
         danmakuTask?.cancel()
         releasePrefetches()
@@ -322,6 +323,7 @@ public final class PlayerManager: ObservableObject {
         isLoading = false
         isPlaying = false
         currentEpisode = nil
+        currentStreamIsHLS = nil
         currentSeries = nil
         episodeList = []
         currentEpisodes = []
@@ -349,12 +351,12 @@ public final class PlayerManager: ObservableObject {
 
         generation += 1
         let requestGeneration = generation
-        prewarmTask?.cancel()
-        prewarmTask = nil
+        cancelPrewarmTask()
         activeLoader?.cancelPreload()
         avPlayer.pause()
         isPlaying = false
         activeCacheProgress = nil
+        currentStreamIsHLS = nil
         isLoading = true
         errorMessage = nil
         completionMessage = nil
@@ -431,6 +433,7 @@ public final class PlayerManager: ObservableObject {
 
             currentIndex = index
             currentEpisode = episode
+            currentStreamIsHLS = stream.hls
             currentTitle = series.title
             currentDefinition = stream.definition.isEmpty ? "自动" : stream.definition
             availableDefinitions = Array(Set(result.playback.streams
@@ -564,8 +567,7 @@ public final class PlayerManager: ObservableObject {
                     }
                 } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
                             player.timeControlStatus == .paused {
-                    self.prewarmTask?.cancel()
-                    self.prewarmTask = nil
+                    self.cancelPrewarmTask()
                     self.activeLoader?.cancelPreload()
                     for loader in self.prefetchLoaders.values { loader.cancelPreload() }
                     self.prewarmStatus = "播放暂缓，已保留现有 RAM 缓存；恢复后继续"
@@ -643,9 +645,16 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
-    private func schedulePrewarm() {
+    private func cancelPrewarmTask() {
+        // Invalidate the token before cancelling so an old task's defer cannot
+        // clear the handle for a newer task scheduled for the same episode.
+        prewarmTaskID = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+    }
+
+    private func schedulePrewarm() {
+        cancelPrewarmTask()
 
         let resourcePrewarmEnabled = labConfig.prewarmEnabled
         let bodyPrefetchEnabled = labConfig.mediaPrefetchEnabled
@@ -680,15 +689,47 @@ public final class PlayerManager: ObservableObject {
             ? (hasUpcoming ? "等待稳定播放" : "已经播放到最后一集")
             : "等待当前集 RAM 正文缓存"
         let requestGeneration = generation
+        let runID = UUID()
+        prewarmTaskID = runID
 
-        // The task is short-lived and explicitly actor-isolated; it is cancelled
-        // on pause, buffering, settings changes and player dismissal.
+        // Every run owns a token. Every exit path releases only its own handle,
+        // including when AVPlayer is still waiting for data or the task is cancelled.
         prewarmTask = Task { @MainActor in
-            let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
-            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            defer {
+                if self.prewarmTaskID == runID {
+                    self.prewarmTask = nil
+                    self.prewarmTaskID = nil
+                }
+            }
+
+            let playbackDeadline = Date().addingTimeInterval(30)
+            while !Task.isCancelled,
+                  requestGeneration == self.generation,
+                  (self.avPlayer.timeControlStatus != .playing || self.avPlayer.rate <= 0) {
+                guard Date() < playbackDeadline else {
+                    self.prewarmStatus = "等待稳定播放超时；恢复播放后会自动重试"
+                    self.onDiagnostic?("RAM 预热等待超时：播放器 30 秒内没有进入稳定播放")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
             guard !Task.isCancelled,
                   requestGeneration == self.generation,
+                  self.prewarmTaskID == runID,
+                  self.avPlayer.timeControlStatus == .playing,
                   self.avPlayer.rate > 0 else { return }
+
+            let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
+            if delay > 0 {
+                self.prewarmStatus = "正在稳定播放；\(self.labConfig.delaySeconds) 秒后启动预热"
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard !Task.isCancelled,
+                  requestGeneration == self.generation,
+                  self.prewarmTaskID == runID,
+                  self.avPlayer.timeControlStatus == .playing,
+                  self.avPlayer.rate > 0 else { return }
+            self.onDiagnostic?("播放实验室 RAM 预取启动：预算 \(self.labConfig.ramLimitMiB) MiB，后续 \(self.labConfig.resourceDepth) 集，单集上限 \(self.labConfig.prefetchLimitMiB) MiB")
 
             let physicalMiB = Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024))
             let effectiveBudgetMiB = min(
@@ -716,7 +757,6 @@ public final class PlayerManager: ObservableObject {
             if resourcePrewarmEnabled {
                 guard let client = self.client else {
                     self.prewarmStatus = "SDK 未初始化，无法准备后续资源"
-                    self.prewarmTask = nil
                     return
                 }
 
@@ -893,7 +933,6 @@ public final class PlayerManager: ObservableObject {
                     ? "当前集 RAM 正文缓存已更新"
                     : "资源预热与正文预取均已关闭"
             }
-            self.prewarmTask = nil
         }
     }
 

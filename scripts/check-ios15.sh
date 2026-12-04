@@ -315,6 +315,24 @@ grep -Fq 'mediaPrefetchEnabled' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLa
   echo "Resource prewarm and media-body RAM prefetch must have independent configuration."
   exit 1
 }
+
+python3 - <<'PY'
+from pathlib import Path
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+lab = Path("Beixiaoguo/Views/PlaybackLabView.swift").read_text()
+start = manager.index("private func schedulePrewarm()")
+end = manager.index("private static func mib(", start)
+prewarm = manager[start:end]
+assert "private var prewarmTaskID: UUID?" in manager, "Prewarm runs need unique task identity."
+assert "defer {" in prewarm and "self.prewarmTaskID == runID" in prewarm, "Every prewarm exit must clear only its own task."
+assert "self.avPlayer.timeControlStatus != .playing || self.avPlayer.rate <= 0" in prewarm, "Prewarm must wait for actual playback instead of dead-ending on temporary rate zero."
+assert "self.avPlayer.timeControlStatus == .playing" in prewarm, "Prewarm may only begin body caching during active playback."
+assert 'statusRow("RAM 缓存预算", "\\(activeConfig.ramLimitMiB) MiB")' in lab, "Live status must show the applied cache budget, not the editing draft."
+assert "有修改尚未应用" in lab, "Pending Playback Lab settings must be visible."
+assert "20 秒表示要多等 20 秒" in lab, "The wait slider must explain that larger delay values slow prewarm."
+assert "HLS 分片正文尚未预取" in lab, "HLS zero-byte status must not be confused with MP4 cache failure."
+PY
 grep -Fq 'Toggle("同时预下载视频正文到 RAM"' Beixiaoguo/Views/PlaybackLabView.swift || {
   echo "Playback Lab must expose the independent media-body prefetch switch."
   exit 1

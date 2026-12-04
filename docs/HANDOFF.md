@@ -1,6 +1,16 @@
 # iOS 15 player development handoff
 
-## Current release correction — v1.0.29
+## Current release correction — v1.0.30
+
+- Release/build target: 1.0.30 / Build 30; minimum iOS 15.0.
+- Fix the prewarm task lifecycle: it waits for actual playback instead of exiting when AVPlayer.rate is temporarily zero. Every exit path clears only its own task ID so a stale completed task cannot block retries.
+- Buffering/pause cancels speculative work while retaining already downloaded RAM bytes; playback recovery schedules a fresh run.
+- Playback Lab runtime status displays the actually applied configuration and explicitly identifies pending edits. Delay 20 seconds means a longer wait, not more performance.
+- Current HLS streams are reported as HLS body-prefetch unsupported (resource resolution only); this distinguishes expected zero-body-cache from MP4 cache startup failure.
+- CI adds static regression checks for task identity cleanup, actual playing-state gating, applied configuration display, delay semantics and HLS cache messaging.
+- Real iOS 15.6 / 16.1 device verification remains required.
+
+## v1.0.29 historical release notes
 
 - Release/build target: 1.0.29 / Build 29; minimum iOS 15.0.
 - Vertical swipe transition is a push: the outgoing episode exits in the swipe direction; after the new episode identity arrives, the incoming video is staged without animation at the opposite edge under the first-frame cover, then enters only after its first frame is ready. Up -> next enters from the bottom; down -> previous enters from the top.

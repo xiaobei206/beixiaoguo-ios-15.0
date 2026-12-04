@@ -4,9 +4,21 @@ import BeixiaoguoCore
 struct PlaybackLabView: View {
     @EnvironmentObject private var model: AppModel
     @State private var draft = PlaybackLabConfig.preset(.balanced)
-    @State private var applied = false
     private let gold = Color(red: 0.88, green: 0.73, blue: 0.43)
     private let panel = Color(red: 0.12, green: 0.12, blue: 0.12)
+
+    private var activeConfig: PlaybackLabConfig { model.playbackLab.config }
+    private var hasUnappliedChanges: Bool { draft != activeConfig }
+
+    private var currentCacheDescription: String {
+        guard activeConfig.mediaPrefetchEnabled else { return "正文预取已关闭" }
+        if model.player.currentStreamIsHLS == true {
+            return "HLS 分片正文尚未预取（目前仅准备播放资源）"
+        }
+        if let progress = model.player.activeCacheProgress { return Self.cacheText(progress) }
+        if model.player.currentStreamIsHLS == nil { return "等待获取播放资源" }
+        return "MP4 正文缓存尚未启动"
+    }
 
     var body: some View {
         ScrollView {
@@ -31,10 +43,12 @@ struct PlaybackLabView: View {
                     )).tint(gold).foregroundColor(.white)
                     Text("关闭正文预取时仍会提前解析播放地址和 MP4/CENC 文件结构；不会持续下载媒体正文，也不会写入闪存。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
-                    valueSlider("稳定播放后开始预热", value: Binding(
+                    valueSlider("稳定播放后等待预热", value: Binding(
                         get: { Double(draft.delaySeconds) },
                         set: { draft.delaySeconds = Int($0); draft.profile = .custom }
                     ), range: 0...20, suffix: " 秒")
+                    Text("注意：此项越小，缓存越早开始；20 秒表示要多等 20 秒。容量想调大，调整下面的 RAM 缓存目标和单集预取上限。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     valueSlider("预热后续集数", value: Binding(
                         get: { Double(draft.resourceDepth) },
                         set: { draft.resourceDepth = Int($0); draft.profile = .custom }
@@ -52,13 +66,17 @@ struct PlaybackLabView: View {
 
                 VStack(alignment: .leading, spacing: 11) {
                     Text("实时运行状态").font(.headline).foregroundColor(gold)
-                    statusRow("当前方案", draft.profile.title)
+                    statusRow("当前方案", activeConfig.profile.title)
+                    statusRow("参数应用状态", hasUnappliedChanges ? "有修改尚未应用" : "已应用")
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
-                    statusRow("RAM 缓存预算", "\(draft.ramLimitMiB) MiB")
+                    statusRow("RAM 缓存预算", "\(activeConfig.ramLimitMiB) MiB")
+                    statusRow("预热启动延迟", "\(activeConfig.delaySeconds) 秒")
+                    statusRow("后续集数目标", "\(activeConfig.resourceDepth) 集")
+                    statusRow("单集预取上限", "\(activeConfig.prefetchLimitMiB) MiB")
+                    statusRow("后续资源预热", activeConfig.prewarmEnabled ? "已开启" : "已关闭")
+                    statusRow("正文 RAM 预取", activeConfig.mediaPrefetchEnabled ? "已开启" : "已关闭")
                     statusRow("预热状态", model.player.prewarmStatus)
-                    statusRow("当前集 RAM 正文", model.playbackLab.config.mediaPrefetchEnabled
-                        ? (model.player.activeCacheProgress.map(Self.cacheText) ?? "等待缓存")
-                        : "正文预取已关闭")
+                    statusRow("当前集 RAM 正文", currentCacheDescription)
                     statusRow("累计 RAM 缓存", Self.bytes(model.player.prewarmedBytes))
                     statusRow("已准备剧集", model.player.prewarmEpisodes.isEmpty ? "暂无" : model.player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
                     ForEach(model.player.prewarmCacheProgress.keys.sorted(), id: \.self) { number in
@@ -76,14 +94,13 @@ struct PlaybackLabView: View {
                     Button {
                         draft = PlaybackLabConfig.preset(.balanced)
                         model.applyPlaybackLab(draft)
-                        applied = true
                     } label: {
                         Text("恢复默认").font(.subheadline.weight(.semibold)).foregroundColor(gold)
                             .frame(maxWidth: .infinity).padding(.vertical, 13)
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(gold.opacity(0.5), lineWidth: 1))
                     }
-                    Button { model.applyPlaybackLab(draft); applied = true } label: {
-                        Text(applied ? "已应用参数" : "应用参数").font(.subheadline.weight(.bold)).foregroundColor(.black)
+                    Button { model.applyPlaybackLab(draft) } label: {
+                        Text(hasUnappliedChanges ? "应用参数" : "参数已应用").font(.subheadline.weight(.bold)).foregroundColor(.black)
                             .frame(maxWidth: .infinity).padding(.vertical, 13)
                             .background(gold, in: RoundedRectangle(cornerRadius: 12))
                     }
@@ -119,7 +136,7 @@ struct PlaybackLabView: View {
     private func presetCard(_ preset: PlaybackLabPreset) -> some View {
         let config = PlaybackLabConfig.preset(preset)
         let selected = draft.profile == preset
-        return Button { draft = config; applied = false } label: {
+        return Button { draft = config } label: {
             VStack(spacing: 7) {
                 Image(systemName: preset == .balanced ? "scale.3d" : (preset == .optimized ? "bolt.fill" : "speedometer"))
                     .font(.title3).foregroundColor(selected ? .black : gold)
