@@ -5,7 +5,11 @@ cd "$(dirname "$0")/.."
 grep -q 'iOS: "15.0"' project.yml || { echo "project.yml must target iOS 15.0"; exit 1; }
 grep -q 'IPHONEOS_DEPLOYMENT_TARGET: "15.0"' project.yml || { echo "missing explicit iOS 15.0 deployment target"; exit 1; }
 grep -q '.iOS(.v15)' BeixiaoguoCore/Package.swift || { echo "Core package must support iOS 15"; exit 1; }
-grep -q 'exact: "1.0.6"' BeixiaoguoCore/Package.swift || { echo "SDK must be pinned to exact 1.0.6"; exit 1; }
+grep -q 'exact: "1.0.7"' BeixiaoguoCore/Package.swift || { echo "SDK must be pinned to exact 1.0.7"; exit 1; }
+grep -Fq 'checksum: "8a2fcf84dc38748518a926054131061444887245abec6a306e400a4cb990564a"' BeixiaoguoCore/Package.swift || {
+  echo "Openhongguo v1.0.7 binary framework checksum does not match the published manifest."
+  exit 1
+}
 
 if grep -R -n -E '@Observable|@Bindable|NavigationStack|NavigationSplitView|LabeledContent|ContentUnavailableView|presentationDetents|toolbarBackground|toolbarColorScheme|scrollContentBackground|containerRelativeFrame|safeAreaPadding|fontWeight|^[[:space:]]*Tab\(' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
   echo "Found an API that is unavailable on the iOS 15 baseline."
@@ -188,11 +192,10 @@ count = hero.index(r'Text("全\(series.episodeCount)集")')
 favorite = hero.index("model.toggleFavorite")
 assert title < count < favorite, "Detail hero order must be title, full episode count, favorite."
 PY
-# Do not attach a container-wide SwiftUI tap gesture to AVKit controls:
-# doing so can compete with native play/pause and timeline interaction.
-if grep -Fq '.simultaneousGesture(' Beixiaoguo/Views/PlayerScreen.swift ||
-   grep -Fq 'UITapGestureRecognizer' Beixiaoguo/Views/PlayerScreen.swift; then
-  echo "PlayerScreen must not install app-level tap recognizers over AVKit controls."
+# The custom AVPlayerLayer player may use simultaneous long-press recognition for
+# the Android-style temporary 2x gesture, but must not install tap recognizers.
+if grep -Fq 'UITapGestureRecognizer' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "PlayerScreen must not install competing tap recognizers."
   exit 1
 fi
 # The clock/battery capsule is landscape-only and never doubles as a persistent reveal button.
