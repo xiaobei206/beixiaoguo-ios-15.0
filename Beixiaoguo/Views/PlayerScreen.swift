@@ -39,8 +39,6 @@ struct PlayerScreen: View {
     @State private var isVideoFrameReady = false
     @State private var playerVideoRect = CGRect.zero
     @State private var episodeTransitionGeneration = 0
-    @State private var holdWasLocked = false
-    @State private var holdSwiped = false
     @State private var lastSeekThumbnailRequest = 0.0
     @State private var dualLocked = false
     @State private var statusMessage: String?
@@ -352,9 +350,9 @@ struct PlayerScreen: View {
 
             if gestureMode == .holding {
                 VStack(spacing: 5) {
-                    Text(holdWasLocked ? "2 倍速已锁定" : "2 倍速播放中")
+                    Text("2 倍速播放中")
                         .font(.system(size: 14, weight: .bold))
-                    Text(holdWasLocked ? "上滑松开取消锁定" : "下滑松开锁定 2 倍速")
+                    Text("松手恢复原倍速")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.white.opacity(0.78))
                 }
@@ -400,7 +398,7 @@ struct PlayerScreen: View {
                     showCast = true
                 } label: {
                     TVHandoffGlyph()
-                        .frame(width: 12, height: 14)
+                        .frame(width: 24, height: 28)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1529,11 +1527,8 @@ struct PlayerScreen: View {
             seekGestureTarget = min(player.duration, max(0, target))
             if let target = seekGestureTarget { requestSeekThumbnail(at: target) }
         case .holding:
-            let wantsSwipe = holdWasLocked ? dy < -40 : dy > 40
-            if wantsSwipe != holdSwiped {
-                holdSwiped = wantsSwipe
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            }
+            // Once the two-second stationary hold starts, finger direction has no meaning.
+            break
         case .idle, .undecided, .revealOnly:
             break
         }
@@ -1555,6 +1550,8 @@ struct PlayerScreen: View {
             } else {
                 controlsVisible = true
             }
+            // Touch-down cancels the prior timer; restart it after every completed tap.
+            scheduleAutoHide()
         case .vertical:
             let threshold = max(size.height / 6, CGFloat(60))
             if dy < -threshold || predictedY < -threshold {
@@ -1568,8 +1565,8 @@ struct PlayerScreen: View {
                 scheduleAutoHide()
             }
         case .brightness:
-            statusMessage = "亮度 \(Int((UIScreen.main.brightness * 100).rounded()))%"
-            scheduleAutoHide()
+            // Keep the brightness label transient; a persistent statusMessage blocks auto-hide.
+            flashMessage("亮度 \(Int((UIScreen.main.brightness * 100).rounded()))%")
         case .seeking:
             let target = seekGestureTarget ?? seekGestureStart
             let resume = seekGestureWasPlaying
@@ -1578,13 +1575,9 @@ struct PlayerScreen: View {
             seekThumbnail.clearImage(after: 0.4)
             if !resume { scheduleAutoHide() }
         case .holding:
-            player.endHold(swiped: holdSwiped)
-            if holdWasLocked && player.doubleSpeedState == .off {
-                flashMessage("已恢复原倍速")
-            } else if !holdWasLocked && player.doubleSpeedState == .locked {
-                flashMessage("已锁定 2 倍速，长按上滑可取消")
-            }
-            holdSwiped = false
+            player.endHold()
+            // The long-press branch cancelled auto-hide on entry; restart it on release.
+            scheduleAutoHide()
         }
 
         gestureStartPoint = nil
@@ -1644,12 +1637,8 @@ struct PlayerScreen: View {
     private func beginDoubleSpeedHold() {
         guard gestureMode == .undecided || gestureMode == .revealOnly,
               !player.isLoading else { return }
-        holdSwiped = false
         player.beginHold()
-        guard player.doubleSpeedState != .off else { return }
-        // Android's hold() reads the state after beginHold(): a manually selected
-        // 2x rate is already locked, so an upward swipe is the unlock direction.
-        holdWasLocked = player.doubleSpeedState == .locked
+        guard player.doubleSpeedState == .held else { return }
         gestureMode = .holding
         controlsVisible = true
         autoHideTask?.cancel()
@@ -1955,7 +1944,7 @@ private struct TVHandoffGlyph: View {
             .frame(width: 24 * scale, height: 24 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 12, height: 14)
+        .frame(width: 24, height: 28)
     }
 }
 

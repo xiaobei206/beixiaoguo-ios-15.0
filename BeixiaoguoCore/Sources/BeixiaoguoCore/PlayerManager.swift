@@ -6,7 +6,6 @@ import Openhongguo
 public enum PlayerDoubleSpeedState: Equatable {
     case off
     case held
-    case locked
 }
 
 @MainActor
@@ -40,9 +39,6 @@ public final class PlayerManager: ObservableObject {
         didSet {
             if doubleSpeedState == .off {
                 baseSpeed = abs(speed - 2.0) < 0.001 ? oldValue : speed
-            } else if doubleSpeedState == .locked && abs(speed - 2.0) >= 0.001 {
-                doubleSpeedState = .off
-                baseSpeed = speed
             }
 #if os(iOS)
             // AVKit's native speed menu uses AVPlayer.defaultRate on iOS 16+.
@@ -180,13 +176,9 @@ public final class PlayerManager: ObservableObject {
         else { resumeAtSelectedSpeed() }
     }
 
-    /// Begin the Android-style temporary 2x hold state.
+    /// Temporarily switch to 2x while the press is held.
     public func beginHold() {
-        guard !isLoading else { return }
-        if abs(speed - 2.0) < 0.001 {
-            doubleSpeedState = .locked
-            return
-        }
+        guard !isLoading, doubleSpeedState == .off else { return }
         baseSpeed = speed
         doubleSpeedState = .held
         speed = 2.0
@@ -197,25 +189,11 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
-    /// A swipe while held locks 2x; a swipe up during a later locked hold restores base speed.
-    public func endHold(swiped: Bool) {
-        switch doubleSpeedState {
-        case .held:
-            if swiped {
-                doubleSpeedState = .locked
-                speed = 2.0
-            } else {
-                doubleSpeedState = .off
-                speed = baseSpeed
-            }
-        case .locked:
-            if swiped {
-                doubleSpeedState = .off
-                speed = baseSpeed
-            }
-        case .off:
-            break
-        }
+    /// Restore the previously selected rate when the temporary 2x hold ends.
+    public func endHold() {
+        guard doubleSpeedState == .held else { return }
+        doubleSpeedState = .off
+        speed = baseSpeed
     }
 
     public func chooseDanmaku(_ enabled: Bool) {

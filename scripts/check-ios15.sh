@@ -156,8 +156,8 @@ grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
-grep -Fq '.frame(width: 12, height: 14)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "The local TV glyph must be reduced to roughly one-third size while preserving its 44pt hit target."
+grep -Fq '.frame(width: 24, height: 28)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The local TV glyph must be twice the previous visual size while preserving its 44pt hit target."
   exit 1
 }
 grep -Fq 'playbackRateButton()' Beixiaoguo/Views/PlayerScreen.swift || {
@@ -255,12 +255,28 @@ grep -Fq 'if gestureMode == .revealOnly && distance > 12' Beixiaoguo/Views/Playe
   echo "Swipes must remain active when the control bar was hidden at touch-down."
   exit 1
 }
-grep -Fq 'holdWasLocked = player.doubleSpeedState == .locked' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Hold direction must follow the explicit double-speed state, not a guessed playback rate."
+grep -Fq 'LongPressGesture(minimumDuration: 2.0, maximumDistance: 10)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Temporary 2x must require a deliberate stationary two-second hold."
   exit 1
 }
 grep -Fq 'player.beginHold()' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "2x hold must enter the PlayerManager state machine before lock direction is sampled."
+  echo "Long press must enter the PlayerManager temporary-speed state."
+  exit 1
+}
+grep -Fq 'player.endHold()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Releasing temporary 2x must restore the selected playback rate."
+  exit 1
+}
+grep -Fq 'scheduleAutoHide()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Completed player interactions must restart the control auto-hide timer."
+  exit 1
+}
+grep -Fq 'flashMessage("亮度' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Brightness feedback must be transient instead of blocking auto-hide."
+  exit 1
+}
+if grep -R -n -E 'case locked|doubleSpeedState == \.locked|endHold\(swiped:|holdWasLocked|holdSwiped|上滑松开取消锁定|下滑松开锁定' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
+  echo "Swipe-to-lock/unlock 2x behavior must be fully removed."
   exit 1
 }
 grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift || {
