@@ -29,7 +29,6 @@ struct PlaybackLabView: View {
                         get: { draft.mediaPrefetchEnabled },
                         set: { draft.mediaPrefetchEnabled = $0; draft.profile = .custom }
                     )).tint(gold).foregroundColor(.white)
-                        .disabled(!draft.prewarmEnabled)
                     Text("关闭正文预取时仍会提前解析播放地址和 MP4/CENC 文件结构；不会持续下载媒体正文，也不会写入闪存。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     valueSlider("稳定播放后开始预热", value: Binding(

@@ -243,10 +243,11 @@ public final class PlayerManager: ObservableObject {
         prewarmTask = nil
         activeLoader?.cancelPreload()
         for loader in prefetchLoaders.values { loader.cancelPreload() }
-        guard labConfig.prewarmEnabled else {
+
+        // Resource preparation and body caching are independent:
+        // keep the current loader when only upcoming-resource prewarm is disabled.
+        if !labConfig.prewarmEnabled {
             releasePrefetches()
-            prewarmStatus = "自动预热已关闭"
-            return
         }
         if !labConfig.mediaPrefetchEnabled {
             activeLoader?.releasePreload()
@@ -254,12 +255,12 @@ public final class PlayerManager: ObservableObject {
             activeCacheProgress = nil
             prewarmCacheProgress = [:]
             refreshPrewarmedByteCount()
-            prewarmStatus = "资源预热开启；媒体正文 RAM 预取已关闭"
         }
+
         guard currentEpisode != nil, avPlayer.rate > 0 else {
-            if labConfig.mediaPrefetchEnabled {
-                prewarmStatus = "参数已保存，等待稳定播放"
-            }
+            prewarmStatus = (labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled)
+                ? "参数已保存，等待稳定播放"
+                : "资源预热与正文预取均已关闭"
             return
         }
         schedulePrewarm()
@@ -625,49 +626,56 @@ public final class PlayerManager: ObservableObject {
     private func schedulePrewarm() {
         prewarmTask?.cancel()
         prewarmTask = nil
-        guard labConfig.prewarmEnabled, currentEpisode != nil else {
-            prewarmStatus = "自动预热已关闭"
+
+        let resourcePrewarmEnabled = labConfig.prewarmEnabled
+        let bodyPrefetchEnabled = labConfig.mediaPrefetchEnabled
+        guard resourcePrewarmEnabled || bodyPrefetchEnabled, currentEpisode != nil else {
+            prewarmStatus = "资源预热与正文预取均已关闭"
             return
         }
 
         let depth = max(1, labConfig.resourceDepth)
-        let firstWanted = currentIndex + 1
+        let sourceIndex = currentIndex
+        let firstWanted = sourceIndex + 1
         let endWanted = min(episodeList.count, firstWanted + depth)
-        for index in Array(prefetchLoaders.keys) where index < firstWanted || index >= endWanted {
-            prefetchLoaders.removeValue(forKey: index)?.invalidate()
-            prefetchedStreamURLs[index] = nil
-            prefetchedResults[index] = nil
+
+        if resourcePrewarmEnabled {
+            for index in Array(prefetchLoaders.keys) where index < firstWanted || index >= endWanted {
+                prefetchLoaders.removeValue(forKey: index)?.invalidate()
+                prefetchedStreamURLs[index] = nil
+                prefetchedResults[index] = nil
+            }
+            let retainedNumbers = Set(episodeList.indices
+                .filter { $0 > currentIndex && $0 < endWanted }
+                .map { episodeList[$0].number })
+            prewarmEpisodes.removeAll { !retainedNumbers.contains($0) }
+            prewarmCacheProgress = prewarmCacheProgress.filter { retainedNumbers.contains($0.key) }
+        } else {
+            releasePrefetches()
         }
-        let retainedNumbers = Set(episodeList.indices
-            .filter { $0 > currentIndex && $0 < endWanted }
-            .map { episodeList[$0].number })
-        prewarmEpisodes.removeAll { !retainedNumbers.contains($0) }
-        prewarmCacheProgress = prewarmCacheProgress.filter { retainedNumbers.contains($0.key) }
         refreshPrewarmedByteCount()
 
-        guard firstWanted < episodeList.count else {
-            prewarmStatus = "已经播放到最后一集"
-            return
-        }
-
-        prewarmStatus = "等待稳定播放"
-        let sourceIndex = currentIndex
+        let hasUpcoming = firstWanted < episodeList.count
+        prewarmStatus = resourcePrewarmEnabled
+            ? (hasUpcoming ? "等待稳定播放" : "已经播放到最后一集")
+            : "等待当前集 RAM 正文缓存"
         let requestGeneration = generation
+
+        // The task is short-lived and explicitly actor-isolated; it is cancelled
+        // on pause, buffering, settings changes and player dismissal.
         prewarmTask = Task { @MainActor in
             let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard !Task.isCancelled,
                   requestGeneration == self.generation,
-                  self.avPlayer.rate > 0,
-                  let client = self.client else { return }
+                  self.avPlayer.rate > 0 else { return }
 
             let physicalMiB = Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024))
             let effectiveBudgetMiB = min(
                 self.labConfig.ramLimitMiB,
                 max(32, physicalMiB / 32)
             )
-            // Keep every allocation inside the single RAM ceiling, including
-            // low-memory devices and custom configurations with two upcoming episodes.
+            // Keep current and upcoming body allocations inside one RAM ceiling.
             let currentTargetMiB = min(
                 effectiveBudgetMiB,
                 max(8, min(self.labConfig.prefetchLimitMiB, effectiveBudgetMiB / 2))
@@ -675,141 +683,154 @@ public final class PlayerManager: ObservableObject {
             let activeCachedBytes = self.activeCacheProgress?.cachedBytes ?? 0
             let activeCachedMiB = Int((activeCachedBytes + 1_048_575) / 1_048_576)
             let currentReservationMiB = max(currentTargetMiB, activeCachedMiB)
-            let upcomingCount = max(1, min(depth, self.episodeList.count - sourceIndex - 1))
-            let upcomingBudgetMiB = max(0, effectiveBudgetMiB - currentReservationMiB)
-            let perUpcomingMiB = min(
-                self.labConfig.prefetchLimitMiB,
-                max(0, upcomingBudgetMiB / upcomingCount)
-            )
-            self.prewarmStatus = "准备下一集和后续剧集；RAM 总预算 \(effectiveBudgetMiB) MiB"
+            let upcomingCount = resourcePrewarmEnabled
+                ? max(1, min(depth, max(0, self.episodeList.count - sourceIndex - 1)))
+                : 0
+            let upcomingBudgetMiB = resourcePrewarmEnabled
+                ? max(0, effectiveBudgetMiB - currentReservationMiB)
+                : 0
+            let perUpcomingMiB = upcomingCount > 0
+                ? min(self.labConfig.prefetchLimitMiB, max(0, upcomingBudgetMiB / upcomingCount))
+                : 0
 
-            for nextIndex in (sourceIndex + 1)..<min(self.episodeList.count, sourceIndex + 1 + depth) {
-                guard !Task.isCancelled,
-                      requestGeneration == self.generation,
-                      self.avPlayer.rate > 0 else { break }
+            if resourcePrewarmEnabled {
+                guard let client = self.client else {
+                    self.prewarmStatus = "SDK 未初始化，无法准备后续资源"
+                    self.prewarmTask = nil
+                    return
+                }
 
-                let episode = self.episodeList[nextIndex]
-                let episodeNumber = episode.number
-                do {
-                    let result: PlaybackResult
-                    if let cached = self.prefetchedResults[nextIndex] {
-                        result = cached
-                    } else {
-                        result = try await client.resolvePlayback(episode.id)
-                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
-                        self.prefetchedResults[nextIndex] = result
-                    }
+                if hasUpcoming {
+                    self.prewarmStatus = bodyPrefetchEnabled
+                        ? "准备后续资源与 RAM 正文；总预算 \(effectiveBudgetMiB) MiB"
+                        : "只准备后续播放资源；媒体正文预取已关闭"
 
-                    guard let stream = selectPreferredStream(
-                        result.playback.streams,
-                        preferredDefinition: self.preferredQuality
-                    ) else {
-                        throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
-                    }
+                    for nextIndex in firstWanted..<endWanted {
+                        guard !Task.isCancelled,
+                              requestGeneration == self.generation,
+                              self.avPlayer.rate > 0 else { break }
 
-                    if stream.hls {
-                        self.prewarmCacheProgress[episodeNumber] = nil
-                        if !self.prewarmEpisodes.contains(episodeNumber) {
-                            self.prewarmEpisodes.append(episodeNumber)
-                        }
-                        self.onDiagnostic?("第 \(episodeNumber) 集播放地址已准备；HLS 正文仍按需加载")
-                        continue
-                    }
-
-                    guard let url = URL(string: stream.url),
-                          url.scheme == "https" || url.scheme == "http" else {
-                        throw AppError("预热集播放地址无效")
-                    }
-
-                    var key: [UInt8]?
-                    if result.playback.protected || stream.protected {
-                        guard let contentKey = result.contentKey else {
-                            if let error = result.contentKeyError { throw error }
-                            throw AppError("预热集缺少内容密钥")
-                        }
-                        key = try decodeHexKey(contentKey.key)
-                    }
-                    var sources = [url]
-                    if let backup = URL(string: stream.backupUrl),
-                       (backup.scheme == "https" || backup.scheme == "http"),
-                       backup != url {
-                        sources.append(backup)
-                    }
-
-                    var loader = self.prefetchLoaders[nextIndex]
-                    if loader == nil || self.prefetchedStreamURLs[nextIndex] != stream.url {
-                        loader?.invalidate()
-                        loader = StreamLoader(sources: sources, key: key)
-                        self.prefetchLoaders[nextIndex] = loader
-                        self.prefetchedStreamURLs[nextIndex] = stream.url
-                    }
-                    guard let loader else { throw AppError("无法创建下一集媒体缓存") }
-
-                    if !self.labConfig.mediaPrefetchEnabled {
-                        // Resolving and opening StreamLoader primes file metadata / CENC layout,
-                        // while deliberately avoiding any speculative video-body download.
-                        let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                            loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
-                        }
-                        guard !Task.isCancelled, requestGeneration == self.generation else { break }
-                        switch resourceResult {
-                        case .success:
-                            if !self.prewarmEpisodes.contains(episodeNumber) {
-                                self.prewarmEpisodes.append(episodeNumber)
+                        let episode = self.episodeList[nextIndex]
+                        let episodeNumber = episode.number
+                        do {
+                            let result: PlaybackResult
+                            if let cached = self.prefetchedResults[nextIndex] {
+                                result = cached
+                            } else {
+                                result = try await client.resolvePlayback(episode.id)
+                                guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                                self.prefetchedResults[nextIndex] = result
                             }
-                            self.onDiagnostic?("第 \(episodeNumber) 集资源已预热；媒体正文预取已关闭")
-                        case .failure(let error):
-                            self.onDiagnostic?("第 \(episodeNumber) 集资源准备失败：\(error.localizedDescription)")
-                        }
-                        continue
-                    }
 
-                    let targetBytes = Int64(perUpcomingMiB) * 1024 * 1024
-                    let preloadResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                        loader.preload(
-                            targetBytes,
-                            onProgress: { [weak self] progress in
-                                Task { @MainActor [weak self] in
-                                    guard let self, requestGeneration == self.generation else { return }
-                                    self.prewarmCacheProgress[episodeNumber] = progress
-                                    self.refreshPrewarmedByteCount()
+                            guard let stream = selectPreferredStream(
+                                result.playback.streams,
+                                preferredDefinition: self.preferredQuality
+                            ) else {
+                                throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
+                            }
+
+                            if stream.hls {
+                                self.prewarmCacheProgress[episodeNumber] = nil
+                                if !self.prewarmEpisodes.contains(episodeNumber) {
+                                    self.prewarmEpisodes.append(episodeNumber)
                                 }
-                            },
-                            completion: { result in continuation.resume(returning: result) }
-                        )
-                    }
-                    guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                                self.onDiagnostic?("第 \(episodeNumber) 集播放地址已准备；HLS 正文仍按需加载")
+                                continue
+                            }
 
-                    switch preloadResult {
-                    case .success(let progress):
-                        self.prewarmCacheProgress[episodeNumber] = progress
-                        if !self.prewarmEpisodes.contains(episodeNumber) {
-                            self.prewarmEpisodes.append(episodeNumber)
-                        }
-                        let cacheDescription = progress.isComplete
-                            ? "整集 \(Self.mib(progress.totalBytes)) MiB 已在 RAM"
-                            : "\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB"
-                        self.onDiagnostic?("第 \(episodeNumber) 集预热完成：\(cacheDescription)，目标 \(perUpcomingMiB) MiB")
-                    case .failure(let error):
-                        if !(error is CancellationError) {
-                            self.onDiagnostic?("第 \(episodeNumber) 集正文预缓存失败：\(error.localizedDescription)")
+                            guard let url = URL(string: stream.url),
+                                  url.scheme == "https" || url.scheme == "http" else {
+                                throw AppError("预热集播放地址无效")
+                            }
+
+                            var key: [UInt8]?
+                            if result.playback.protected || stream.protected {
+                                guard let contentKey = result.contentKey else {
+                                    if let error = result.contentKeyError { throw error }
+                                    throw AppError("预热集缺少内容密钥")
+                                }
+                                key = try decodeHexKey(contentKey.key)
+                            }
+                            var sources = [url]
+                            if let backup = URL(string: stream.backupUrl),
+                               (backup.scheme == "https" || backup.scheme == "http"),
+                               backup != url {
+                                sources.append(backup)
+                            }
+
+                            var loader = self.prefetchLoaders[nextIndex]
+                            if loader == nil || self.prefetchedStreamURLs[nextIndex] != stream.url {
+                                loader?.invalidate()
+                                loader = StreamLoader(sources: sources, key: key)
+                                self.prefetchLoaders[nextIndex] = loader
+                                self.prefetchedStreamURLs[nextIndex] = stream.url
+                            }
+                            guard let loader else { throw AppError("无法创建下一集媒体缓存") }
+
+                            if !bodyPrefetchEnabled {
+                                // Prepare file length / CENC layout without downloading the body.
+                                let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                                    loader.preload(64 * 1024) { result in continuation.resume(returning: result) }
+                                }
+                                guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                                switch resourceResult {
+                                case .success:
+                                    if !self.prewarmEpisodes.contains(episodeNumber) {
+                                        self.prewarmEpisodes.append(episodeNumber)
+                                    }
+                                    self.onDiagnostic?("第 \(episodeNumber) 集资源已预热；媒体正文预取已关闭")
+                                case .failure(let error):
+                                    self.onDiagnostic?("第 \(episodeNumber) 集资源准备失败：\(error.localizedDescription)")
+                                }
+                                continue
+                            }
+
+                            let targetBytes = Int64(perUpcomingMiB) * 1024 * 1024
+                            let preloadResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                                loader.preload(
+                                    targetBytes,
+                                    onProgress: { [weak self] progress in
+                                        Task { @MainActor [weak self] in
+                                            guard let self, requestGeneration == self.generation else { return }
+                                            self.prewarmCacheProgress[episodeNumber] = progress
+                                            self.refreshPrewarmedByteCount()
+                                        }
+                                    },
+                                    completion: { result in continuation.resume(returning: result) }
+                                )
+                            }
+                            guard !Task.isCancelled, requestGeneration == self.generation else { break }
+
+                            switch preloadResult {
+                            case .success(let progress):
+                                self.prewarmCacheProgress[episodeNumber] = progress
+                                if !self.prewarmEpisodes.contains(episodeNumber) {
+                                    self.prewarmEpisodes.append(episodeNumber)
+                                }
+                                let cacheDescription = progress.isComplete
+                                    ? "整集 \(Self.mib(progress.totalBytes)) MiB 已在 RAM"
+                                    : "\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB"
+                                self.onDiagnostic?("第 \(episodeNumber) 集预热完成：\(cacheDescription)，目标 \(perUpcomingMiB) MiB")
+                            case .failure(let error):
+                                if !(error is CancellationError) {
+                                    self.onDiagnostic?("第 \(episodeNumber) 集正文预缓存失败：\(error.localizedDescription)")
+                                }
+                            }
+                            self.refreshPrewarmedByteCount()
+                        } catch {
+                            if !(error is CancellationError) {
+                                self.onDiagnostic?("第 \(episodeNumber) 集预热失败：\(error.localizedDescription)")
+                            }
+                            if error is CancellationError { break }
                         }
                     }
-                    self.refreshPrewarmedByteCount()
-                } catch {
-                    if !(error is CancellationError) {
-                        self.onDiagnostic?("第 \(episodeNumber) 集预热失败：\(error.localizedDescription)")
-                    }
-                    if error is CancellationError { break }
                 }
             }
 
             guard !Task.isCancelled, requestGeneration == self.generation else { return }
 
-            // After upcoming first-play data is ready, use the current allocation
-            // to extend the active episode's RAM prefix in bounded chunks.
-            if self.labConfig.mediaPrefetchEnabled,
-               let loader = self.activeLoader, self.avPlayer.rate > 0 {
+            if bodyPrefetchEnabled, let loader = self.activeLoader, self.avPlayer.rate > 0 {
+                // Fill the active episode using all budget not held by upcoming bodies.
                 let retainedUpcomingBytes = self.prewarmCacheProgress.values.reduce(Int64(0)) {
                     $0 + $1.cachedBytes
                 }
@@ -841,26 +862,19 @@ public final class PlayerManager: ObservableObject {
             }
 
             self.refreshPrewarmedByteCount()
-            self.prewarmStatus = self.prewarmEpisodes.isEmpty
-                ? "没有可预热的后续集"
-                : (self.labConfig.mediaPrefetchEnabled
-                    ? "已准备 \(self.prewarmEpisodes.count) 集；正文缓存按实际字节统计"
-                    : "已准备 \(self.prewarmEpisodes.count) 集资源；正文预取已关闭")
+            if resourcePrewarmEnabled {
+                self.prewarmStatus = self.prewarmEpisodes.isEmpty
+                    ? "没有可预热的后续集"
+                    : (bodyPrefetchEnabled
+                        ? "已准备 \(self.prewarmEpisodes.count) 集；正文缓存按实际字节统计"
+                        : "已准备 \(self.prewarmEpisodes.count) 集资源；正文预取已关闭")
+            } else {
+                self.prewarmStatus = bodyPrefetchEnabled
+                    ? "当前集 RAM 正文缓存已更新"
+                    : "资源预热与正文预取均已关闭"
+            }
             self.prewarmTask = nil
         }
-    }
-
-    private static func mib(_ bytes: Int64) -> String {
-        String(format: "%.1f", Double(max(0, bytes)) / 1_048_576)
-    }
-
-    private func refreshPrewarmedByteCount() {
-        let headerBytes: Int64 = 64 * 1024
-        let activeBytes = max(0, (activeCacheProgress?.cachedBytes ?? 0) - headerBytes)
-        let upcomingBytes = prewarmCacheProgress.values.reduce(Int64(0)) {
-            $0 + max(0, $1.cachedBytes - headerBytes)
-        }
-        prewarmedBytes = activeBytes + upcomingBytes
     }
 
     private func releasePrefetches() {
