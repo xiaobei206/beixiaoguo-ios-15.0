@@ -182,12 +182,8 @@ struct PlayerScreen: View {
         }
         .onChange(of: player.isPlaying) { playing in
             if playing {
-                if hideChromeAfterEpisodeChange {
-                    hideChromeAfterEpisodeChange = false
-                    scheduleAutoHide(after: 0.5)
-                } else {
-                    scheduleAutoHide()
-                }
+                // scheduleAutoHide selects the short deadline while a transition is pending.
+                scheduleAutoHide()
             } else {
                 autoHideTask?.cancel()
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
@@ -218,6 +214,8 @@ struct PlayerScreen: View {
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
             controlsVisible = true
             autoHideTask?.cancel()
+            // This path also handles autoplay/selection where isPlaying changed first.
+            if player.isPlaying { scheduleAutoHide() }
         }
         .onChange(of: player.position) { position in
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
@@ -1823,20 +1821,23 @@ struct PlayerScreen: View {
         scheduleAutoHide()
     }
 
-    private func scheduleAutoHide(after seconds: TimeInterval = 3.0) {
+    private func scheduleAutoHide(after seconds: TimeInterval? = nil) {
         autoHideTask?.cancel()
         guard player.isPlaying, !dualLocked, !showCast, !showMoreMenu, !showEpisodes,
               statusMessage == nil, !isScrubbing, seekGestureTarget == nil else {
             controlsVisible = true
             return
         }
+        // Preserve the half-second episode-transition deadline whichever observation fires first.
+        let hideAfter = seconds ?? (hideChromeAfterEpisodeChange ? 0.5 : 3.0)
         controlsVisible = true
         autoHideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(max(0, hideAfter) * 1_000_000_000))
             guard !Task.isCancelled, player.isPlaying, !dualLocked, !showCast,
                   !showMoreMenu, !showEpisodes, statusMessage == nil,
                   !isScrubbing, seekGestureTarget == nil else { return }
             withAnimation(.easeInOut(duration: 0.24)) { controlsVisible = false }
+            hideChromeAfterEpisodeChange = false
         }
     }
 

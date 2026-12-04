@@ -247,6 +247,8 @@ grep -Fq 'percent < 50' Beixiaoguo/Views/PlayerScreen.swift || {
 }
 grep -Fq 'x: horizontalInset + 38 + 22' Beixiaoguo/Views/PlayerScreen.swift || { echo "PiP must stay under episode metadata."; exit 1; }
 grep -Fq 'lastNonNilEpisodeID' Beixiaoguo/Views/PlayerScreen.swift || { echo "All episode transition paths must be tracked."; exit 1; }
+grep -Fq 'let hideAfter = seconds ?? (hideChromeAfterEpisodeChange ? 0.5 : 3.0)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Transition auto-hide must be stable across observer callback order."; exit 1; }
+grep -Fq 'if player.isPlaying { scheduleAutoHide() }' Beixiaoguo/Views/PlayerScreen.swift || { echo "Episode identity changes must schedule hide if playback status changed first."; exit 1; }
 grep -Fq 'scheduleAutoHide(after: 0.5)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Episode transitions must auto-hide after 0.5s."; exit 1; }
 grep -Fq 'if player.doubleSpeedState == .locked && gestureMode != .holding' Beixiaoguo/Views/PlayerScreen.swift || { echo "Locked speed must not pin the toolbar."; exit 1; }
 grep -Fq 'private func episodeDrawerOverlay' Beixiaoguo/Views/PlayerScreen.swift || {
