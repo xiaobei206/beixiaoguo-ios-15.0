@@ -249,6 +249,10 @@ grep -Fq 'holdWasLocked = player.doubleSpeedState == .locked' Beixiaoguo/Views/P
   echo "Hold direction must follow the explicit double-speed state, not a guessed playback rate."
   exit 1
 }
+grep -Fq 'player.beginHold()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "2x hold must enter the PlayerManager state machine before lock direction is sampled."
+  exit 1
+}
 grep -Fq 'generateCGImagesAsynchronously' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Seek gestures and timeline dragging must provide actual video-frame thumbnails."
   exit 1
@@ -277,12 +281,20 @@ grep -Fq 'let portraitDanmakuTop = topInset + 88' Beixiaoguo/Views/PlayerScreen.
   echo "Portrait danmaku must start below the two-row header."
   exit 1
 }
-grep -Fq 'portraitDanmakuHeight >= 96' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must be hidden rather than spilling into the video when the upper band is too short."
+grep -Fq 'let portraitDanmakuBandHeight: CGFloat = 96' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait must reserve a full danmaku band above the video viewport."
   exit 1
 }
-grep -Fq 'y: portraitDanmakuTop + portraitDanmakuHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must be laid out in the band above the video frame."
+grep -Fq 'let portraitVideoTop = portraitDanmakuTop + portraitDanmakuBandHeight' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait video viewport must begin after the danmaku band."
+  exit 1
+}
+grep -Fq 'rect.offsetBy(dx: 0, dy: videoSurfaceOffsetY)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Video-frame coordinates must include the reserved portrait top inset."
+  exit 1
+}
+grep -Fq 'y: portraitDanmakuTop + portraitDanmakuBandHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must be centered inside the separate region above the video."
   exit 1
 }
 grep -Fq 'let danmakuStartRatio: CGFloat = 0.12' Beixiaoguo/Views/PlayerScreen.swift || {

@@ -266,15 +266,19 @@ struct PlayerScreen: View {
         bottomInset: CGFloat
     ) -> some View {
         let portraitDanmakuTop = topInset + 88
-        let portraitDanmakuHeight = playerVideoRect.minY - portraitDanmakuTop - 8
+        let portraitDanmakuBandHeight: CGFloat = 96
+        let portraitVideoTop = portraitDanmakuTop + portraitDanmakuBandHeight
+        let videoSurfaceHeight = max(CGFloat(1), size.height - portraitVideoTop)
+        let videoSurfaceOffsetY = isLandscape ? CGFloat(0) : portraitVideoTop
 
-        ZStack {
+        return ZStack {
             PlayerLayerSurface(
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
                 onReadyForDisplay: { ready in isVideoFrameReady = ready },
                 onVideoRectChange: { rect in
                     guard rect.width > 1, rect.height > 1 else { return }
+                    let rect = rect.offsetBy(dx: 0, dy: videoSurfaceOffsetY)
                     if abs(playerVideoRect.minX - rect.minX) > 1 ||
                        abs(playerVideoRect.minY - rect.minY) > 1 ||
                        abs(playerVideoRect.width - rect.width) > 1 ||
@@ -283,7 +287,14 @@ struct PlayerScreen: View {
                     }
                 }
             )
-                .frame(width: size.width, height: size.height)
+                .frame(
+                    width: size.width,
+                    height: isLandscape ? size.height : videoSurfaceHeight
+                )
+                .position(
+                    x: size.width / 2,
+                    y: isLandscape ? size.height / 2 : portraitVideoTop + videoSurfaceHeight / 2
+                )
                 .offset(y: swipeOffset)
 
             if playerVideoRect.width > 1, playerVideoRect.height > 1 {
@@ -294,13 +305,13 @@ struct PlayerScreen: View {
                         .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
-                } else if portraitDanmakuHeight >= 96 {
-                    // Portrait: reserve the black band above the image; never cover the video itself.
+                } else {
+                    // Portrait: four lanes get their own clipped band above the video viewport.
                     DanmakuOverlay(player: player)
-                        .frame(width: playerVideoRect.width, height: portraitDanmakuHeight)
+                        .frame(width: playerVideoRect.width, height: portraitDanmakuBandHeight)
                         .position(
                             x: playerVideoRect.midX,
-                            y: portraitDanmakuTop + portraitDanmakuHeight / 2
+                            y: portraitDanmakuTop + portraitDanmakuBandHeight / 2
                         )
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
@@ -1641,11 +1652,13 @@ struct PlayerScreen: View {
 
     private func beginDoubleSpeedHold() {
         guard gestureMode == .undecided || gestureMode == .revealOnly,
-              player.isPlaying, !player.isLoading else { return }
-        holdWasLocked = player.doubleSpeedState == .locked
+              !player.isLoading else { return }
         holdSwiped = false
         player.beginHold()
         guard player.doubleSpeedState != .off else { return }
+        // Android's hold() reads the state after beginHold(): a manually selected
+        // 2x rate is already locked, so an upward swipe is the unlock direction.
+        holdWasLocked = player.doubleSpeedState == .locked
         gestureMode = .holding
         controlsVisible = true
         autoHideTask?.cancel()

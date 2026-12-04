@@ -103,5 +103,6 @@ The iOS compatibility script was updated with the custom player: it now requires
 - Use the explicit `doubleSpeedState` when deciding whether a hold starts from a locked state; do not infer the lock solely from `speed == 2.0`.
 - Landscape actions (speed, AirPlay, More, dual lock, rotate) stay in one right-aligned row. Portrait places rotate in the old speed slot and speed below AirPlay.
 - Local TV glyph is 22 pt inside the existing 44 pt target. PiP remains 44 pt.
-- Portrait danmaku is clipped to a reserved region between the header and video frame; it is hidden if the region cannot fit four lanes. Landscape danmaku remains inside the video frame's upper 12%.
+- Portrait danmaku owns a dedicated 96 pt band immediately below the two-row header; the player viewport begins below that band, so comments cannot enter the video image even for portrait short-video sources. Landscape danmaku remains inside the video's upper 12%.
+- Double-speed hold direction is sampled after PlayerManager.beginHold(), matching Android when the selected menu speed is already 2x.
 - CI static checks now assert these interaction and layout contracts. Physical iOS 15.6 / 16.1 verification is still required; simulator/CI cannot validate the actual touch feel or Dynamic Island spacing.
