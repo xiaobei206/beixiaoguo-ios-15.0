@@ -402,4 +402,29 @@ grep -Fq 'private func resumeAtSelectedSpeed()' BeixiaoguoCore/Sources/Beixiaogu
   echo "Playback resume must use the selected playback rate."
   exit 1
 }
+
+# More menu must size to the active page's content, not stretch to the old
+# 76%-of-screen viewport. Overflow alone uses the capped scroll region.
+python3 - <<'PY'
+from pathlib import Path
+s = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+overlay = s[s.index("private func moreMenuOverlay"):s.index("private var moreMenuContentHeight")]
+panel = s[s.index("private var moreMenuContentHeight"):s.index("private var menuPageTitle")]
+row = s[s.index("private func menuRow("):s.index("private func menuChoiceRow(")]
+choice = s[s.index("private func menuChoiceRow("):s.index("private func menuToggleRow(")]
+toggle = s[s.index("private func menuToggleRow("):s.index("private func statusOverlay(")]
+assert "size.height - topInset - bottomInset - 58" in overlay
+assert "0.76" not in overlay and ".frame(maxHeight:" not in overlay
+assert "private var moreMenuContentHeight: CGFloat" in s
+assert ".frame(height: visibleBodyHeight)" in panel
+assert ".frame(height: fixedHeaderHeight + visibleBodyHeight)" in panel
+assert "ScrollView(.vertical, showsIndicators: false)" in panel
+assert "moreMenuSectionGap * 2" in panel
+assert '.frame(height: moreMenuRowHeight)' in row
+assert '.frame(height: moreMenuChoiceRowHeight)' in choice
+assert '.frame(height: moreMenuRowHeight)' in toggle
+assert 'isCheckingForUpdates ? "正在检测更新…" : "检测更新"' in panel
+assert 'isCheckingForUpdates ? "正在检查更新…" : "检查更新"' not in panel
+PY
+
 echo "Static iOS 15.0 compatibility and UI regression checks passed."

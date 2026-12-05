@@ -74,6 +74,10 @@ struct PlayerScreen: View {
     @AppStorage("beixiaoguo.player.diagnostics") private var diagnosticsVisible = false
 
     private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0]
+    private let moreMenuRowHeight: CGFloat = 44
+    private let moreMenuChoiceRowHeight: CGFloat = 41
+    private let moreMenuHeaderHeight: CGFloat = 48
+    private let moreMenuSectionGap: CGFloat = 3
     private let accent = Color(red: 1.0, green: 0.25, blue: 0.25)
 
     private var shouldShowChrome: Bool {
@@ -1064,15 +1068,15 @@ struct PlayerScreen: View {
         horizontalInset: CGFloat,
         bottomInset: CGFloat
     ) -> some View {
-        ZStack(alignment: .topTrailing) {
+        let maxPanelHeight = max(1, min(CGFloat(620), size.height - topInset - bottomInset - 58))
+        return ZStack(alignment: .topTrailing) {
             Color.black.opacity(0.34)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { showMoreMenu = false }
 
-            moreMenuPanel(maxHeight: min(size.height * 0.76, CGFloat(620)))
-                .frame(width: min(CGFloat(310), size.width - horizontalInset * 2))
-                .frame(maxHeight: min(size.height * 0.76, CGFloat(620)))
+            moreMenuPanel(maxHeight: maxPanelHeight)
+                .frame(width: min(CGFloat(296), size.width - horizontalInset * 2))
                 .background(Color(red: 0.09, green: 0.095, blue: 0.11))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
@@ -1087,8 +1091,33 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
     }
 
+    private var moreMenuContentHeight: CGFloat {
+        switch morePage {
+        case .main:
+            // Seven fixed rows plus one optional quality row, two section dividers,
+            // and the small vertical inset around the body content.
+            let rowCount = 7 + (player.availableDefinitions.isEmpty ? 0 : 1)
+            let separatorHeight = CGFloat(1) + moreMenuSectionGap * 2
+            return CGFloat(rowCount) * moreMenuRowHeight
+                + separatorHeight * 2
+                + moreMenuSectionGap * 2
+        case .speed:
+            return CGFloat(playbackRates.count) * moreMenuChoiceRowHeight + moreMenuSectionGap * 2
+        case .quality:
+            return CGFloat(1 + player.availableDefinitions.count) * moreMenuChoiceRowHeight
+                + moreMenuSectionGap * 2
+        case .sleep:
+            return CGFloat(6) * moreMenuChoiceRowHeight + moreMenuSectionGap * 2
+        }
+    }
+
     private func moreMenuPanel(maxHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let fixedHeaderHeight = moreMenuHeaderHeight + 1
+        let visibleBodyHeight = min(
+            moreMenuContentHeight,
+            max(0, maxHeight - fixedHeaderHeight)
+        )
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if morePage != .main {
                     Button {
@@ -1123,11 +1152,13 @@ struct PlayerScreen: View {
                 .accessibilityLabel("关闭更多菜单")
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .frame(height: moreMenuHeaderHeight)
 
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider()
+                .overlay(Color.white.opacity(0.08))
+                .frame(height: 1)
 
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
                     switch morePage {
                     case .main:
@@ -1150,7 +1181,7 @@ struct PlayerScreen: View {
                         }
 
                         Divider().overlay(Color.white.opacity(0.07))
-                            .padding(.vertical, 4)
+                            .padding(.vertical, moreMenuSectionGap)
 
                         menuToggleRow(
                             "播放诊断信息",
@@ -1168,7 +1199,7 @@ struct PlayerScreen: View {
                         )
 
                         Divider().overlay(Color.white.opacity(0.07))
-                            .padding(.vertical, 4)
+                            .padding(.vertical, moreMenuSectionGap)
 
                         let isSaved = player.currentSeriesID.map { model.isFavorite($0) } ?? false
                         menuRow(
@@ -1197,7 +1228,7 @@ struct PlayerScreen: View {
                         }
 
                         menuRow(
-                            isCheckingForUpdates ? "正在检查更新…" : "检查更新",
+                            isCheckingForUpdates ? "正在检测更新…" : "检测更新",
                             systemImage: "arrow.clockwise"
                         ) {
                             showMoreMenu = false
@@ -1259,11 +1290,11 @@ struct PlayerScreen: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, moreMenuSectionGap)
             }
-            .frame(maxHeight: maxHeight - 58)
+            .frame(height: visibleBodyHeight)
         }
-        .frame(maxHeight: maxHeight)
+        .frame(height: fixedHeaderHeight + visibleBodyHeight)
     }
 
     private var menuPageTitle: String {
@@ -1311,7 +1342,7 @@ struct PlayerScreen: View {
                     .foregroundColor(.white.opacity(0.36))
             }
             .padding(.horizontal, 14)
-            .frame(height: 46)
+            .frame(height: moreMenuRowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1340,7 +1371,7 @@ struct PlayerScreen: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 43)
+            .frame(height: moreMenuChoiceRowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1364,7 +1395,7 @@ struct PlayerScreen: View {
         }
         .toggleStyle(SwitchToggleStyle(tint: accent))
         .padding(.horizontal, 14)
-        .frame(height: 46)
+        .frame(height: moreMenuRowHeight)
     }
 
     private func statusOverlay(size: CGSize, bottomInset: CGFloat) -> some View {
