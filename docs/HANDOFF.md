@@ -1,6 +1,6 @@
-## Current main interaction update — unreleased
+## Current release interaction update — v1.0.33 / Build 33
 
-- Keep the current release/build identity unchanged until an installable test build or formal release is explicitly requested.
+- Current release/build identity: v1.0.33 / Build 33; minimum iOS 15.0.
 - Preserve the two-tap flow after chrome auto-hides: first short canvas tap reveals controls; a second tap with controls visible pauses. Do not change the first tap into an immediate pause.
 - Playback state has no central pause button. Paused state shows a 54 pt rounded vector play triangle with an 88 pt hit target; tapping it resumes playback and immediately hides chrome.
 - Long press remains one DragGesture plus the existing 450 ms delay and 12 pt touch-slop cancellation. While unlocked, upward movement enters lock confirmation at 40 pt and returns to neutral only inside 28 pt. While locked, downward movement enters exit confirmation at 40 pt and returns to neutral only inside 28 pt. Light haptics fire on confirmation entry only.
