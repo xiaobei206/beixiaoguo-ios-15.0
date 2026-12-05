@@ -1,4 +1,10 @@
-## Unreleased — bidirectional playback cache window
+## Current release — v1.0.37 / Build 37
+
+- Current release/build identity: v1.0.37 / Build 37; minimum iOS 15.0.
+- GitHub Actions Run #190 on commit 0f58102 passed the iOS 15 static gate, SDK checksum resolution, deterministic Core tests, real anonymous SDK smoke test, simulator Release build, device Archive, SideStore IPA packaging and artifact upload.
+- CI validation does not replace physical iOS 15.6 / 16.1 verification of rapid repeated next/previous swipes, low-memory behavior, first-frame cover timing, PiP and AirPlay.
+
+## Playback cache architecture — v1.0.37
 
 - PlaybackLabView observes PlayerManager and PlaybackLabStore directly; do not rely on nested PlayerManager @Published state being forwarded through AppModel.
 - Balanced playback target: retain up to 2 previous episodes, the active episode, and prepare up to 5 upcoming episodes. Actual media-body bytes stay under a bounded app-owned RAM budget.
@@ -6,7 +12,7 @@
 - HLS still receives resource preparation only; HLS segment-body prefetch is not implemented and must not be reported as RAM body cache.
 - Playback diagnostics expose actual retained bytes and episode-window state. Validate Core tests, iOS 15 static checks, simulator build, device Archive, and physical iOS 15.6 / 16.1 playback before publishing a formal release.
 
-## Unreleased — coupled vertical episode paging
+## v1.0.37 — coupled vertical episode paging
 
 - Vertical paging is gesture-coupled: the current live AVPlayerLayer follows the finger while the immediately previous/next full-screen slot moves in lockstep. An uncommitted drag springs back without changing the AVPlayer item or pausing playback.
 - A committed swipe snapshots the outgoing frame, stages the same single PlayerLayerSurface in the incoming slot, and calls playEpisode immediately in parallel with the remaining slide. The old 110 ms pre-transition sleep is removed. Quick flicks use 100–140 ms projected-momentum timing; slower drags use 160–220 ms.
@@ -15,7 +21,7 @@
 - Incoming-cover release is gated by exact target episode ID and isLoading=false. Because AVPlayerLayer.isReadyForDisplay may not produce a fresh KVO edge after same-layer item replacement on iOS 15/16, playing state plus a 600 ms ready-item fallback prevents a permanently stuck cover.
 - Static guards and Core tests cover the three-episode preview window, gesture-coupled transition, boundary resistance and incoming-cover lifecycle. Physical iOS 15.6 / 16.1 verification remains required before a formal release.
 
-## Current release — v1.0.36 / Build 36
+## Historical baseline — v1.0.36 / Build 36
 
 - Current release/build identity: v1.0.36 / Build 36; minimum iOS 15.0.
 - Discover, Ranking and New Releases use a regular outer VStack with a LazyVGrid for posters; do not reintroduce an outer LazyVStack around those grids.
