@@ -595,3 +595,31 @@ grep -Fq 'withFile(soft: true)' BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoad
   echo "StreamLoader.preload must use soft file probing to avoid poisoning playback."
   exit 1
 }
+
+
+# Guard iOS 15 high-rate playback against permanent snapshot-output and speculative
+# decoder overhead introduced by gesture-coupled episode paging.
+python3 - <<'PY'
+from pathlib import Path
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+load = manager[manager.index("private func loadEpisode("):manager.index("private func waitUntilReadyToPlay(")]
+preview = manager[manager.index("private func updatePreviewExtractionForSpeed()"):manager.index("private func extractFirstFramePreview(")]
+extract = manager[manager.index("private func extractFirstFramePreview("):manager.index("private func cancelPreviewGenerationWork(")]
+
+assert "kCVPixelFormatType_32BGRA" not in manager, "Do not request BGRA frames from the live playback output."
+assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" in manager, "Swipe snapshots must use bi-planar YUV."
+assert "item.add(videoOutput)" not in load, "Normal item setup must not attach a permanent snapshot output."
+assert "public func beginVideoFrameCapture()" in manager
+assert "public func endVideoFrameCapture()" in manager
+assert "endVideoFrameCapture()" in load, "Old output must be detached before item replacement."
+assert "player.beginVideoFrameCapture()" in screen, "Only vertical gesture intent should attach snapshot output."
+assert "player.endVideoFrameCapture()" in screen, "Snapshot output must be detached when the gesture ends."
+assert "if speed > 2.0" in preview and "cancelAllCGImageGeneration()" in preview
+assert "speed <= 2.0" in extract, "Neighbor frame extraction must be blocked above 2x."
+assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames."
+assert "player.avPlayer.rate" in screen, "Diagnostics must expose the actual AVPlayer rate."
+assert "reasonForWaitingToPlay" in screen, "Diagnostics must expose the AVPlayer wait reason."
+print("iOS 15 high-rate playback regression checks passed.")
+PY

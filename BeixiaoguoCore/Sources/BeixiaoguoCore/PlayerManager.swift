@@ -90,6 +90,7 @@ public final class PlayerManager: ObservableObject {
     private var prefetchedStreamURLs: [Int: String] = [:]
     private var prefetchedAssets: [Int: AVURLAsset] = [:]
     private var currentVideoOutput: AVPlayerItemVideoOutput?
+    private weak var currentVideoOutputItem: AVPlayerItem?
     private var prefetchedPreviews: [Int: CGImage] = [:]
     private var previewGenerators: [Int: AVAssetImageGenerator] = [:]
     private var warmedPreviewAssets: [Int: AVURLAsset] = [:]
@@ -189,11 +190,35 @@ public final class PlayerManager: ObservableObject {
         Task { await loadEpisode(at: index, resumeAt: resume) }
     }
 
+    /// Attach a decoder-native YUV output only after the user starts a vertical swipe.
+    /// Normal playback therefore keeps the AVPlayerLayer path free of snapshot consumers.
+    public func beginVideoFrameCapture() {
+        guard currentVideoOutput == nil, let item = avPlayer.currentItem else { return }
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        ])
+        item.add(output)
+        currentVideoOutput = output
+        currentVideoOutputItem = item
+    }
+
+    /// Remove the temporary output immediately after snapshot capture or gesture cancellation.
+    public func endVideoFrameCapture() {
+        guard let output = currentVideoOutput else {
+            currentVideoOutputItem = nil
+            return
+        }
+        currentVideoOutputItem?.remove(output)
+        currentVideoOutput = nil
+        currentVideoOutputItem = nil
+    }
+
     /// Capture the currently displayed frame for the outgoing transition slot.
     /// Reduce the pixel buffer before CGImage creation to cap transient memory.
     public func captureCurrentVideoFrame() -> CGImage? {
         guard let output = currentVideoOutput,
-              let item = avPlayer.currentItem else {
+              let item = avPlayer.currentItem,
+              currentVideoOutputItem === item else {
             return currentEpisodePreview
         }
         let itemTime = avPlayer.currentTime()
@@ -318,6 +343,7 @@ public final class PlayerManager: ObservableObject {
         if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {
             avPlayer.rate = rate
         }
+        updatePreviewExtractionForSpeed()
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -402,7 +428,7 @@ public final class PlayerManager: ObservableObject {
         activeLoader?.cancelPreload()
         danmakuTask?.cancel()
         releaseAllPrefetches(clearActive: true)
-        currentVideoOutput = nil
+        endVideoFrameCapture()
         previousEpisodePreview = nil
         currentEpisodePreview = nil
         nextEpisodePreview = nil
@@ -451,6 +477,7 @@ public final class PlayerManager: ObservableObject {
         generation += 1
         let requestGeneration = generation
         cancelPreviewGenerationWork()
+        endVideoFrameCapture()
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
         avPlayer.pause()
@@ -534,12 +561,9 @@ public final class PlayerManager: ObservableObject {
                 item = AVPlayerItem(asset: asset)
             }
 
-            // The single AVPlayerItemVideoOutput follows the one live AVPlayerItem.
-            let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-            ])
-            item.add(videoOutput)
-            currentVideoOutput = videoOutput
+            // Snapshot output is attached lazily only while a vertical swipe is active.
+            currentVideoOutput = nil
+            currentVideoOutputItem = nil
 
             clearObservers()
 
@@ -1128,7 +1152,7 @@ public final class PlayerManager: ObservableObject {
                       abs(index - self.currentIndex) <= 1 else { return }
                 self.warmedPreviewAssets[index] = asset
                 if self.previewExtractionAllowedGeneration == requestGeneration {
-                    self.extractFirstFramePreview(for: index, asset: asset, generation: requestGeneration)
+                    self.updatePreviewExtractionForSpeed()
                 }
             }
         }
@@ -1137,19 +1161,34 @@ public final class PlayerManager: ObservableObject {
     private func allowPreviewExtraction(for requestGeneration: Int) {
         guard requestGeneration == generation else { return }
         previewExtractionAllowedGeneration = requestGeneration
+        updatePreviewExtractionForSpeed()
+    }
+
+    /// Defer speculative video decoding while the main player runs above 2x.
+    /// Keep warmed assets; frame extraction resumes when the selected speed drops to <= 2x.
+    private func updatePreviewExtractionForSpeed() {
+        if speed > 2.0 {
+            for generator in previewGenerators.values {
+                generator.cancelAllCGImageGeneration()
+            }
+            previewGenerators.removeAll()
+            return
+        }
+        guard previewExtractionAllowedGeneration == generation else { return }
         let indices = Self.episodePreviewWindowIndices(
             currentIndex: currentIndex,
             episodeCount: episodeList.count
         )
         for index in indices {
             if let asset = warmedPreviewAssets[index] {
-                extractFirstFramePreview(for: index, asset: asset, generation: requestGeneration)
+                extractFirstFramePreview(for: index, asset: asset, generation: generation)
             }
         }
     }
 
     private func extractFirstFramePreview(for index: Int, asset: AVURLAsset, generation requestGeneration: Int) {
         guard requestGeneration == generation,
+              speed <= 2.0,
               episodeList.indices.contains(index),
               abs(index - currentIndex) <= 1,
               prefetchedPreviews[index] == nil,

@@ -185,6 +185,7 @@ struct PlayerScreen: View {
         .onDisappear {
             autoHideTask?.cancel()
             holdSpeedTask?.cancel()
+            player.endVideoFrameCapture()
             holdSpeedTask = nil
             if player.doubleSpeedState == .held {
                 player.endHold(direction: .none)
@@ -1614,17 +1615,21 @@ struct PlayerScreen: View {
             return "暂停"
         }()
         let latestAccess = item?.accessLog()?.events.last
+        let waitingReason = player.avPlayer.reasonForWaitingToPlay.map {
+            String(describing: $0)
+        } ?? "无"
 
         return VStack(alignment: .leading, spacing: 4) {
             Text("播放诊断信息")
                 .font(.system(size: 11, weight: .bold))
-            Text("状态：\(state)　倍速：\(playbackRateText(player.speed))")
+            Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.avPlayer.rate))")
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
             Text(String(format: "缓冲余量：%.1f 秒", bufferAhead))
             if let latestAccess {
                 Text(String(format: "观测码率：%.0f kb/s", latestAccess.observedBitrate / 1000))
                 Text("卡顿次数：\(latestAccess.numberOfStalls)")
+                Text("丢帧累计：\(latestAccess.numberOfDroppedVideoFrames)")
             } else {
                 Text("网络统计：等待 AVPlayer 访问日志")
             }
@@ -1638,6 +1643,7 @@ struct PlayerScreen: View {
             Text(String(format: "RAM 缓存：%.1f MiB（上限 %d MiB）", totalMiB, player.effectiveRamBudgetMiB))
             Text("缓存窗口：已看[\(retainedText)] · 后续[\(upcomingText)]")
             Text("预热状态：\(player.prewarmStatus)")
+            Text("等待原因：\(waitingReason)")
             Text("播放对象：AVPlayerLayer / AVPlayer")
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1752,6 +1758,7 @@ struct PlayerScreen: View {
         if gestureMode == .undecided && distance > 12, let start = gestureStartPoint {
             if abs(dy) > abs(dx) {
                 gestureMode = .vertical
+                player.beginVideoFrameCapture()
             } else if start.y < size.height / 2 {
                 gestureMode = .brightness
             } else {
@@ -1891,6 +1898,10 @@ struct PlayerScreen: View {
             }
         }
 
+        if mode == .vertical {
+            // moveEpisode() captures the outgoing frame synchronously before returning.
+            player.endVideoFrameCapture()
+        }
         gestureStartPoint = nil
         gestureMode = .idle
         holdSwipeDirection = .none

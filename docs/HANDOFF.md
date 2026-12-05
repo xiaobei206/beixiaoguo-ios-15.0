@@ -1,4 +1,14 @@
-## Current release — v1.0.37 / Build 37
+## Current release candidate — v1.0.38 / Build 38
+
+- Focus: high-rate playback regression reported on iPhone 13 Pro Max running iOS 15.6 after v1.0.37 gesture-coupled paging; the same iPhone model on iOS 16.1 plays normally.
+- v1.0.36 already used playImmediately(atRate:) in its iOS 15 branch; this is not a new v1.0.37 regression variable and the resume path is intentionally unchanged here.
+- The live AVPlayerItem no longer permanently owns an AVPlayerItemVideoOutput. Attach a bi-planar YUV (NV12) output only after vertical gesture intent is recognized; remove it immediately after synchronous outgoing-frame capture, cancelled swipe, dismissal, or before replacing an item.
+- Cancel/defer speculative AVAssetImageGenerator work while selected speed is above 2×. Keep warmed assets and resume frame generation when speed returns to 2× or below.
+- Diagnostics show selected and actual AVPlayer rates, access-log dropped video frames, buffer-ahead time, stalls and AVPlayer waiting reason.
+- Do not set spectral as a generic high-rate workaround: Apple documents iOS 15+ default timeDomain as supporting 1/32×–32× with lower computational cost. Device-level high-rate behavior still needs physical iOS 15.6 validation.
+- CI must pass Core tests, iOS 15 static checks, simulator Release build, device Archive, SideStore IPA packaging and artifact upload. The physical iOS 15.6 3×/4×/5× playback result is the acceptance criterion.
+
+## Historical release — v1.0.37 / Build 37
 
 - Current release/build identity: v1.0.37 / Build 37; minimum iOS 15.0.
 - GitHub Actions Run #190 on commit 0f58102 passed the iOS 15 static gate, SDK checksum resolution, deterministic Core tests, real anonymous SDK smoke test, simulator Release build, device Archive, SideStore IPA packaging and artifact upload.
