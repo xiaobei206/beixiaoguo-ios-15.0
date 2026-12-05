@@ -780,3 +780,17 @@ print("OS-specific high-rate playback and diagnostic regression checks passed.")
 PY
 
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
+
+# Danmaku is driven by the engine-neutral media clock, never by AVPlayerItem's synchronized layer.
+grep -Fq 'PlaybackMediaClock' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku overlay must consume the shared PlaybackMediaClock."
+  exit 1
+}
+grep -Fq 'RenderSynchronizerMediaClock' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackMediaClock.swift || {
+  echo "Sample Buffer engine must expose its synchronizer as PlaybackMediaClock."
+  exit 1
+}
+if grep -Fq 'AVSynchronizedLayer(playerItem:' Beixiaoguo/Views/PlayerScreen.swift; then
+  echo "DanmakuDrawingView must not bind its timeline to AVPlayerItem."
+  exit 1
+fi

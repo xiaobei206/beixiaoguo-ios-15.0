@@ -1,3 +1,11 @@
+## Engine-neutral danmaku media clock — 2026-12-05
+
+- Added `PlaybackMediaClock` with two adapters: AVPlayer fallback reads `AVPlayer.currentTime()/rate`; custom output reads the exact `CMTimebase` owned by `AVSampleBufferRenderSynchronizer`.
+- PlayerManager exposes a stable AVPlayer adapter as the active clock until a custom engine is registered. Sample Buffer clock exposes the synchronizer adapter for later engine activation.
+- Replaced the danmaku overlay's `AVSynchronizedLayer(playerItem:)`, KVO/current-item binding and AVPlayer periodic observer with a weak-target CADisplayLink that reads the shared media clock each display tick. Position and opacity are calculated from media time, so pause/rate/seek are driven by whichever engine supplies the clock.
+- Added adapter tests for paused AVPlayer and RenderSynchronizer states. Static guard rejects AVSynchronizedLayer in PlayerScreen.
+- This refactor does not activate a custom engine. Until it is registered, the overlay adapter still reads AVPlayer.
+
 ## PiP API ownership correction — 2026-12-05
 
 - Run #209 (commit `7e7df9b312ba6f0d32ddc0fdb0455845d92eddba`) passed the iOS 15 static guard and SDK dependency validation, then failed Swift compilation: `invalidatePlaybackState()` is an `AVPictureInPictureController` method, not a `ContentSource` method. `SampleBufferPiPSession` now calls `controller.invalidatePlaybackState()`, and the static guard checks the correct owner.

@@ -12,6 +12,7 @@ public enum SampleBufferPlaybackError: Error, Equatable {
 public final class SampleBufferPlaybackClock {
     public let synchronizer: AVSampleBufferRenderSynchronizer
     public let audioRenderer: AVSampleBufferAudioRenderer
+    public lazy var mediaClock = RenderSynchronizerMediaClock(synchronizer: synchronizer)
 
     public init(audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain) {
         synchronizer = AVSampleBufferRenderSynchronizer()

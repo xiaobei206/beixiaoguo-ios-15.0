@@ -2733,7 +2733,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
     func makeUIView(context: Context) -> DanmakuDrawingView {
         let view = DanmakuDrawingView()
-        view.update(player: player.avPlayer,
+        view.update(clock: player.playbackMediaClock,
                     comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
                     generation: player.danmakuGeneration, revision: player.danmakuRevision,
                     enabled: player.showDanmaku)
@@ -2741,7 +2741,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
     }
 
     func updateUIView(_ view: DanmakuDrawingView, context: Context) {
-        view.update(player: player.avPlayer,
+        view.update(clock: player.playbackMediaClock,
                     comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
                     generation: player.danmakuGeneration, revision: player.danmakuRevision,
                     enabled: player.showDanmaku)
@@ -2752,7 +2752,17 @@ private struct DanmakuOverlay: UIViewRepresentable {
     }
 }
 
-/// Core Animation moves text layers; AVSynchronizedLayer ties each flight to video media time.
+private final class DanmakuDisplayLinkProxy: NSObject {
+    weak var target: DanmakuDrawingView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        target?.displayLinkDidFire(link)
+    }
+}
+
+/// Danmaku reads the active engine's PlaybackMediaClock directly. It does not
+/// create AVSynchronizedLayer or observe AVPlayerItem, so the same scheduler is
+/// valid when playback switches between AVPlayer and Sample Buffer engines.
 private final class DanmakuDrawingView: UIView {
     private struct Flight {
         let id: Int
@@ -2763,12 +2773,10 @@ private final class DanmakuDrawingView: UIView {
         let duration: Double
     }
 
-    private weak var sourcePlayer: AVPlayer?
-    private weak var sourceItem: AVPlayerItem?
-    private var itemObservation: NSKeyValueObservation?
-    private var timeObserver: Any?
-    private var timeJumpObserver: NSObjectProtocol?
-    private var synchronizedLayer: AVSynchronizedLayer?
+    private weak var sourceClock: PlaybackMediaClock?
+    private var displayLink: CADisplayLink?
+    private var displayLinkProxy: DanmakuDisplayLinkProxy?
+    private var lastMediaTime: Double?
 
     private var enabled = true
     private var sourceGeneration = -1
@@ -2776,7 +2784,7 @@ private final class DanmakuDrawingView: UIView {
     private var sourceComments: [DanmakuRenderItem] = []
     private var scheduledFlights: [Flight] = []
     private var nextFlightIndex = 0
-    private var activeLayers: [Int: (layer: CATextLayer, exitTime: Double)] = [:]
+    private var activeLayers: [Int: (layer: CATextLayer, flight: Flight)] = [:]
     private var laneAvailable = [Double](repeating: 0, count: 4)
     private var lastBoundsSize = CGSize.zero
 
@@ -2797,23 +2805,24 @@ private final class DanmakuDrawingView: UIView {
     }
 
     deinit {
-        detachItem()
-        itemObservation?.invalidate()
+        stop()
     }
 
-    func update(player: AVPlayer, comments: [DanmakuRenderItem], generation: Int, revision: Int, enabled: Bool) {
-        if sourcePlayer !== player {
-            detachItem()
-            itemObservation?.invalidate()
-            sourcePlayer = player
-            itemObservation = player.observe(\.currentItem, options: [.initial, .new]) { [weak self, weak player] _, _ in
-                DispatchQueue.main.async {
-                    guard let self = self, let player = player else { return }
-                    self.bind(to: player.currentItem)
-                }
-            }
+    func update(
+        clock: PlaybackMediaClock,
+        comments: [DanmakuRenderItem],
+        generation: Int,
+        revision: Int,
+        enabled: Bool
+    ) {
+        if sourceClock !== clock {
+            stopDisplayLink()
+            sourceClock = clock
+            lastMediaTime = nil
+            startDisplayLink()
         }
 
+        let currentTime = currentMediaSeconds
         let wasEnabled = self.enabled
         self.enabled = enabled
         isHidden = !enabled
@@ -2835,30 +2844,29 @@ private final class DanmakuDrawingView: UIView {
             sourceComments = comments
             if bounds.width > 1 {
                 if generationChanged || oldCount > comments.count {
-                    rebuildSchedule(at: player.currentTime().seconds)
+                    rebuildSchedule(at: currentTime)
                 } else if comments.count > oldCount {
                     appendSchedule(Array(comments.enumerated()).dropFirst(oldCount).map {
                         (offset: $0.offset, element: $0.element)
                     })
-                    repositionCursor(at: player.currentTime().seconds)
-                    advance(to: player.currentTime().seconds)
+                    repositionCursor(at: currentTime)
+                    advance(to: currentTime)
                 }
             }
         }
 
-        if sourceItem !== player.currentItem { bind(to: player.currentItem) }
         if enabled && !wasEnabled {
-            rebuildSchedule(at: player.currentTime().seconds)
+            rebuildSchedule(at: currentTime)
         } else if !enabled && wasEnabled {
             removeActiveLayers()
         }
     }
 
     func stop() {
-        itemObservation?.invalidate()
-        itemObservation = nil
-        detachItem()
-        sourcePlayer = nil
+        stopDisplayLink()
+        sourceClock = nil
+        lastMediaTime = nil
+        removeActiveLayers()
     }
 
     override func layoutSubviews() {
@@ -2866,45 +2874,41 @@ private final class DanmakuDrawingView: UIView {
         guard abs(bounds.width - lastBoundsSize.width) > 1 ||
               abs(bounds.height - lastBoundsSize.height) > 1 else { return }
         lastBoundsSize = bounds.size
-        synchronizedLayer?.frame = bounds
-        if sourceItem != nil { rebuildSchedule(at: sourcePlayer?.currentTime().seconds ?? 0) }
+        if sourceClock != nil { rebuildSchedule(at: currentMediaSeconds) }
     }
 
-    private func bind(to item: AVPlayerItem?) {
-        guard sourceItem !== item else { return }
-        detachItem()
-        sourceItem = item
-        guard let item = item, let player = sourcePlayer else { return }
+    private var currentMediaSeconds: Double {
+        let seconds = sourceClock?.currentTime.seconds ?? .nan
+        return seconds.isFinite && seconds >= 0 ? seconds : 0
+    }
 
-        let syncLayer = AVSynchronizedLayer(playerItem: item)
-        syncLayer.frame = bounds
-        syncLayer.masksToBounds = true
-        layer.addSublayer(syncLayer)
-        synchronizedLayer = syncLayer
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let proxy = DanmakuDisplayLinkProxy()
+        proxy.target = self
+        let link = CADisplayLink(target: proxy, selector: #selector(DanmakuDisplayLinkProxy.tick(_:)))
+        link.preferredFramesPerSecond = 60
+        link.add(to: .main, forMode: .common)
+        displayLinkProxy = proxy
+        displayLink = link
+    }
 
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in self?.advance(to: time.seconds) }
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy?.target = nil
+        displayLinkProxy = nil
+    }
 
-        timeJumpObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemTimeJumped, object: item, queue: .main
-        ) { [weak self, weak player] _ in
-            guard let self = self else { return }
-            self.rebuildSchedule(at: player?.currentTime().seconds ?? 0)
+    @objc fileprivate func displayLinkDidFire(_ link: CADisplayLink) {
+        guard enabled, sourceClock != nil else { return }
+        let mediaTime = currentMediaSeconds
+        if let previous = lastMediaTime, mediaTime < previous - 0.05 {
+            rebuildSchedule(at: mediaTime)
+        } else {
+            advance(to: mediaTime)
         }
-
-        rebuildSchedule(at: player.currentTime().seconds)
-    }
-
-    private func detachItem() {
-        if let observer = timeObserver, let player = sourcePlayer { player.removeTimeObserver(observer) }
-        timeObserver = nil
-        if let observer = timeJumpObserver { NotificationCenter.default.removeObserver(observer) }
-        timeJumpObserver = nil
-        synchronizedLayer?.removeFromSuperlayer()
-        synchronizedLayer = nil
-        sourceItem = nil
-        removeActiveLayers()
+        lastMediaTime = mediaTime
     }
 
     private func removeActiveLayers() {
@@ -2944,15 +2948,23 @@ private final class DanmakuDrawingView: UIView {
             let desired = max(0, entry.element.offsetMs / 1000)
             var lane = 0
             for candidate in 1..<laneAvailable.count {
-                if max(laneAvailable[candidate], desired) < max(laneAvailable[lane], desired) { lane = candidate }
+                if max(laneAvailable[candidate], desired) < max(laneAvailable[lane], desired) {
+                    lane = candidate
+                }
             }
             let entered = max(desired, laneAvailable[lane])
             guard entered - desired <= 1.5 else { continue }
 
             let duration = crossingSeconds * (1 + Double(textWidth / screenWidth))
             laneAvailable[lane] = entered + crossingSeconds * Double(textWidth + laneGap) / Double(screenWidth)
-            scheduledFlights.append(Flight(id: entry.offset, text: text, enteredAt: entered,
-                                           lane: lane, width: textWidth, duration: duration))
+            scheduledFlights.append(Flight(
+                id: entry.offset,
+                text: text,
+                enteredAt: entered,
+                lane: lane,
+                width: textWidth,
+                duration: duration
+            ))
         }
         sortSchedule()
     }
@@ -2976,37 +2988,33 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private func advance(to mediaTime: Double) {
-        guard enabled, synchronizedLayer != nil, bounds.width > 1,
+        guard enabled, sourceClock != nil, bounds.width > 1,
               mediaTime.isFinite, mediaTime >= 0 else { return }
 
-        let expired = activeLayers.compactMap { id, value in value.exitTime <= mediaTime ? id : nil }
+        let expired = activeLayers.compactMap { id, value in
+            value.flight.enteredAt + value.flight.duration <= mediaTime ? id : nil
+        }
         for id in expired {
-            activeLayers[id]?.layer.removeAllAnimations()
             activeLayers[id]?.layer.removeFromSuperlayer()
             activeLayers.removeValue(forKey: id)
         }
 
         while nextFlightIndex < scheduledFlights.count {
             let flight = scheduledFlights[nextFlightIndex]
-            guard flight.enteredAt <= mediaTime + 0.20 else { break }
+            guard flight.enteredAt <= mediaTime + 0.03 else { break }
             nextFlightIndex += 1
             guard flight.enteredAt + flight.duration > mediaTime,
                   activeLayers[flight.id] == nil else { continue }
-            if let syncLayer = synchronizedLayer { addLayer(for: flight, to: syncLayer) }
+            addLayer(for: flight, at: mediaTime)
+        }
+
+        for entry in activeLayers.values {
+            update(entry.layer, for: entry.flight, at: mediaTime)
         }
     }
 
-    private func addLayer(for flight: Flight, to syncLayer: AVSynchronizedLayer) {
-        let screenWidth = bounds.width
+    private func addLayer(for flight: Flight, at mediaTime: Double) {
         let textHeight = font.lineHeight + 6
-        let laneHeight = font.lineHeight + 8
-        let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
-        let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
-        // The parent places portrait comments outside the video; this ratio keeps both modes in the upper band.
-        let danmakuStartRatio: CGFloat = 0.12
-        let laneStartY = min(maxStartY, max(10, bounds.height * danmakuStartRatio))
-        let y = laneStartY + CGFloat(flight.lane) * laneHeight
-
         let textLayer = CATextLayer()
         textLayer.string = flight.text
         textLayer.font = font
@@ -3020,29 +3028,31 @@ private final class DanmakuDrawingView: UIView {
         textLayer.shadowRadius = 1.2
         textLayer.shadowOffset = CGSize(width: 0.5, height: 0.8)
         textLayer.bounds = CGRect(x: 0, y: 0, width: flight.width + 2, height: textHeight)
-        textLayer.position = CGPoint(x: screenWidth + flight.width / 2, y: y + textHeight / 2)
-        syncLayer.addSublayer(textLayer)
+        layer.addSublayer(textLayer)
+        activeLayers[flight.id] = (textLayer, flight)
+        update(textLayer, for: flight, at: mediaTime)
+    }
 
-        let fadeInFraction = Double(screenWidth * 0.10 / (screenWidth + flight.width))
-        let fadeOutFraction = Double(screenWidth * 0.16 / (screenWidth + flight.width))
-        let move = CABasicAnimation(keyPath: "position.x")
-        move.fromValue = screenWidth + flight.width / 2
-        move.toValue = -flight.width / 2
-        move.timingFunction = CAMediaTimingFunction(name: .linear)
+    private func update(_ textLayer: CATextLayer, for flight: Flight, at mediaTime: Double) {
+        let elapsed = mediaTime - flight.enteredAt
+        let progress = min(1, max(0, elapsed / flight.duration))
+        let screenWidth = bounds.width
+        let textHeight = font.lineHeight + 6
+        let laneHeight = font.lineHeight + 8
+        let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
+        let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
+        let laneStartY = min(maxStartY, max(10, bounds.height * 0.12))
+        let y = laneStartY + CGFloat(flight.lane) * laneHeight
 
-        let opacity = CAKeyframeAnimation(keyPath: "opacity")
-        opacity.values = [0, 1, 1, 0]
-        opacity.keyTimes = [0, NSNumber(value: fadeInFraction), NSNumber(value: 1 - fadeOutFraction), 1]
+        let x = screenWidth + flight.width / 2 - (screenWidth + flight.width) * CGFloat(progress)
+        textLayer.position = CGPoint(x: x, y: y + textHeight / 2)
 
-        let group = CAAnimationGroup()
-        group.animations = [move, opacity]
-        group.duration = flight.duration
-        group.beginTime = AVCoreAnimationBeginTimeAtZero + flight.enteredAt
-        group.timingFunction = CAMediaTimingFunction(name: .linear)
-        group.fillMode = .both
-        group.isRemovedOnCompletion = false
-        textLayer.add(group, forKey: "danmaku.flight")
-        activeLayers[flight.id] = (textLayer, flight.enteredAt + flight.duration)
+        let totalTravelWidth = max(1, screenWidth + flight.width)
+        let fadeInFraction = max(0.001, Double(screenWidth * 0.10 / totalTravelWidth))
+        let fadeOutFraction = max(0.001, Double(screenWidth * 0.16 / totalTravelWidth))
+        let fadeIn = min(1, progress / fadeInFraction)
+        let fadeOut = min(1, (1 - progress) / fadeOutFraction)
+        textLayer.opacity = Float(max(0, min(fadeIn, fadeOut)))
     }
 }
 

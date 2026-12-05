@@ -94,6 +94,9 @@ public final class PlayerManager: ObservableObject {
     private var holdStartedFromLock = false
 
     public let avPlayer = AVPlayer()
+    private lazy var avPlayerMediaClock = AVPlayerMediaClock(player: avPlayer)
+    /// Shared engine-independent clock used by synchronized overlays.
+    public var playbackMediaClock: PlaybackMediaClock { avPlayerMediaClock }
     public var onProgress: ((ProgressSnapshot) -> Void)?
     public var onDiagnostic: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }

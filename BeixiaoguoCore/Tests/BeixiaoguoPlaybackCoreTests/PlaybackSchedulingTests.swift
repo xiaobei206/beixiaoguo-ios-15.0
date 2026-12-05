@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import XCTest
 @testable import BeixiaoguoPlaybackCore
@@ -136,4 +137,19 @@ final class PlaybackSchedulingTests: XCTestCase {
             PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .customEngineUnavailable)
         )
     }
+
+    func testAVPlayerAdapterProvidesSharedPlaybackClockState() {
+        let player = AVPlayer()
+        let clock = AVPlayerMediaClock(player: player)
+        XCTAssertTrue(clock.isPaused)
+        XCTAssertEqual(clock.rate, 0)
+    }
+
+    func testSampleBufferSynchronizerAdapterStartsPaused() {
+        let synchronizer = AVSampleBufferRenderSynchronizer()
+        let clock = RenderSynchronizerMediaClock(synchronizer: synchronizer)
+        XCTAssertTrue(clock.isPaused)
+        XCTAssertEqual(clock.rate, 0)
+    }
+
 }
