@@ -41,9 +41,12 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var danmakuRevision = 0
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
     @Published public private(set) var prewarmStatus = "待命"
+    @Published public private(set) var retainedEpisodes: [Int] = []
     @Published public private(set) var prewarmEpisodes: [Int] = []
     @Published public private(set) var prewarmedBytes: Int64 = 0
+    @Published public private(set) var effectiveRamBudgetMiB: Int = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: 192)
     @Published public private(set) var activeCacheProgress: StreamCacheProgress?
+    @Published public private(set) var retainedCacheProgress: [Int: StreamCacheProgress] = [:]
     @Published public private(set) var prewarmCacheProgress: [Int: StreamCacheProgress] = [:]
     /// Effective playback rate; during temporary/locked hold this is 2x.
     /// baseSpeed independently retains the user's normal speed-menu selection.
@@ -61,6 +64,9 @@ public final class PlayerManager: ObservableObject {
     private var currentSeries: Series?
     private var episodeList: [Episode] = []
     private var activeLoader: StreamLoader?
+    private var currentPlaybackResult: PlaybackResult?
+    private var currentStreamURL: String?
+    private var currentAsset: AVURLAsset?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
@@ -75,11 +81,13 @@ public final class PlayerManager: ObservableObject {
     private var prefetchLoaders: [Int: StreamLoader] = [:]
     private var prefetchedResults: [Int: PlaybackResult] = [:]
     private var prefetchedStreamURLs: [Int: String] = [:]
+    private var prefetchedAssets: [Int: AVURLAsset] = [:]
     private var labConfig = PlaybackLabConfig.preset(.balanced)
     private var lastProgressWriteSecond: Double = -Double.infinity
 
     init(client: OpenhongguoClient?) {
         self.client = client
+        effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
         avPlayer.automaticallyWaitsToMinimizeStalling = true
         avPlayer.allowsExternalPlayback = true
 #if os(iOS)
@@ -114,12 +122,21 @@ public final class PlayerManager: ObservableObject {
             onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
             return
         }
-        // Save the previous session before replacing the series context, or the
-        // previous episode can be recorded under the newly selected series ID.
         if currentEpisode != nil { saveProgress() }
         avPlayer.pause()
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
+
+        if currentSeries?.id != series.id {
+            releaseAllPrefetches(clearActive: true)
+            currentAsset?.cancelLoading()
+            currentAsset = nil
+            activeLoader?.invalidate()
+            activeLoader = nil
+            currentPlaybackResult = nil
+            currentStreamURL = nil
+        }
+
         let safeResumeAt = max(0, resumeAt.isFinite ? resumeAt : 0)
         currentSeries = series
         episodeList = episodes
@@ -162,6 +179,7 @@ public final class PlayerManager: ObservableObject {
     public func changeQuality(to definition: String) {
         guard currentDefinition != definition, currentSeries != nil else { return }
         preferredQuality = definition
+        releaseAllPrefetches(clearActive: false)
         Task { await loadEpisode(at: currentIndex, resumeAt: position) }
     }
 
@@ -252,23 +270,26 @@ public final class PlayerManager: ObservableObject {
 
     public func applyPlaybackLab(_ config: PlaybackLabConfig) {
         labConfig = config.normalized()
+        effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
         refreshPrewarmSettings()
     }
 
     public func refreshPrewarmSettings() {
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
-        for loader in prefetchLoaders.values { loader.cancelPreload() }
 
         // Resource preparation and body caching are independent:
-        // keep the current loader when only upcoming-resource prewarm is disabled.
+        // keep the active episode and retained previous window intact unless disabled.
         if !labConfig.prewarmEnabled {
-            releasePrefetches()
+            releaseUpcomingPrefetches()
         }
+        pruneStandbyCachesForWindow()
+
         if !labConfig.mediaPrefetchEnabled {
             activeLoader?.releasePreload()
             for loader in prefetchLoaders.values { loader.releasePreload() }
             activeCacheProgress = nil
+            retainedCacheProgress = [:]
             prewarmCacheProgress = [:]
             refreshPrewarmedByteCount()
         }
@@ -287,7 +308,7 @@ public final class PlayerManager: ObservableObject {
     public func handleMemoryWarning() {
         onDiagnostic?("iOS 内存警告：取消预热并释放非当前集缓存")
         cancelPrewarmTask()
-        releasePrefetches()
+        releaseAllPrefetches(clearActive: true)
         activeLoader?.releasePreload()
         prewarmStatus = "系统内存紧张，已释放预热缓存"
     }
@@ -313,12 +334,16 @@ public final class PlayerManager: ObservableObject {
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
         danmakuTask?.cancel()
-        releasePrefetches()
+        releaseAllPrefetches(clearActive: true)
         clearObservers()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        currentAsset?.cancelLoading()
+        currentAsset = nil
         activeLoader?.invalidate()
         activeLoader = nil
+        currentPlaybackResult = nil
+        currentStreamURL = nil
         isPresented = false
         isLoading = false
         isPlaying = false
@@ -337,6 +362,9 @@ public final class PlayerManager: ObservableObject {
         duration = 0
         prewarmStatus = "待命"
         activeCacheProgress = nil
+        retainedEpisodes = []
+        retainedCacheProgress = [:]
+        prewarmEpisodes = []
         prewarmCacheProgress = [:]
         prewarmedBytes = 0
     }
@@ -355,8 +383,15 @@ public final class PlayerManager: ObservableObject {
         activeLoader?.cancelPreload()
         avPlayer.pause()
         isPlaying = false
-        activeCacheProgress = nil
-        currentStreamIsHLS = nil
+
+        let outgoingIndex = currentIndex
+        let outgoingEpisode = currentEpisode
+        let outgoingActiveProgress = activeCacheProgress
+        let outgoingLoader = activeLoader
+        let outgoingResult = currentPlaybackResult
+        let outgoingStreamURL = currentStreamURL
+        let outgoingAsset = currentAsset
+
         isLoading = true
         errorMessage = nil
         completionMessage = nil
@@ -387,6 +422,7 @@ public final class PlayerManager: ObservableObject {
 
             let item: AVPlayerItem
             var newLoader: StreamLoader?
+            var newAsset: AVURLAsset?
             if stream.hls {
                 guard !result.playback.protected && !stream.protected else {
                     throw AppError("该 HLS 流带有额外内容保护，当前播放器无法安全处理")
@@ -409,27 +445,70 @@ public final class PlayerManager: ObservableObject {
                     sources.append(backup)
                 }
 
-                if let cached = prefetchLoaders[index], prefetchedStreamURLs[index] == stream.url {
+                if let cached = prefetchLoaders.removeValue(forKey: index),
+                   prefetchedStreamURLs[index] == stream.url {
+                    prefetchedStreamURLs[index] = nil
                     newLoader = cached
-                    prefetchLoaders[index] = nil
-                    prefetchedStreamURLs[index] = nil
+                    newAsset = prefetchedAssets.removeValue(forKey: index)
                 } else {
-                    prefetchLoaders[index]?.invalidate()
-                    prefetchLoaders[index] = nil
+                    prefetchLoaders.removeValue(forKey: index)?.invalidate()
                     prefetchedStreamURLs[index] = nil
+                    prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
                     newLoader = StreamLoader(sources: sources, key: key)
                 }
                 guard let loader = newLoader else { throw AppError("无法创建媒体加载器") }
-                item = AVPlayerItem(asset: loader.makeAsset())
+                let asset = newAsset ?? loader.makeAsset()
+                newAsset = asset
+                item = AVPlayerItem(asset: asset)
             }
 
-            let oldLoader = activeLoader
             clearObservers()
+
+            // Park the outgoing episode inside the sliding window instead of discarding it,
+            // so swiping back to recently watched episodes hits RAM immediately.
+            if let prevEpisode = outgoingEpisode,
+               outgoingIndex != index,
+               episodeList.indices.contains(outgoingIndex) {
+                if let prevLoader = outgoingLoader, prevLoader !== newLoader {
+                    prefetchLoaders[outgoingIndex] = prevLoader
+                }
+                if let prevResult = outgoingResult {
+                    prefetchedResults[outgoingIndex] = prevResult
+                }
+                if let prevURL = outgoingStreamURL {
+                    prefetchedStreamURLs[outgoingIndex] = prevURL
+                }
+                if let prevAsset = outgoingAsset, prevAsset !== newAsset {
+                    prefetchedAssets[outgoingIndex] = prevAsset
+                }
+                if outgoingIndex < index {
+                    if let prevProgress = outgoingActiveProgress {
+                        retainedCacheProgress[prevEpisode.number] = prevProgress
+                    }
+                    if !retainedEpisodes.contains(prevEpisode.number) {
+                        retainedEpisodes.append(prevEpisode.number)
+                    }
+                } else {
+                    if let prevProgress = outgoingActiveProgress {
+                        prewarmCacheProgress[prevEpisode.number] = prevProgress
+                    }
+                    if !prewarmEpisodes.contains(prevEpisode.number) {
+                        prewarmEpisodes.append(prevEpisode.number)
+                    }
+                }
+            } else if outgoingLoader !== newLoader {
+                outgoingAsset?.cancelLoading()
+                outgoingLoader?.invalidate()
+            }
+
             activeLoader = newLoader
+            currentAsset = newAsset
+            currentPlaybackResult = result
+            currentStreamURL = stream.url
             activeCacheProgress = prewarmCacheProgress.removeValue(forKey: episode.number)
-            refreshPrewarmedByteCount()
-            avPlayer.replaceCurrentItem(with: item)
-            oldLoader?.invalidate()
+                ?? retainedCacheProgress.removeValue(forKey: episode.number)
+            prewarmEpisodes.removeAll { $0 == episode.number }
+            retainedEpisodes.removeAll { $0 == episode.number }
 
             currentIndex = index
             currentEpisode = episode
@@ -443,6 +522,9 @@ public final class PlayerManager: ObservableObject {
             )).sorted {
                 (Int($0.filter(\.isNumber)) ?? 0) > (Int($1.filter(\.isNumber)) ?? 0)
             }
+
+            pruneStandbyCachesForWindow()
+            avPlayer.replaceCurrentItem(with: item)
 
             position = max(0, resumeAt)
             duration = 0
@@ -482,7 +564,7 @@ public final class PlayerManager: ObservableObject {
             @unknown default:
                 break
             }
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(nanoseconds: 15_000_000)
         }
         throw AppError("等待视频资源就绪超时")
     }
@@ -544,8 +626,6 @@ public final class PlayerManager: ObservableObject {
                 if player.timeControlStatus == .playing {
 #if os(iOS)
                     if #available(iOS 16.0, *) {
-                        // Only accept an actual external rate choice while normal speed
-                        // is active. KVO may be queued during a temporary/locked 2x hold.
                         let selectedRate = player.defaultRate
                         if selectedRate.isFinite, selectedRate > 0,
                            self.doubleSpeedState == .off,
@@ -569,7 +649,6 @@ public final class PlayerManager: ObservableObject {
                             player.timeControlStatus == .paused {
                     self.cancelPrewarmTask()
                     self.activeLoader?.cancelPreload()
-                    for loader in self.prefetchLoaders.values { loader.cancelPreload() }
                     self.prewarmStatus = "播放暂缓，已保留现有 RAM 缓存；恢复后继续"
                 }
             }
@@ -637,20 +716,24 @@ public final class PlayerManager: ObservableObject {
                     if !page.hasMore || page.cursor.isEmpty || page.cursor == cursor { break }
                     cursor = page.cursor
                 } catch {
+                    let nsError = error as NSError
+                    let isCancelled = (error is CancellationError)
+                        || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+                    if isCancelled { return }
                     self?.onDiagnostic?("弹幕加载失败：\(error.localizedDescription)")
                     break
                 }
             }
+            guard !Task.isCancelled else { return }
             self?.onDiagnostic?("弹幕加载完成：\(self?.danmaku.count ?? 0) 条")
         }
     }
 
     private func cancelPrewarmTask() {
-        // Invalidate the token before cancelling so an old task's defer cannot
-        // clear the handle for a newer task scheduled for the same episode.
         prewarmTaskID = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+        for loader in prefetchLoaders.values { loader.cancelPreload() }
     }
 
     private func schedulePrewarm() {
@@ -668,21 +751,10 @@ public final class PlayerManager: ObservableObject {
         let firstWanted = sourceIndex + 1
         let endWanted = min(episodeList.count, firstWanted + depth)
 
-        if resourcePrewarmEnabled {
-            for index in Array(prefetchLoaders.keys) where index < firstWanted || index >= endWanted {
-                prefetchLoaders.removeValue(forKey: index)?.invalidate()
-                prefetchedStreamURLs[index] = nil
-                prefetchedResults[index] = nil
-            }
-            let retainedNumbers = Set(episodeList.indices
-                .filter { $0 > currentIndex && $0 < endWanted }
-                .map { episodeList[$0].number })
-            prewarmEpisodes.removeAll { !retainedNumbers.contains($0) }
-            prewarmCacheProgress = prewarmCacheProgress.filter { retainedNumbers.contains($0.key) }
-        } else {
-            releasePrefetches()
+        if !resourcePrewarmEnabled {
+            releaseUpcomingPrefetches()
         }
-        refreshPrewarmedByteCount()
+        pruneStandbyCachesForWindow()
 
         let hasUpcoming = firstWanted < episodeList.count
         prewarmStatus = resourcePrewarmEnabled
@@ -692,8 +764,6 @@ public final class PlayerManager: ObservableObject {
         let runID = UUID()
         prewarmTaskID = runID
 
-        // Every run owns a token. Every exit path releases only its own handle,
-        // including when AVPlayer is still waiting for data or the task is cancelled.
         prewarmTask = Task { @MainActor in
             defer {
                 if self.prewarmTaskID == runID {
@@ -729,30 +799,14 @@ public final class PlayerManager: ObservableObject {
                   self.prewarmTaskID == runID,
                   self.avPlayer.timeControlStatus == .playing,
                   self.avPlayer.rate > 0 else { return }
-            self.onDiagnostic?("播放实验室 RAM 预取启动：预算 \(self.labConfig.ramLimitMiB) MiB，后续 \(self.labConfig.resourceDepth) 集，单集上限 \(self.labConfig.prefetchLimitMiB) MiB")
 
-            let physicalMiB = Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024))
-            let effectiveBudgetMiB = min(
-                self.labConfig.ramLimitMiB,
-                max(32, physicalMiB / 32)
+            let effectiveBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(
+                configuredMiB: self.labConfig.ramLimitMiB
             )
-            // Keep current and upcoming body allocations inside one RAM ceiling.
-            let currentTargetMiB = min(
-                effectiveBudgetMiB,
-                max(8, min(self.labConfig.prefetchLimitMiB, effectiveBudgetMiB / 2))
-            )
-            let activeCachedBytes = self.activeCacheProgress?.cachedBytes ?? 0
-            let activeCachedMiB = Int((activeCachedBytes + 1_048_575) / 1_048_576)
-            let currentReservationMiB = max(currentTargetMiB, activeCachedMiB)
-            let upcomingCount = resourcePrewarmEnabled
-                ? max(1, min(depth, max(0, self.episodeList.count - sourceIndex - 1)))
-                : 0
-            let upcomingBudgetMiB = resourcePrewarmEnabled
-                ? max(0, effectiveBudgetMiB - currentReservationMiB)
-                : 0
-            let perUpcomingMiB = upcomingCount > 0
-                ? min(self.labConfig.prefetchLimitMiB, max(0, upcomingBudgetMiB / upcomingCount))
-                : 0
+            self.effectiveRamBudgetMiB = effectiveBudgetMiB
+            let totalBudgetBytes = Int64(effectiveBudgetMiB) * 1024 * 1024
+            let perEpisodeCapBytes = Int64(self.labConfig.prefetchLimitMiB) * 1024 * 1024
+            self.onDiagnostic?("播放实验室 RAM 预取启动：有效上限 \(effectiveBudgetMiB) MiB（配置 \(self.labConfig.ramLimitMiB) MiB），已看保留 \(self.labConfig.retainedPreviousDepth) 集，后续 \(self.labConfig.resourceDepth) 集，单集上限 \(self.labConfig.prefetchLimitMiB) MiB")
 
             if resourcePrewarmEnabled {
                 guard let client = self.client else {
@@ -762,12 +816,13 @@ public final class PlayerManager: ObservableObject {
 
                 if hasUpcoming {
                     self.prewarmStatus = bodyPrefetchEnabled
-                        ? "准备后续资源与 RAM 正文；总预算 \(effectiveBudgetMiB) MiB"
+                        ? "准备后续 \(endWanted - firstWanted) 集与 RAM 正文；上限 \(effectiveBudgetMiB) MiB"
                         : "只准备后续播放资源；媒体正文预取已关闭"
 
                     for nextIndex in firstWanted..<endWanted {
                         guard !Task.isCancelled,
                               requestGeneration == self.generation,
+                              self.prewarmTaskID == runID,
                               self.avPlayer.rate > 0 else { break }
 
                         let episode = self.episodeList[nextIndex]
@@ -778,7 +833,7 @@ public final class PlayerManager: ObservableObject {
                                 result = cached
                             } else {
                                 result = try await client.resolvePlayback(episode.id)
-                                guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                                guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { break }
                                 self.prefetchedResults[nextIndex] = result
                             }
 
@@ -820,6 +875,7 @@ public final class PlayerManager: ObservableObject {
 
                             var loader = self.prefetchLoaders[nextIndex]
                             if loader == nil || self.prefetchedStreamURLs[nextIndex] != stream.url {
+                                self.prefetchedAssets.removeValue(forKey: nextIndex)?.cancelLoading()
                                 loader?.invalidate()
                                 loader = StreamLoader(sources: sources, key: key)
                                 self.prefetchLoaders[nextIndex] = loader
@@ -828,11 +884,10 @@ public final class PlayerManager: ObservableObject {
                             guard let loader else { throw AppError("无法创建下一集媒体缓存") }
 
                             if !bodyPrefetchEnabled {
-                                // Prepare file length / CENC layout without downloading the body.
                                 let resourceResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
                                     loader.preload(64 * 1024, completion: { result in continuation.resume(returning: result) })
                                 }
-                                guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                                guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { break }
                                 switch resourceResult {
                                 case .success:
                                     if !self.prewarmEpisodes.contains(episodeNumber) {
@@ -845,13 +900,35 @@ public final class PlayerManager: ObservableObject {
                                 continue
                             }
 
-                            let targetBytes = Int64(perUpcomingMiB) * 1024 * 1024
+                            // Dynamically allocate from actual remaining RAM budget; evict oldest watched episode if tight.
+                            self.evictOldestRetainedIfNeeded(
+                                totalBudgetBytes: totalBudgetBytes,
+                                reserveBytes: min(perEpisodeCapBytes, 8 * 1024 * 1024),
+                                excludingUpcomingNumber: episodeNumber
+                            )
+                            let occupiedOtherBytes = self.totalCachedBytes(excludingUpcomingNumber: episodeNumber)
+                            let remainingBudgetBytes = max(Int64(0), totalBudgetBytes - occupiedOtherBytes)
+                            let targetBytes = min(perEpisodeCapBytes, remainingBudgetBytes)
+
+                            if targetBytes <= 64 * 1024 {
+                                let probeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                                    loader.preload(64 * 1024, completion: { result in continuation.resume(returning: result) })
+                                }
+                                guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { break }
+                                if case .success = probeResult, !self.prewarmEpisodes.contains(episodeNumber) {
+                                    self.prewarmEpisodes.append(episodeNumber)
+                                }
+                                continue
+                            }
+
                             let preloadResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
                                 loader.preload(
                                     targetBytes,
                                     onProgress: { [weak self] progress in
                                         Task { @MainActor [weak self] in
-                                            guard let self, requestGeneration == self.generation else { return }
+                                            guard let self,
+                                                  requestGeneration == self.generation,
+                                                  self.prewarmTaskID == runID else { return }
                                             self.prewarmCacheProgress[episodeNumber] = progress
                                             self.refreshPrewarmedByteCount()
                                         }
@@ -859,7 +936,7 @@ public final class PlayerManager: ObservableObject {
                                     completion: { result in continuation.resume(returning: result) }
                                 )
                             }
-                            guard !Task.isCancelled, requestGeneration == self.generation else { break }
+                            guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { break }
 
                             switch preloadResult {
                             case .success(let progress):
@@ -867,10 +944,14 @@ public final class PlayerManager: ObservableObject {
                                 if !self.prewarmEpisodes.contains(episodeNumber) {
                                     self.prewarmEpisodes.append(episodeNumber)
                                 }
+                                // Warm container metadata for the immediate next 2 episodes (no video decoder slot allocated).
+                                if nextIndex <= sourceIndex + 2 {
+                                    self.warmAssetMetadata(for: nextIndex, loader: loader)
+                                }
                                 let cacheDescription = progress.isComplete
                                     ? "整集 \(Self.mib(progress.totalBytes)) MiB 已在 RAM"
                                     : "\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB"
-                                self.onDiagnostic?("第 \(episodeNumber) 集预热完成：\(cacheDescription)，目标 \(perUpcomingMiB) MiB")
+                                self.onDiagnostic?("第 \(episodeNumber) 集预热完成：\(cacheDescription)，可用额度 \(Self.mib(targetBytes)) MiB")
                             case .failure(let error):
                                 if !(error is CancellationError) {
                                     self.onDiagnostic?("第 \(episodeNumber) 集正文预缓存失败：\(error.localizedDescription)")
@@ -887,47 +968,50 @@ public final class PlayerManager: ObservableObject {
                 }
             }
 
-            guard !Task.isCancelled, requestGeneration == self.generation else { return }
+            guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
 
             if bodyPrefetchEnabled, let loader = self.activeLoader, self.avPlayer.rate > 0 {
-                // Fill the active episode using all budget not held by upcoming bodies.
-                let retainedUpcomingBytes = self.prewarmCacheProgress.values.reduce(Int64(0)) {
-                    $0 + $1.cachedBytes
-                }
-                let totalBudgetBytes = Int64(effectiveBudgetMiB) * 1024 * 1024
-                let activeTargetBytes = max(0, totalBudgetBytes - retainedUpcomingBytes)
-                let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                    loader.preload(
-                        activeTargetBytes,
-                        onProgress: { [weak self] progress in
-                            Task { @MainActor [weak self] in
-                                guard let self, requestGeneration == self.generation else { return }
-                                self.activeCacheProgress = progress
-                                self.refreshPrewarmedByteCount()
-                            }
-                        },
-                        completion: { result in continuation.resume(returning: result) }
-                    )
-                }
-                guard !Task.isCancelled, requestGeneration == self.generation else { return }
-                switch activeResult {
-                case .success(let progress):
-                    self.activeCacheProgress = progress
-                    self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
-                case .failure(let error):
-                    if !(error is CancellationError) {
-                        self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
+                let otherBytes = self.retainedCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
+                    + self.prewarmCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
+                let activeTargetBytes = max(Int64(0), totalBudgetBytes - otherBytes)
+                if activeTargetBytes > 64 * 1024 {
+                    let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                        loader.preload(
+                            activeTargetBytes,
+                            onProgress: { [weak self] progress in
+                                Task { @MainActor [weak self] in
+                                    guard let self,
+                                          requestGeneration == self.generation,
+                                          self.prewarmTaskID == runID else { return }
+                                    self.activeCacheProgress = progress
+                                    self.refreshPrewarmedByteCount()
+                                }
+                            },
+                            completion: { result in continuation.resume(returning: result) }
+                        )
+                    }
+                    guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
+                    switch activeResult {
+                    case .success(let progress):
+                        self.activeCacheProgress = progress
+                        self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
+                    case .failure(let error):
+                        if !(error is CancellationError) {
+                            self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
+                        }
                     }
                 }
             }
 
             self.refreshPrewarmedByteCount()
             if resourcePrewarmEnabled {
-                self.prewarmStatus = self.prewarmEpisodes.isEmpty
-                    ? "没有可预热的后续集"
-                    : (bodyPrefetchEnabled
-                        ? "已准备 \(self.prewarmEpisodes.count) 集；正文缓存按实际字节统计"
-                        : "已准备 \(self.prewarmEpisodes.count) 集资源；正文预取已关闭")
+                if self.prewarmEpisodes.isEmpty && self.retainedEpisodes.isEmpty {
+                    self.prewarmStatus = "没有可预热的后续集"
+                } else if bodyPrefetchEnabled {
+                    self.prewarmStatus = "已看保留 \(self.retainedEpisodes.count) 集 · 后续已备 \(self.prewarmEpisodes.count) 集"
+                } else {
+                    self.prewarmStatus = "已准备 \(self.prewarmEpisodes.count) 集资源；正文预取已关闭"
+                }
             } else {
                 self.prewarmStatus = bodyPrefetchEnabled
                     ? "当前集 RAM 正文缓存已更新"
@@ -940,24 +1024,118 @@ public final class PlayerManager: ObservableObject {
         String(format: "%.1f", Double(max(0, bytes)) / 1_048_576)
     }
 
+    private func warmAssetMetadata(for index: Int, loader: StreamLoader) {
+        let asset = prefetchedAssets[index] ?? loader.makeAsset()
+        prefetchedAssets[index] = asset
+        asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"], completionHandler: nil)
+    }
+
+    private func totalCachedBytes(excludingUpcomingNumber excludedNumber: Int? = nil) -> Int64 {
+        let active = activeCacheProgress?.cachedBytes ?? 0
+        let retained = retainedCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
+        let upcoming = prewarmCacheProgress.reduce(Int64(0)) { partial, entry in
+            entry.key == excludedNumber ? partial : partial + entry.value.cachedBytes
+        }
+        return active + retained + upcoming
+    }
+
+    private func evictOldestRetainedIfNeeded(
+        totalBudgetBytes: Int64,
+        reserveBytes: Int64,
+        excludingUpcomingNumber excludedNumber: Int
+    ) {
+        while totalCachedBytes(excludingUpcomingNumber: excludedNumber) + reserveBytes > totalBudgetBytes {
+            let retainedIndices = prefetchLoaders.keys.filter { $0 < currentIndex }.sorted()
+            guard let oldestIndex = retainedIndices.first else { break }
+            removeStandby(at: oldestIndex)
+            if episodeList.indices.contains(oldestIndex) {
+                let number = episodeList[oldestIndex].number
+                retainedCacheProgress.removeValue(forKey: number)
+                retainedEpisodes.removeAll { $0 == number }
+            }
+            refreshPrewarmedByteCount()
+        }
+    }
+
+    private func removeStandby(at index: Int) {
+        prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
+        prefetchLoaders.removeValue(forKey: index)?.invalidate()
+        prefetchedStreamURLs[index] = nil
+        prefetchedResults[index] = nil
+    }
+
+    private func pruneStandbyCachesForWindow() {
+        guard !episodeList.isEmpty else {
+            releaseAllPrefetches(clearActive: false)
+            return
+        }
+        let minKeep = max(0, currentIndex - labConfig.retainedPreviousDepth)
+        let maxKeep = labConfig.prewarmEnabled
+            ? min(episodeList.count - 1, currentIndex + max(1, labConfig.resourceDepth))
+            : currentIndex
+
+        let allKeys = Set(prefetchLoaders.keys)
+            .union(prefetchedResults.keys)
+            .union(prefetchedStreamURLs.keys)
+            .union(prefetchedAssets.keys)
+
+        for idx in allKeys where idx < minKeep || idx > maxKeep || idx == currentIndex {
+            removeStandby(at: idx)
+        }
+
+        let retainedNumbers = Set((minKeep..<currentIndex).map { episodeList[$0].number })
+        retainedEpisodes = retainedEpisodes.filter { retainedNumbers.contains($0) }.sorted()
+        retainedCacheProgress = retainedCacheProgress.filter { retainedNumbers.contains($0.key) }
+
+        let upcomingRange = (currentIndex + 1)..<min(episodeList.count, maxKeep + 1)
+        let upcomingNumbers = Set(upcomingRange.map { episodeList[$0].number })
+        prewarmEpisodes = prewarmEpisodes.filter { upcomingNumbers.contains($0) }.sorted()
+        prewarmCacheProgress = prewarmCacheProgress.filter { upcomingNumbers.contains($0.key) }
+
+        refreshPrewarmedByteCount()
+    }
+
     private func refreshPrewarmedByteCount() {
         let headerBytes: Int64 = 64 * 1024
         let activeBytes = max(0, (activeCacheProgress?.cachedBytes ?? 0) - headerBytes)
+        let retainedBytes = retainedCacheProgress.values.reduce(Int64(0)) {
+            $0 + max(0, $1.cachedBytes - headerBytes)
+        }
         let upcomingBytes = prewarmCacheProgress.values.reduce(Int64(0)) {
             $0 + max(0, $1.cachedBytes - headerBytes)
         }
-        prewarmedBytes = activeBytes + upcomingBytes
+        prewarmedBytes = activeBytes + retainedBytes + upcomingBytes
     }
 
-    private func releasePrefetches() {
+    private func releaseUpcomingPrefetches() {
+        let upcomingKeys = Set(prefetchLoaders.keys)
+            .union(prefetchedResults.keys)
+            .union(prefetchedStreamURLs.keys)
+            .union(prefetchedAssets.keys)
+            .filter { $0 > currentIndex }
+        for idx in upcomingKeys {
+            removeStandby(at: idx)
+        }
+        prewarmEpisodes = []
+        prewarmCacheProgress = [:]
+        refreshPrewarmedByteCount()
+    }
+
+    private func releaseAllPrefetches(clearActive: Bool) {
+        for asset in prefetchedAssets.values { asset.cancelLoading() }
+        prefetchedAssets.removeAll()
         for loader in prefetchLoaders.values { loader.invalidate() }
         prefetchLoaders.removeAll()
         prefetchedResults.removeAll()
         prefetchedStreamURLs.removeAll()
+        retainedEpisodes = []
+        retainedCacheProgress = [:]
         prewarmEpisodes = []
         prewarmCacheProgress = [:]
-        activeCacheProgress = nil
-        prewarmedBytes = 0
+        if clearActive {
+            activeCacheProgress = nil
+        }
+        refreshPrewarmedByteCount()
     }
 
     private func clearObservers() {

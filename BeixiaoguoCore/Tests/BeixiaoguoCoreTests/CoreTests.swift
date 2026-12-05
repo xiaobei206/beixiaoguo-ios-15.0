@@ -1,4 +1,6 @@
 import XCTest
+import Combine
+import Network
 import Openhongguo
 @testable import BeixiaoguoCore
 
@@ -174,6 +176,270 @@ final class PlayerManagerDoubleSpeedTests: XCTestCase {
             XCTAssertEqual(manager.doubleSpeedState, .off)
             XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
             XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+        }
+    }
+}
+
+final class PlaybackLabWindowConfigTests: XCTestCase {
+    func testLegacyConfigDefaultsRetainedPreviousDepthToTwo() throws {
+        let json = """
+        {
+          "profile": "balanced",
+          "prewarmEnabled": true,
+          "mediaPrefetchEnabled": true,
+          "delaySeconds": 3,
+          "resourceDepth": 2,
+          "ramLimitMiB": 128,
+          "prefetchLimitMiB": 32
+        }
+        """
+        let config = try JSONDecoder().decode(PlaybackLabConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(config.retainedPreviousDepth, 2)
+        XCTAssertEqual(config.resourceDepth, 2)
+    }
+
+    func testNormalizedClampsWindowRanges() {
+        let raw = PlaybackLabConfig(
+            delaySeconds: -5,
+            retainedPreviousDepth: 9,
+            resourceDepth: 20,
+            ramLimitMiB: 1024,
+            prefetchLimitMiB: 256
+        ).normalized()
+        XCTAssertEqual(raw.delaySeconds, 0)
+        XCTAssertEqual(raw.retainedPreviousDepth, 3)
+        XCTAssertEqual(raw.resourceDepth, 8)
+        XCTAssertEqual(raw.ramLimitMiB, 512)
+        XCTAssertEqual(raw.prefetchLimitMiB, 128)
+    }
+
+    func testPlayerManagerPublishesPrewarmChanges() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            var emissions = 0
+            let token = manager.objectWillChange.sink { _ in emissions += 1 }
+            defer { token.cancel() }
+            manager.applyPlaybackLab(PlaybackLabConfig(retainedPreviousDepth: 2, resourceDepth: 5, ramLimitMiB: 192))
+            XCTAssertGreaterThan(emissions, 0)
+        }
+    }
+}
+
+private final class LockedInt64Samples: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int64] = []
+
+    func append(_ value: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(value)
+    }
+
+    func snapshot() -> [Int64] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}
+
+final class StreamLoaderRangePreloadTests: XCTestCase {
+    private final class LocalRangeServer: @unchecked Sendable {
+        enum Mode: Equatable {
+            case normal206
+            case failFirstWith500Then206
+            case always200
+        }
+
+        let payload: Data
+        let mode: Mode
+        private let lock = NSLock()
+        private var requestCount = 0
+        private var listener: NWListener?
+        private let queue = DispatchQueue(label: "beixiaoguo.test.range-server")
+        private(set) var port: UInt16 = 0
+
+        init(payload: Data, mode: Mode = .normal206) {
+            self.payload = payload
+            self.mode = mode
+        }
+
+        var totalRequests: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return requestCount
+        }
+
+        func start() throws -> URL {
+            let listener = try NWListener(using: .tcp, on: .any)
+            let ready = DispatchSemaphore(value: 0)
+            var startError: Error?
+
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.port = listener.port?.rawValue ?? 0
+                    ready.signal()
+                case .failed(let error):
+                    startError = error
+                    ready.signal()
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handle(connection)
+            }
+            listener.start(queue: queue)
+            self.listener = listener
+            _ = ready.wait(timeout: .now() + 5)
+            if let startError { throw startError }
+            guard port > 0 else { throw NSError(domain: "LocalRangeServer", code: 1) }
+            return URL(string: "http://127.0.0.1:\(port)/clip.mp4")!
+        }
+
+        func stop() {
+            listener?.cancel()
+            listener = nil
+        }
+
+        private func handle(_ connection: NWConnection) {
+            connection.start(queue: queue)
+            receiveHeader(on: connection, buffer: Data())
+        }
+
+        private func receiveHeader(on connection: NWConnection, buffer: Data) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+                guard let self else { return }
+                var next = buffer
+                if let data { next.append(data) }
+                if let range = next.range(of: Data("\r\n\r\n".utf8)) {
+                    let headerText = String(decoding: next[..<range.lowerBound], as: UTF8.self)
+                    self.respond(to: headerText, on: connection)
+                    return
+                }
+                if isComplete || error != nil {
+                    connection.cancel()
+                    return
+                }
+                self.receiveHeader(on: connection, buffer: next)
+            }
+        }
+
+        private func respond(to headerText: String, on connection: NWConnection) {
+            lock.lock()
+            requestCount += 1
+            let currentRequest = requestCount
+            lock.unlock()
+
+            if mode == .failFirstWith500Then206 && currentRequest == 1 {
+                let res = Data("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                connection.send(content: res, completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
+
+            if mode == .always200 {
+                let head = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n".utf8)
+                var response = head
+                response.append(payload)
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
+
+            var start = 0
+            var end = payload.count - 1
+            for line in headerText.split(separator: "\r\n") {
+                if line.lowercased().hasPrefix("range:") {
+                    if let eq = line.firstIndex(of: "=") {
+                        let rangePart = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                        let bounds = rangePart.split(separator: "-", omittingEmptySubsequences: false)
+                        if let s = Int(bounds[0]) { start = s }
+                        if bounds.count > 1, let e = Int(bounds[1]) { end = min(payload.count - 1, e) }
+                    }
+                }
+            }
+
+            let slice = payload[start...end]
+            let head = Data(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(start)-\(end)/\(payload.count)\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n".utf8
+            )
+            var response = head
+            response.append(slice)
+            connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+
+    func testChunkedRangePreloadGrowsProgressAndReleasesCleanly() async throws {
+        let total = 2_600_000 // ~2.5 MiB -> 64 KiB head + 3 chunks
+        let data = Data((0..<total).map { UInt8($0 & 0xff) })
+        let server = LocalRangeServer(payload: data)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let loader = StreamLoader(sources: [url], key: nil)
+        defer { loader.invalidate() }
+
+        let progressSamples = LockedInt64Samples()
+        let result: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+            loader.preload(
+                Int64(total),
+                onProgress: { progress in progressSamples.append(progress.cachedBytes) },
+                completion: { continuation.resume(returning: $0) }
+            )
+        }
+
+        let finalProgress = try result.get()
+        XCTAssertTrue(finalProgress.isComplete)
+        XCTAssertEqual(finalProgress.cachedBytes, Int64(total))
+        let samples = progressSamples.snapshot()
+        XCTAssertGreaterThanOrEqual(samples.count, 3)
+        XCTAssertEqual(samples, samples.sorted())
+        let cachedBeforeRelease = await loader.preloaded()
+        XCTAssertEqual(cachedBeforeRelease, total)
+
+        loader.releasePreload()
+        let cachedAfterRelease = await loader.preloaded()
+        XCTAssertEqual(cachedAfterRelease, 64 * 1024)
+
+        loader.invalidate()
+        let cachedAfterInvalidate = await loader.preloaded()
+        XCTAssertEqual(cachedAfterInvalidate, 0)
+    }
+
+    func testSoftPreloadFailureDoesNotPoisonRetry() async throws {
+        let data = Data(repeating: 0x42, count: 200_000)
+        let server = LocalRangeServer(payload: data, mode: .failFirstWith500Then206)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let loader = StreamLoader(sources: [url], key: nil)
+        defer { loader.invalidate() }
+
+        let first: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+            loader.preload(128 * 1024, completion: { continuation.resume(returning: $0) })
+        }
+        if case .success = first { XCTFail("Expected first 500 response to fail") }
+
+        let second: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+            loader.preload(128 * 1024, completion: { continuation.resume(returning: $0) })
+        }
+        let progress = try second.get()
+        XCTAssertEqual(progress.cachedBytes, 128 * 1024)
+    }
+
+    func testNonZeroOffsetRejects200WholeFileResponse() async throws {
+        let data = Data(repeating: 0x11, count: 200_000)
+        let server = LocalRangeServer(payload: data, mode: .always200)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let loader = StreamLoader(sources: [url], key: nil)
+        defer { loader.invalidate() }
+
+        let result: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+            loader.preload(150_000, completion: { continuation.resume(returning: $0) })
+        }
+        if case .success = result {
+            XCTFail("Expected non-zero chunk to reject HTTP 200 whole-file fallback")
         }
     }
 }

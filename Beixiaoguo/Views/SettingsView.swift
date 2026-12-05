@@ -21,12 +21,12 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
             Section("播放") {
-                NavigationLink(destination: PlaybackLabView()) { Label("播放实验室", systemImage: "waveform.path.ecg") }
+                NavigationLink(destination: PlaybackLabView(player: model.player, playbackLab: model.playbackLab)) { Label("播放实验室", systemImage: "waveform.path.ecg") }
                 NavigationLink(destination: AboutView()) { Label("关于贝小果", systemImage: "sparkles") }
             }
             Section("匿名与隐私") {
                 Label("无需注册账号", systemImage: "person.crop.circle.badge.checkmark")
-                Text("内容请求由 openhongguo v1.0.4 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
+                Text("内容请求由 openhongguo v1.0.7 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
                     .font(.footnote).foregroundColor(.secondary)
             }
             Section("诊断") {

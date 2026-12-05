@@ -547,3 +547,25 @@ for name in ["homeRequestID", "rankingRequestID", "newReleasesRequestID", "hotSe
     assert name in model, f"Missing request identity cleanup guard: {name}"
 print("iOS 15 feed startup/cancellation regression checks passed.")
 PY
+
+# Guard PlaybackLabView direct observation and StreamLoader soft prewarm contract.
+grep -Fq '@ObservedObject private var player: PlayerManager' Beixiaoguo/Views/PlaybackLabView.swift || {
+  echo "PlaybackLabView must directly observe PlayerManager."
+  exit 1
+}
+grep -Fq '@ObservedObject private var playbackLab: PlaybackLabStore' Beixiaoguo/Views/PlaybackLabView.swift || {
+  echo "PlaybackLabView must directly observe PlaybackLabStore."
+  exit 1
+}
+if grep -Fq 'model.player.' Beixiaoguo/Views/PlaybackLabView.swift; then
+  echo "PlaybackLabView must read observed player directly instead of nested model.player."
+  exit 1
+}
+grep -Fq 'retainedPreviousDepth' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
+  echo "PlaybackLabConfig must retain previous watched episodes."
+  exit 1
+}
+grep -Fq 'withFile(soft: true)' BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift || {
+  echo "StreamLoader.preload must use soft file probing to avoid poisoning playback."
+  exit 1
+}

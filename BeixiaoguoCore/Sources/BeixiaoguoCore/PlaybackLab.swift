@@ -20,9 +20,9 @@ public enum PlaybackLabPreset: String, Codable, CaseIterable, Identifiable {
 
     public var summary: String {
         switch self {
-        case .balanced: return "提前准备后续两集；可独立开启 RAM 正文预取"
-        case .optimized: return "提高 RAM 预取额度，适合连续追剧"
-        case .performance: return "优先当前与下一集，仍服从系统内存压力"
+        case .balanced: return "保留已看 2 集并预热后续 5 集，兼顾上下滑秒开与内存占用"
+        case .optimized: return "扩大 RAM 预算与预热窗口，适合高频连续追剧"
+        case .performance: return "零延迟启动并缓存前后最多 12 集，仍服从系统内存压力"
         case .custom: return "使用下方自定义参数"
         }
     }
@@ -33,6 +33,7 @@ public struct PlaybackLabConfig: Codable, Equatable {
     public var prewarmEnabled: Bool
     public var mediaPrefetchEnabled: Bool
     public var delaySeconds: Int
+    public var retainedPreviousDepth: Int
     public var resourceDepth: Int
     public var ramLimitMiB: Int
     public var prefetchLimitMiB: Int
@@ -41,15 +42,17 @@ public struct PlaybackLabConfig: Codable, Equatable {
         profile: PlaybackLabPreset = .balanced,
         prewarmEnabled: Bool = true,
         mediaPrefetchEnabled: Bool = true,
-        delaySeconds: Int = 3,
-        resourceDepth: Int = 2,
-        ramLimitMiB: Int = 128,
+        delaySeconds: Int = 1,
+        retainedPreviousDepth: Int = 2,
+        resourceDepth: Int = 5,
+        ramLimitMiB: Int = 192,
         prefetchLimitMiB: Int = 32
     ) {
         self.profile = profile
         self.prewarmEnabled = prewarmEnabled
         self.mediaPrefetchEnabled = mediaPrefetchEnabled
         self.delaySeconds = delaySeconds
+        self.retainedPreviousDepth = retainedPreviousDepth
         self.resourceDepth = resourceDepth
         self.ramLimitMiB = ramLimitMiB
         self.prefetchLimitMiB = prefetchLimitMiB
@@ -57,18 +60,19 @@ public struct PlaybackLabConfig: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case profile, prewarmEnabled, mediaPrefetchEnabled
-        case delaySeconds, resourceDepth, ramLimitMiB, prefetchLimitMiB
+        case delaySeconds, retainedPreviousDepth, resourceDepth, ramLimitMiB, prefetchLimitMiB
     }
 
-    /// Preserve old Playback Lab settings created before the body-cache switch existed.
+    /// Preserve old Playback Lab settings created before newer switches existed.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         profile = try values.decodeIfPresent(PlaybackLabPreset.self, forKey: .profile) ?? .balanced
         prewarmEnabled = try values.decodeIfPresent(Bool.self, forKey: .prewarmEnabled) ?? true
         mediaPrefetchEnabled = try values.decodeIfPresent(Bool.self, forKey: .mediaPrefetchEnabled) ?? true
-        delaySeconds = try values.decodeIfPresent(Int.self, forKey: .delaySeconds) ?? 3
-        resourceDepth = try values.decodeIfPresent(Int.self, forKey: .resourceDepth) ?? 2
-        ramLimitMiB = try values.decodeIfPresent(Int.self, forKey: .ramLimitMiB) ?? 128
+        delaySeconds = try values.decodeIfPresent(Int.self, forKey: .delaySeconds) ?? 1
+        retainedPreviousDepth = try values.decodeIfPresent(Int.self, forKey: .retainedPreviousDepth) ?? 2
+        resourceDepth = try values.decodeIfPresent(Int.self, forKey: .resourceDepth) ?? 5
+        ramLimitMiB = try values.decodeIfPresent(Int.self, forKey: .ramLimitMiB) ?? 192
         prefetchLimitMiB = try values.decodeIfPresent(Int.self, forKey: .prefetchLimitMiB) ?? 32
     }
 
@@ -78,6 +82,7 @@ public struct PlaybackLabConfig: Codable, Equatable {
         try values.encode(prewarmEnabled, forKey: .prewarmEnabled)
         try values.encode(mediaPrefetchEnabled, forKey: .mediaPrefetchEnabled)
         try values.encode(delaySeconds, forKey: .delaySeconds)
+        try values.encode(retainedPreviousDepth, forKey: .retainedPreviousDepth)
         try values.encode(resourceDepth, forKey: .resourceDepth)
         try values.encode(ramLimitMiB, forKey: .ramLimitMiB)
         try values.encode(prefetchLimitMiB, forKey: .prefetchLimitMiB)
@@ -86,42 +91,73 @@ public struct PlaybackLabConfig: Codable, Equatable {
     public func normalized() -> PlaybackLabConfig {
         var copy = self
         copy.delaySeconds = min(60, max(0, delaySeconds))
-        copy.resourceDepth = min(3, max(1, resourceDepth))
+        copy.retainedPreviousDepth = min(3, max(0, retainedPreviousDepth))
+        copy.resourceDepth = min(8, max(1, resourceDepth))
         copy.ramLimitMiB = min(512, max(32, ramLimitMiB))
         copy.prefetchLimitMiB = min(128, max(8, prefetchLimitMiB))
         return copy
+    }
+
+    public static func effectiveRuntimeBudgetMiB(
+        configuredMiB: Int,
+        physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Int {
+        let physicalMiB = Int(physicalMemory / (1024 * 1024))
+        let deviceCeiling = max(64, physicalMiB / 20)
+        return min(max(32, configuredMiB), deviceCeiling)
     }
 
     public static func preset(
         _ preset: PlaybackLabPreset,
         physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> PlaybackLabConfig {
-        // This is an app-owned cache budget, never a claim about the OS process limit.
-        // Keep a little headroom for the player, UI, decoded frames, and image cache.
-        let deviceBudget = Int(min(UInt64(320), max(UInt64(64), physicalMemory / (1024 * 1024 * 24))))
+        // App-owned cache budget, keeping headroom for player, UI, decoded frames and covers.
+        let deviceBudget = Int(min(UInt64(384), max(UInt64(96), physicalMemory / (1024 * 1024 * 20))))
         switch preset {
         case .balanced:
             return PlaybackLabConfig(
-                profile: .balanced, prewarmEnabled: true, delaySeconds: 3,
-                resourceDepth: 2, ramLimitMiB: min(128, deviceBudget), prefetchLimitMiB: 32
+                profile: .balanced,
+                prewarmEnabled: true,
+                mediaPrefetchEnabled: true,
+                delaySeconds: 1,
+                retainedPreviousDepth: 2,
+                resourceDepth: 5,
+                ramLimitMiB: min(192, deviceBudget),
+                prefetchLimitMiB: 32
             )
         case .optimized:
             return PlaybackLabConfig(
-                profile: .optimized, prewarmEnabled: true, delaySeconds: 3,
-                resourceDepth: 2, ramLimitMiB: min(256, deviceBudget), prefetchLimitMiB: 48
+                profile: .optimized,
+                prewarmEnabled: true,
+                mediaPrefetchEnabled: true,
+                delaySeconds: 1,
+                retainedPreviousDepth: 2,
+                resourceDepth: 6,
+                ramLimitMiB: min(256, deviceBudget),
+                prefetchLimitMiB: 48
             )
         case .performance:
             return PlaybackLabConfig(
-                profile: .performance, prewarmEnabled: true, delaySeconds: 2,
-                resourceDepth: 2, ramLimitMiB: min(320, deviceBudget), prefetchLimitMiB: 64
+                profile: .performance,
+                prewarmEnabled: true,
+                mediaPrefetchEnabled: true,
+                delaySeconds: 0,
+                retainedPreviousDepth: 3,
+                resourceDepth: 8,
+                ramLimitMiB: min(320, deviceBudget),
+                prefetchLimitMiB: 64
             )
         case .custom:
             let base = PlaybackLabConfig.preset(.balanced, physicalMemory: physicalMemory)
             return PlaybackLabConfig(
-                profile: .custom, prewarmEnabled: base.prewarmEnabled,
+                profile: .custom,
+                prewarmEnabled: base.prewarmEnabled,
                 mediaPrefetchEnabled: base.mediaPrefetchEnabled,
-                delaySeconds: base.delaySeconds, resourceDepth: base.resourceDepth,
-                ramLimitMiB: base.ramLimitMiB, prefetchLimitMiB: base.prefetchLimitMiB
+                delaySeconds: base.delaySeconds,
+                retainedPreviousDepth: base.retainedPreviousDepth,
+                resourceDepth: base.resourceDepth,
+                ramLimitMiB: base.ramLimitMiB,
+                prefetchLimitMiB: base.prefetchLimitMiB
             )
         }
     }

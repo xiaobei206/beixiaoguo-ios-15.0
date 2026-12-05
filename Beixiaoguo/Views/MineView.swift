@@ -117,7 +117,7 @@ struct MineView: View {
             }
 
             Section("实验室与设置") {
-                NavigationLink(destination: PlaybackLabView()) { Label("播放实验室", systemImage: "waveform.path.ecg") }
+                NavigationLink(destination: PlaybackLabView(player: model.player, playbackLab: model.playbackLab)) { Label("播放实验室", systemImage: "waveform.path.ecg") }
                 NavigationLink(destination: SettingsView()) { Label("设置与诊断", systemImage: "gearshape") }
                 NavigationLink(destination: AboutView()) { Label("关于贝小果", systemImage: "sparkles") }
                 HStack {

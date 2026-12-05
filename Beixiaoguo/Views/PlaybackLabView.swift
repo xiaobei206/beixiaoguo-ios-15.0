@@ -3,20 +3,27 @@ import BeixiaoguoCore
 
 struct PlaybackLabView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var player: PlayerManager
+    @ObservedObject private var playbackLab: PlaybackLabStore
     @State private var draft = PlaybackLabConfig.preset(.balanced)
     private let gold = Color(red: 0.88, green: 0.73, blue: 0.43)
     private let panel = Color(red: 0.12, green: 0.12, blue: 0.12)
 
-    private var activeConfig: PlaybackLabConfig { model.playbackLab.config }
+    init(player: PlayerManager, playbackLab: PlaybackLabStore) {
+        _player = ObservedObject(wrappedValue: player)
+        _playbackLab = ObservedObject(wrappedValue: playbackLab)
+    }
+
+    private var activeConfig: PlaybackLabConfig { playbackLab.config }
     private var hasUnappliedChanges: Bool { draft != activeConfig }
 
     private var currentCacheDescription: String {
         guard activeConfig.mediaPrefetchEnabled else { return "正文预取已关闭" }
-        if model.player.currentStreamIsHLS == true {
+        if player.currentStreamIsHLS == true {
             return "HLS 分片正文尚未预取（目前仅准备播放资源）"
         }
-        if let progress = model.player.activeCacheProgress { return Self.cacheText(progress) }
-        if model.player.currentStreamIsHLS == nil { return "等待获取播放资源" }
+        if let progress = player.activeCacheProgress { return Self.cacheText(progress) }
+        if player.currentStreamIsHLS == nil { return "未在播放（退出播放器后自动释放 RAM）" }
         return "MP4 正文缓存尚未启动"
     }
 
@@ -49,14 +56,18 @@ struct PlaybackLabView: View {
                     ), range: 0...20, suffix: " 秒")
                     Text("注意：此项越小，缓存越早开始；20 秒表示要多等 20 秒。容量想调大，调整下面的 RAM 缓存目标和单集预取上限。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
+                    valueSlider("保留已看集数", value: Binding(
+                        get: { Double(draft.retainedPreviousDepth) },
+                        set: { draft.retainedPreviousDepth = Int($0); draft.profile = .custom }
+                    ), range: 0...3, suffix: " 集")
                     valueSlider("预热后续集数", value: Binding(
                         get: { Double(draft.resourceDepth) },
                         set: { draft.resourceDepth = Int($0); draft.profile = .custom }
-                    ), range: 1...3, suffix: " 集")
+                    ), range: 1...8, suffix: " 集")
                     valueSlider("RAM 缓存目标", value: Binding(
                         get: { Double(draft.ramLimitMiB) },
                         set: { draft.ramLimitMiB = Int($0); draft.profile = .custom }
-                    ), range: 32...320, suffix: " MiB")
+                    ), range: 32...384, suffix: " MiB")
                     valueSlider("单集预取上限", value: Binding(
                         get: { Double(draft.prefetchLimitMiB) },
                         set: { draft.prefetchLimitMiB = Int($0); draft.profile = .custom }
@@ -70,22 +81,30 @@ struct PlaybackLabView: View {
                     statusRow("参数应用状态", hasUnappliedChanges ? "有修改尚未应用" : "已应用")
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
                     statusRow("RAM 缓存预算", "\(activeConfig.ramLimitMiB) MiB")
+                    statusRow("有效运行上限", "\(player.effectiveRamBudgetMiB) MiB")
                     statusRow("预热启动延迟", "\(activeConfig.delaySeconds) 秒")
+                    statusRow("保留已看目标", "\(activeConfig.retainedPreviousDepth) 集")
                     statusRow("后续集数目标", "\(activeConfig.resourceDepth) 集")
                     statusRow("单集预取上限", "\(activeConfig.prefetchLimitMiB) MiB")
                     statusRow("后续资源预热", activeConfig.prewarmEnabled ? "已开启" : "已关闭")
                     statusRow("正文 RAM 预取", activeConfig.mediaPrefetchEnabled ? "已开启" : "已关闭")
-                    statusRow("预热状态", model.player.prewarmStatus)
+                    statusRow("预热状态", player.prewarmStatus)
                     statusRow("当前集 RAM 正文", currentCacheDescription)
-                    statusRow("累计 RAM 缓存", Self.bytes(model.player.prewarmedBytes))
-                    statusRow("已准备剧集", model.player.prewarmEpisodes.isEmpty ? "暂无" : model.player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
-                    ForEach(model.player.prewarmCacheProgress.keys.sorted(), id: \.self) { number in
-                        if let progress = model.player.prewarmCacheProgress[number] {
+                    statusRow("累计 RAM 缓存", Self.bytes(player.prewarmedBytes))
+                    statusRow("已看保留剧集", player.retainedEpisodes.isEmpty ? "暂无" : player.retainedEpisodes.map { "第\($0)集" }.joined(separator: "、"))
+                    ForEach(player.retainedCacheProgress.keys.sorted(), id: \.self) { number in
+                        if let progress = player.retainedCacheProgress[number] {
+                            statusRow("已看第\(number)集 RAM", Self.cacheText(progress))
+                        }
+                    }
+                    statusRow("已准备剧集", player.prewarmEpisodes.isEmpty ? "暂无" : player.prewarmEpisodes.map { "第\($0)集" }.joined(separator: "、"))
+                    ForEach(player.prewarmCacheProgress.keys.sorted(), id: \.self) { number in
+                        if let progress = player.prewarmCacheProgress[number] {
                             statusRow("第\(number)集 RAM 正文", Self.cacheText(progress))
                         }
                     }
                     statusRow("媒体正文闪存写入", "0 MiB · 不主动落盘")
-                    Text("RAM 参数是应用自身缓存预算，不是向 iOS 预留内存。系统内存紧张时会取消预热并释放非当前集缓存。")
+                    Text("RAM 参数是应用自身缓存预算，不是向 iOS 预留内存。退出播放器会自动释放缓存；播放中可打开「更多 → 播放诊断信息」实时查看缓存窗口。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
@@ -110,7 +129,7 @@ struct PlaybackLabView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .navigationTitle("播放实验室").navigationBarTitleDisplayMode(.inline).preferredColorScheme(.dark)
-        .onAppear { draft = model.playbackLab.config }
+        .onAppear { draft = playbackLab.config }
     }
 
     private var hero: some View {
@@ -122,7 +141,7 @@ struct PlaybackLabView: View {
                     .tracking(2.3).foregroundColor(gold.opacity(0.75))
             }
             Text("播放实验室").font(.title2.bold()).foregroundColor(.white)
-            Text("针对短剧连续播放优化预热、内存和切集体验。")
+            Text("针对短剧连续播放优化前后缓存窗口、内存与切集体验。")
                 .font(.subheadline).foregroundColor(.white.opacity(0.62))
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)

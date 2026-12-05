@@ -1541,6 +1541,16 @@ struct PlayerScreen: View {
             } else {
                 Text("网络统计：等待 AVPlayer 访问日志")
             }
+            let streamLabel = player.currentStreamIsHLS == true
+                ? "HLS（仅预解析地址）"
+                : (player.currentStreamIsHLS == false ? "Range/MP4" : "解析中")
+            let totalMiB = Double(max(0, player.prewarmedBytes)) / 1_048_576
+            let retainedText = player.retainedEpisodes.isEmpty ? "无" : player.retainedEpisodes.map(String.init).joined(separator: ",")
+            let upcomingText = player.prewarmEpisodes.isEmpty ? "无" : player.prewarmEpisodes.map(String.init).joined(separator: ",")
+            Text("流类型：\(streamLabel)")
+            Text(String(format: "RAM 缓存：%.1f MiB（上限 %d MiB）", totalMiB, player.effectiveRamBudgetMiB))
+            Text("缓存窗口：已看[\(retainedText)] · 后续[\(upcomingText)]")
+            Text("预热状态：\(player.prewarmStatus)")
             Text("播放对象：AVPlayerLayer / AVPlayer")
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1788,12 +1798,12 @@ struct PlayerScreen: View {
         let oldEpisodeID = player.currentEpisode?.id
         hideChromeAfterEpisodeChange = true
         autoHideTask?.cancel()
-        withAnimation(.easeIn(duration: 0.16)) {
+        withAnimation(.easeIn(duration: 0.11)) {
             swipeOffset = next ? -height : height
         }
 
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 160_000_000)
+            try? await Task.sleep(nanoseconds: 110_000_000)
             guard transition == episodeTransitionGeneration else { return }
             player.playEpisode(at: targetIndex)
 
@@ -1820,7 +1830,7 @@ struct PlayerScreen: View {
                 if sawLoading && !player.isLoading &&
                     player.currentEpisode?.id != oldEpisodeID && isVideoFrameReady { break }
                 if player.errorMessage != nil { break }
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(nanoseconds: 16_000_000)
             }
 
             guard transition == episodeTransitionGeneration else { return }

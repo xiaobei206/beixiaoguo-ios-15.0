@@ -1,3 +1,11 @@
+## Unreleased — bidirectional playback cache window
+
+- PlaybackLabView observes PlayerManager and PlaybackLabStore directly; do not rely on nested PlayerManager @Published state being forwarded through AppModel.
+- Balanced playback target: retain up to 2 previous episodes, the active episode, and prepare up to 5 upcoming episodes. Actual media-body bytes stay under a bounded app-owned RAM budget.
+- StreamLoader speculative Range reads use a shared ephemeral URLSession pool, strict Content-Range validation, soft metadata probing, and no URLCache disk writes for media-body prefetch.
+- HLS still receives resource preparation only; HLS segment-body prefetch is not implemented and must not be reported as RAM body cache.
+- Playback diagnostics expose actual retained bytes and episode-window state. Validate Core tests, iOS 15 static checks, simulator build, device Archive, and physical iOS 15.6 / 16.1 playback before publishing a formal release.
+
 ## Current release — v1.0.36 / Build 36
 
 - Current release/build identity: v1.0.36 / Build 36; minimum iOS 15.0.

@@ -592,7 +592,7 @@ public final class AppModel: ObservableObject {
     public func applyPlaybackLab(_ config: PlaybackLabConfig) {
         playbackLab.update(config)
         player.applyPlaybackLab(playbackLab.config)
-        appendDiagnostic("播放实验室参数已应用：\(playbackLab.config.profile.title)，RAM目标 \(playbackLab.config.ramLimitMiB)MiB，预热 \(playbackLab.config.resourceDepth) 集，单集 \(playbackLab.config.prefetchLimitMiB)MiB")
+        appendDiagnostic("播放实验室参数已应用：\(playbackLab.config.profile.title)，RAM目标 \(playbackLab.config.ramLimitMiB)MiB，已看保留 \(playbackLab.config.retainedPreviousDepth) 集，预热后续 \(playbackLab.config.resourceDepth) 集，单集 \(playbackLab.config.prefetchLimitMiB)MiB")
     }
 
     public func resetAnonymousDevice() async throws {
@@ -617,7 +617,7 @@ public final class AppModel: ObservableObject {
             "最低系统：iOS 15.0",
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.0.5（匿名设备）",
+            "SDK：openhongguo 1.0.7（匿名设备）",
             "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
@@ -627,6 +627,7 @@ public final class AppModel: ObservableObject {
             "播放位置：\(Int(player.position))s / \(Int(player.duration))s，弹幕=\(player.showDanmaku ? "开" : "关")",
             "播放状态：\(player.isPlaying ? "播放中" : "暂停/缓冲")，错误=\(player.errorMessage ?? "无")",
             "实验室：\(playbackLab.config.profile.title)，RAM目标 \(playbackLab.config.ramLimitMiB)MiB，预热状态=\(player.prewarmStatus)，预取 \(player.prewarmedBytes) bytes",
+            "已看保留集数：\(player.retainedEpisodes.map(String.init).joined(separator: ","))",
             "已准备集数：\(player.prewarmEpisodes.map(String.init).joined(separator: ","))",
             "启动状态：\(startupError ?? "正常")",
             "",

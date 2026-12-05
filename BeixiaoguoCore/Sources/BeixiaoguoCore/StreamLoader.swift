@@ -20,8 +20,6 @@ public struct StreamCacheProgress: Equatable, Sendable {
     }
 
     public var fraction: Double {
-        // A short episode is complete when its entire file is cached, even if
-        // the configured per-episode ceiling is larger than that file.
         let effectiveTarget = totalBytes > 0 ? min(targetBytes, totalBytes) : targetBytes
         let denominator = max(Int64(1), effectiveTarget)
         return min(1, Double(cachedBytes) / Double(denominator))
@@ -32,7 +30,7 @@ public struct StreamCacheProgress: Equatable, Sendable {
 /// The asset it makes has a URL of its own scheme, so AVFoundation asks the
 /// loader for each byte range it wants; the loader downloads the range and
 /// decrypts it in place as it streams, so playback starts at once and can
-/// seek anywhere. It is the iOS app's counterpart of the macOS app's proxy.
+/// seek anywhere.
 ///
 /// Its state belongs to its queue, where AVFoundation and URLSession call
 /// it. Call `invalidate` when done with it: URLSession holds its delegate
@@ -48,6 +46,8 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
     let key: [UInt8]?
     let queue = DispatchQueue(label: "beixiaoguo.stream")
     private var session: URLSession!
+    private let fetchPool: RangeFetchPool
+    private let ownsFetchPool: Bool
 
     // On the queue.
     private var file: (size: Int64, layout: Layout?)?
@@ -97,15 +97,27 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
     /// Makes the file at `sources` (a CDN URL and its backup) playable;
     /// `key` decrypts it, and is nil for a clear file.
     public convenience init(sources: [URL], key: [UInt8]?) {
-        self.init(sources: sources, key: key, configuration: .default)
+        self.init(sources: sources, key: key, configuration: .default, useSharedFetchPool: true)
     }
 
-    init(sources: [URL], key: [UInt8]?, configuration config: URLSessionConfiguration) {
+    init(
+        sources: [URL],
+        key: [UInt8]?,
+        configuration config: URLSessionConfiguration,
+        useSharedFetchPool: Bool = false
+    ) {
         self.sources = sources
         self.key = key
         url = URL(string: "\(Self.scheme)://episode/\(id).mp4")!
         config.timeoutIntervalForRequest = 20
         config.httpMaximumConnectionsPerHost = 6
+        if useSharedFetchPool {
+            self.fetchPool = .shared
+            self.ownsFetchPool = false
+        } else {
+            self.fetchPool = RangeFetchPool(configuration: config)
+            self.ownsFetchPool = true
+        }
         super.init()
         let delegateQueue = OperationQueue()
         delegateQueue.underlyingQueue = queue
@@ -139,6 +151,9 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
             transfers = [:]
             prefix = Data()
             session.invalidateAndCancel()
+            if ownsFetchPool {
+                fetchPool.invalidate()
+            }
         }
     }
 
@@ -236,7 +251,8 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
             preloadCompletion = completion
             preloadProgressHandler = onProgress
 
-            withFile(soft: false) { [self] result in
+            // Soft probe: transient prewarm failures must never poison actual playback.
+            withFile(soft: true) { [self] result in
                 guard generation == preloadGeneration, !invalidated else { return }
                 switch result {
                 case .failure(let error):
@@ -265,8 +281,9 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
                                 guard actualSize == size else {
                                     throw AppError("预缓存期间媒体文件长度发生变化")
                                 }
-                                guard Int64(raw.count) == end - cursor else {
-                                    throw AppError("媒体预缓存数据不完整：期望 \(end - cursor) 字节，实际 \(raw.count) 字节")
+                                let requestedCount = end - cursor
+                                guard !raw.isEmpty, Int64(raw.count) <= requestedCount else {
+                                    throw AppError("媒体预缓存数据不完整：期望不超过 \(requestedCount) 字节，实际 \(raw.count) 字节")
                                 }
 
                                 let chunk = Data(raw)
@@ -293,7 +310,7 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
                                         continuation.resume(returning: snapshot)
                                     }
                                 }
-                                cursor = end
+                                cursor += Int64(raw.count)
                             }
 
                             self.queue.async { [self] in
@@ -368,9 +385,9 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Reads bytes a to b of `source`, and the file's size.
+    /// Reads bytes a to b of `source`, and the file's size, reusing warm HTTP connections.
     private func fetch(_ source: URL, _ a: Int64, _ b: Int64) async throws -> ([UInt8], Int64) {
-        try await BoundedRangeFetcher().run(source, start: a, end: b)
+        try await fetchPool.run(source, start: a, end: b)
     }
 
     // MARK: - Serving ranges
@@ -480,20 +497,16 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
 }
 
 /// RangeSink is where a range of the file goes, as it arrives: a loading
-/// request of AVFoundation's, or a response of `StreamServer`'s. The
-/// loader calls it on its queue.
+/// request of AVFoundation's, or a response of `StreamServer`'s.
 protocol RangeSink: AnyObject, Sendable {
     var isCancelled: Bool { get }
-    /// Takes the next bytes; false when it holds enough not yet sent on,
-    /// and the loader should wait for `whenReady` before sending more.
     func respond(_ data: Data) -> Bool
-    /// Calls `ready`, on any queue, once it takes more again.
     func whenReady(_ ready: @escaping @Sendable () -> Void)
     func finish(_ error: Error?)
 }
 
 /// LoadingSink passes a range to the loading request that wants it.
-private final class LoadingSink: RangeSink, @unchecked Sendable { // used on the loader's queue
+private final class LoadingSink: RangeSink, @unchecked Sendable {
     let req: AVAssetResourceLoadingRequest
 
     init(_ req: AVAssetResourceLoadingRequest) {
@@ -554,7 +567,6 @@ extension StreamLoader: URLSessionDataDelegate {
         }
         switch http.statusCode {
         case 206:
-            // The range must start where it was asked to.
             if let cr = http.value(forHTTPHeaderField: "Content-Range"),
                let first = cr.split(separator: " ").last?.split(separator: "-").first, Int64(first) != t.next {
                 completionHandler(.cancel)
@@ -585,10 +597,9 @@ extension StreamLoader: URLSessionDataDelegate {
         good = t.source
         if t.next >= t.end {
             transfers[dataTask.taskIdentifier] = nil
-            dataTask.cancel() // a CDN that sent the whole file sends more
+            dataTask.cancel()
             t.request.finish(nil)
         } else if !more {
-            // Holds off the CDN until the sink has sent on what it holds.
             dataTask.suspend()
             t.request.whenReady { [weak dataTask] in dataTask?.resume() }
         }
@@ -600,8 +611,6 @@ extension StreamLoader: URLSessionDataDelegate {
             t.request.finish(nil)
             return
         }
-        // The download broke off, or never started: go on from where it
-        // stopped, from the other source when there is one.
         if t.tries < 2 && !invalidated {
             let other = (t.source + 1) % sources.count
             transfer(t.request, from: t.next, to: t.end, source: other, tries: t.tries + 1)
@@ -611,93 +620,112 @@ extension StreamLoader: URLSessionDataDelegate {
     }
 }
 
-/// The file's size from a response to a range request.
-private func totalSize(_ http: HTTPURLResponse) -> Int64? {
-    if let cr = http.value(forHTTPHeaderField: "Content-Range"), let slash = cr.lastIndex(of: "/") {
-        return Int64(cr[cr.index(after: slash)...])
-    }
-    return http.expectedContentLength > 0 ? http.expectedContentLength : nil
-}
-
-
-/// Reads only the requested byte range. If a CDN ignores Range and tries to
-/// return the whole video, the probe rejects large 200 responses before
-/// accepting their body, preventing a prewarm request from buffering a file.
-private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// Shared ephemeral URLSession pool for bounded HTTP Range prefetches.
+/// Reuses warm TCP/TLS connections across chunks and episodes while never writing
+/// media bodies to URLCache disk storage.
+private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     typealias Outcome = ([UInt8], Int64)
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Outcome, Error>?
-    private var session: URLSession?
-    private var task: URLSessionDataTask?
-    private var finished = false
 
-    private var requestedStart: Int64 = 0
-    private var requestedEnd: Int64 = 0
-    private var totalSize: Int64 = 0
-    private var skipRemaining: Int64 = 0
-    private var expectedCount = 0
-    private var received = Data()
+    static let shared: RangeFetchPool = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 6
+        return RangeFetchPool(configuration: config)
+    }()
+
+    private final class FetchState {
+        let requestedStart: Int64
+        let requestedEnd: Int64
+        var continuation: CheckedContinuation<Outcome, Error>?
+        var task: URLSessionDataTask?
+        var taskID: Int?
+        var finished = false
+        var totalSize: Int64 = 0
+        var expectedCount = 0
+        var received = Data()
+
+        init(start: Int64, end: Int64) {
+            requestedStart = start
+            requestedEnd = end
+        }
+    }
+
+    private let lock = NSLock()
+    private var session: URLSession!
+    private var active: [Int: FetchState] = [:]
+
+    init(configuration: URLSessionConfiguration) {
+        super.init()
+        let copy = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        copy.timeoutIntervalForRequest = 20
+        copy.requestCachePolicy = .reloadIgnoringLocalCacheData
+        copy.urlCache = nil
+        let delegateQueue = OperationQueue()
+        delegateQueue.maxConcurrentOperationCount = 1
+        session = URLSession(configuration: copy, delegate: self, delegateQueue: delegateQueue)
+    }
+
+    func invalidate() {
+        lock.lock()
+        let pending = Array(active.values)
+        active.removeAll()
+        lock.unlock()
+        for state in pending {
+            finish(state, result: .failure(CancellationError()))
+        }
+        session.invalidateAndCancel()
+    }
 
     func run(_ url: URL, start: Int64, end: Int64) async throws -> Outcome {
         guard start >= 0, end >= start else { throw AppError("媒体 Range 区间无效") }
-        requestedStart = start
-        requestedEnd = end
+        let state = FetchState(start: start, end: end)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Outcome, Error>) in
                 lock.lock()
-                guard !finished else {
+                guard !state.finished else {
                     lock.unlock()
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                self.continuation = continuation
-                let configuration = URLSessionConfiguration.ephemeral
-                configuration.timeoutIntervalForRequest = 20
-                configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-                let delegateQueue = OperationQueue()
-                delegateQueue.maxConcurrentOperationCount = 1
-                session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
-
+                state.continuation = continuation
                 var request = URLRequest(url: url)
                 request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
                 request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                let dataTask = session?.dataTask(with: request)
-                task = dataTask
+                let dataTask = session.dataTask(with: request)
+                state.task = dataTask
+                state.taskID = dataTask.taskIdentifier
+                active[dataTask.taskIdentifier] = state
                 lock.unlock()
-                dataTask?.resume()
+                dataTask.resume()
             }
         } onCancel: {
-            self.cancel()
+            self.finish(state, result: .failure(CancellationError()))
         }
     }
 
-    private func cancel() {
-        task?.cancel()
-        finish(.failure(CancellationError()))
-    }
-
-    private func finish(_ result: Result<Outcome, Error>) {
+    private func finish(_ state: FetchState, result: Result<Outcome, Error>) {
         lock.lock()
-        guard !finished else {
+        guard !state.finished else {
             lock.unlock()
             return
         }
-        finished = true
-        let continuation = self.continuation
-        self.continuation = nil
+        state.finished = true
+        let continuation = state.continuation
+        state.continuation = nil
+        let task = state.task
+        state.task = nil
+        if let id = state.taskID {
+            active.removeValue(forKey: id)
+        }
         lock.unlock()
 
         task?.cancel()
-        session?.finishTasksAndInvalidate()
         switch result {
         case .success(let value): continuation?.resume(returning: value)
         case .failure(let error): continuation?.resume(throwing: error)
         }
-    }
-
-    private func fail(_ message: String) {
-        finish(.failure(AppError(message)))
     }
 
     func urlSession(
@@ -706,13 +734,21 @@ private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unch
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        lock.lock()
+        let state = active[dataTask.taskIdentifier]
+        lock.unlock()
+        guard let state else {
+            completionHandler(.cancel)
+            return
+        }
         guard let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
-            fail("CDN 没有返回 HTTP 响应")
+            finish(state, result: .failure(AppError("CDN 没有返回 HTTP 响应")))
             return
         }
 
         let total: Int64
+        let endExclusive: Int64
         switch http.statusCode {
         case 206:
             guard
@@ -720,79 +756,96 @@ private final class BoundedRangeFetcher: NSObject, URLSessionDataDelegate, @unch
                 let rangeText = header.split(separator: " ").last,
                 let slash = rangeText.firstIndex(of: "/"),
                 let dash = rangeText.firstIndex(of: "-"),
+                dash < slash,
                 let responseStart = Int64(rangeText[..<dash]),
+                let responseEnd = Int64(rangeText[rangeText.index(after: dash)..<slash]),
                 let parsedTotal = Int64(rangeText[rangeText.index(after: slash)...]),
-                responseStart == requestedStart,
-                parsedTotal > requestedStart
+                responseStart == state.requestedStart,
+                responseEnd >= responseStart,
+                parsedTotal > responseEnd
             else {
                 completionHandler(.cancel)
-                fail("CDN 返回的 Content-Range 无效")
+                finish(state, result: .failure(AppError("CDN 返回的 Content-Range 无效")))
                 return
             }
             total = parsedTotal
-            skipRemaining = 0
+            endExclusive = min(parsedTotal, min(state.requestedEnd, responseEnd) + 1)
         case 200:
-            // Some CDNs ignore Range. Still read the response as a stream:
-            // discard bytes before the requested offset and stop as soon as
-            // the requested slice is complete. Only the requested slice is
-            // retained in memory; the rest of a large video is never buffered.
-            let length = http.expectedContentLength
-            guard length > requestedStart else {
+            // Only allow 200 fallback at offset 0 (head probe); reject non-zero offsets to avoid O(N^2) traffic.
+            guard state.requestedStart == 0 else {
                 completionHandler(.cancel)
-                fail("CDN 未提供有效文件大小或文件太短")
+                finish(state, result: .failure(AppError("CDN 忽略了 Range 请求（返回 HTTP 200），已停止分段预取")))
+                return
+            }
+            let length = http.expectedContentLength
+            guard length > 0 else {
+                completionHandler(.cancel)
+                finish(state, result: .failure(AppError("CDN 未提供有效文件大小或文件太短")))
                 return
             }
             total = length
-            skipRemaining = requestedStart
+            endExclusive = min(length, state.requestedEnd + 1)
         default:
             completionHandler(.cancel)
-            fail("CDN 返回 HTTP \(http.statusCode)")
+            finish(state, result: .failure(AppError("CDN 返回 HTTP \(http.statusCode)")))
             return
         }
 
-        totalSize = total
-        let endExclusive = min(total, requestedEnd + 1)
-        expectedCount = Int(max(0, endExclusive - requestedStart))
-        guard expectedCount > 0 else {
+        let expected = Int(max(0, endExclusive - state.requestedStart))
+        guard expected > 0 else {
             completionHandler(.cancel)
-            fail("CDN 返回的媒体文件长度不足")
+            finish(state, result: .failure(AppError("CDN 返回的媒体文件长度不足")))
             return
         }
+
+        lock.lock()
+        guard !state.finished else {
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        state.totalSize = total
+        state.expectedCount = expected
+        state.received.reserveCapacity(expected)
+        lock.unlock()
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
-        let alreadyFinished = finished
+        guard let state = active[dataTask.taskIdentifier], !state.finished else {
+            lock.unlock()
+            return
+        }
+        let remaining = state.expectedCount - state.received.count
+        if remaining > 0 && !data.isEmpty {
+            state.received.append(data.prefix(remaining))
+        }
+        let done = state.expectedCount > 0 && state.received.count >= state.expectedCount
+        let payload = done ? Array(state.received) : nil
+        let total = state.totalSize
         lock.unlock()
-        guard !alreadyFinished else { return }
 
-        var payload = data
-        if skipRemaining > 0 {
-            let drop = Int(min(skipRemaining, Int64(payload.count)))
-            payload = Data(payload.dropFirst(drop))
-            skipRemaining -= Int64(drop)
-        }
-        let remaining = expectedCount - received.count
-        if remaining > 0 && !payload.isEmpty {
-            received.append(payload.prefix(remaining))
-        }
-        if received.count >= expectedCount {
-            finish(.success((Array(received), totalSize)))
+        if let payload {
+            finish(state, result: .success((payload, total)))
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let alreadyFinished = finished
+        guard let state = active[task.taskIdentifier], !state.finished else {
+            lock.unlock()
+            return
+        }
+        let ok = error == nil && state.expectedCount > 0 && state.received.count == state.expectedCount && state.totalSize > 0
+        let payload = ok ? Array(state.received) : nil
+        let total = state.totalSize
         lock.unlock()
-        guard !alreadyFinished else { return }
 
-        if error == nil, received.count == expectedCount, totalSize > 0 {
-            finish(.success((Array(received), totalSize)))
+        if let payload {
+            finish(state, result: .success((payload, total)))
         } else {
-            finish(.failure(error ?? AppError("CDN 返回的数据不完整")))
+            finish(state, result: .failure(error ?? AppError("CDN 返回的数据不完整")))
         }
     }
 }
-
