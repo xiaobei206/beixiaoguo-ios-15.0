@@ -466,8 +466,8 @@ grep -Fq 'avPlayer.defaultRate = speed' BeixiaoguoCore/Sources/BeixiaoguoCore/Pl
   echo "The app speed menu must sync into AVPlayer.defaultRate."
   exit 1
 }
-grep -Fq 'private func resumeAtSelectedSpeed()' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
-  echo "Playback resume must use the selected playback rate."
+grep -Fq 'private func resumeAtSelectedSpeed(path:' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Playback resume must keep a path-tagged startup entry point."
   exit 1
 }
 
