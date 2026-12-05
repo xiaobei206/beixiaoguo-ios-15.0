@@ -1,3 +1,12 @@
+## Current main interaction update — unreleased
+
+- Keep the current release/build identity unchanged until an installable test build or formal release is explicitly requested.
+- Preserve the two-tap flow after chrome auto-hides: first short canvas tap reveals controls; a second tap with controls visible pauses. Do not change the first tap into an immediate pause.
+- Playback state has no central pause button. Paused state shows a 54 pt rounded vector play triangle with an 88 pt hit target; tapping it resumes playback and immediately hides chrome.
+- Long press remains one DragGesture plus the existing 450 ms delay and 12 pt touch-slop cancellation. While unlocked, upward movement enters lock confirmation at 40 pt and returns to neutral only inside 28 pt. While locked, downward movement enters exit confirmation at 40 pt and returns to neutral only inside 28 pt. Light haptics fire on confirmation entry only.
+- Holding hides the normal toolbar, transport controls, PiP/cast buttons and diagnostics. Four prompts sit above a thin white progress line; portrait temporarily replaces the episode-sheet bar with the 2.0× status at the same height, while landscape places the status beneath the progress line.
+- PlayerManager owns the semantic transition: unlocked + .up locks 2×; locked + .down unlocks and restores baseSpeed. Opposite-direction releases do not change the stable state.
+- The current interaction contract and static regression gate are updated together. GitHub Actions must pass Core tests, iOS 15 compatibility checks, simulator build, device Archive and IPA packaging; iOS 15.6 / 16.1 real-device touch/layout checks remain necessary.
 # iOS 15 player development handoff
 
 ## Current release correction — v1.0.32

@@ -272,6 +272,48 @@ observer = s[start:start + 12000]
 assert "self.doubleSpeedState == .off" in observer, "Playback-status KVO must ignore temporary/locked 2x."
 assert "self.selectSpeed(selectedRate)" in observer, "External native rate choices must update baseSpeed via selectSpeed."
 PY
+# Guard pause-only center play affordance and Redfruit-style long-press transitions.
+python3 - <<'PY'
+from pathlib import Path
+
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+
+chrome = screen[screen.index("private var shouldShowChrome"):screen.index("private var hasStatusMessage")]
+assert "guard gestureMode != .holding else { return false }" in chrome, "Normal chrome must be hidden while holding."
+assert "DoubleSpeedHintPill(state: currentHoldPromptState)" in screen, "Missing four-state hold prompt."
+assert "DoubleSpeedBottomStatusView(rate: 2.0)" in screen, "Missing bottom 2x status view."
+assert "private func doubleSpeedSlimProgressBar()" in screen, "Missing slim hold progress line."
+
+play = screen[screen.index("private func videoArea"):screen.index("private func bottomControls")]
+assert "if !player.isPlaying && isVideoFrameReady" in play, "Center play affordance must be paused-only and wait for a frame."
+assert "RoundedPlayTriangle(cornerRatio: 0.18)" in play, "Center play affordance must use the rounded vector shape."
+assert 'Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")' not in play, "Do not restore a central pause/play toggle."
+assert "hideChromeAfterEpisodeChange = false" in play, "Manual play must clear the pending episode-transition flag."
+
+observer = screen[screen.index(".onChange(of: player.isPlaying)"):screen.index(".onChange(of: pictureInPicture.failureMessage)")]
+assert "if controlsVisible || hideChromeAfterEpisodeChange" in observer, "Play tap must not flash the chrome back on."
+
+changed = screen[screen.index("private func handleVideoGestureChanged"):screen.index("private func handleVideoGestureEnded")]
+hold = changed[changed.index("case .holding:"):changed.index("case .idle, .undecided, .revealOnly:")]
+assert "let enterThreshold: CGFloat = 40" in hold and "let exitThreshold: CGFloat = 28" in hold, "Hold confirmation must use 40/28 pt hysteresis."
+assert "holdDy <= -enterThreshold" in hold and "holdDy >= enterThreshold" in hold, "Unlocked up / locked down must be the entry directions."
+assert "holdDy <= -exitThreshold" in hold and "holdDy >= exitThreshold" in hold, "Hold confirmation must use hysteresis exit thresholds."
+assert "enteredConfirm" in hold and "if enteredConfirm" in hold, "Haptics must fire only when entering confirmation."
+
+ended = screen[screen.index("private func handleVideoGestureEnded"):screen.index("private func moveEpisode(next:")]
+reveal = ended[ended.index("case .revealOnly:"):ended.index("case .undecided, .idle:")]
+assert "break" in reveal and "player.togglePlayback()" not in reveal, "Preserve first-tap reveal without pause."
+undecided = ended[ended.index("case .undecided, .idle:"):ended.index("case .vertical:")]
+assert "player.togglePlayback()" in undecided, "Second tap with controls visible must still pause."
+
+manager_hold = manager[manager.index("public func endHold(direction:"):manager.index("private func clearDoubleSpeedStateForDismissal")]
+assert "if direction == .down" in manager_hold and "} else if direction == .up {" in manager_hold, "PlayerManager directions must be up-to-lock and down-to-unlock."
+assert "testUpLocksAndDownUnlocksWhilePreservingBaseSpeed" in tests, "Missing direction regression test."
+assert "manager.endHold(direction: .up)" in tests and "manager.endHold(direction: .down)" in tests, "Tests must cover both hold directions."
+assert "private struct RoundedPlayTriangle: Shape" in screen and "path.addArc(tangent1End:" in screen, "Missing rounded iOS 15 vector play shape."
+PY
 grep -Fq 'public func endHold(direction: PlayerDoubleSpeedHoldDirection = .none)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Hold end must encode up/down/release."; exit 1; }
 grep -Fq 'scheduleAutoHide()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Completed player interactions must restart the control auto-hide timer."

@@ -121,21 +121,32 @@ final class PlayerManagerDoubleSpeedTests: XCTestCase {
             XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
         }
     }
-    func testLockSurvivesRepeatHoldAndUnlocksOnlyOnUp() async {
+    func testUpLocksAndDownUnlocksWhilePreservingBaseSpeed() async {
         await MainActor.run {
             let manager = PlayerManager(client: nil)
             manager.selectSpeed(5.0)
+
             manager.beginHold()
             manager.endHold(direction: .down)
+            XCTAssertEqual(manager.doubleSpeedState, .off, "Down must not lock an initially-unlocked hold.")
+            XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
+
+            manager.beginHold()
+            manager.endHold(direction: .up)
             XCTAssertEqual(manager.doubleSpeedState, .locked)
             XCTAssertEqual(manager.speed, 2.0, accuracy: 0.001)
             XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
+
             manager.beginHold()
             manager.endHold(direction: .none)
             XCTAssertEqual(manager.doubleSpeedState, .locked)
-            XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
             manager.beginHold()
             manager.endHold(direction: .up)
+            XCTAssertEqual(manager.doubleSpeedState, .locked)
+            XCTAssertEqual(manager.speed, 2.0, accuracy: 0.001)
+
+            manager.beginHold()
+            manager.endHold(direction: .down)
             XCTAssertEqual(manager.doubleSpeedState, .off)
             XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)
             XCTAssertEqual(manager.baseSpeed, 5.0, accuracy: 0.001)
@@ -146,7 +157,7 @@ final class PlayerManagerDoubleSpeedTests: XCTestCase {
             let manager = PlayerManager(client: nil)
             manager.selectSpeed(5.0)
             manager.beginHold()
-            manager.endHold(direction: .down)
+            manager.endHold(direction: .up)
             manager.selectSpeed(3.0)
             XCTAssertEqual(manager.doubleSpeedState, .off)
             XCTAssertEqual(manager.speed, 3.0, accuracy: 0.001)
@@ -158,7 +169,7 @@ final class PlayerManagerDoubleSpeedTests: XCTestCase {
             let manager = PlayerManager(client: nil)
             manager.selectSpeed(5.0)
             manager.beginHold()
-            manager.endHold(direction: .down)
+            manager.endHold(direction: .up)
             manager.dismiss()
             XCTAssertEqual(manager.doubleSpeedState, .off)
             XCTAssertEqual(manager.speed, 5.0, accuracy: 0.001)

@@ -18,18 +18,20 @@ Use the current player interaction in `xiaobei206/kaixinguo-android` as the beha
 
 ## Touch behavior
 
-- When controls are hidden, a tap reveals them without also pausing. A movement beyond touch slop is still processed as a gesture; hidden controls must not swallow vertical episode changes or horizontal brightness/seek gestures.
-- When controls are visible, a video-canvas tap toggles play/pause.
-- The center play/pause button remains separate from the timeline.
-- The timeline is draggable and the left/right skip buttons seek by 10 seconds. Timeline dragging and horizontal seek share the same thumbnail/time preview. The center play/pause button is hidden while either scrubbing interaction is active.
+- Preserve the two-tap flow after chrome auto-hides: the first short canvas tap reveals controls without pausing; a second tap with controls visible toggles playback. Movement beyond touch slop remains a gesture; hidden controls must not swallow vertical episode changes or horizontal brightness/seek gestures.
+- While playback is running, there is no central pause button; a video-canvas tap pauses. While paused and after the first video frame is ready, show only a rounded vector play triangle (54 pt glyph, 88 pt hit target). Tapping the triangle resumes playback and immediately hides the chrome. Hide the play affordance while scrubbing, seeking, holding or loading.
+- The timeline is draggable and the left/right skip buttons seek by 10 seconds. Timeline dragging and horizontal seek share the same thumbnail/time preview.
 - Vertical swipe up goes to the next episode; swipe down goes to the previous episode. Invalid boundary swipes show a short message instead of switching.
 - Ordinary vertical swipes switch episodes: up goes to the next episode and down to the previous episode. A single DragGesture starts a 450 ms hold timer; movement beyond 12 pt cancels the timer.
-- After a stationary 450 ms hold wins, 2x stays active until release. Releasing without a directional threshold restores the selected base rate; down by at least 40 pt locks 2x while preserving baseSpeed. During a locked repeat hold, no swipe retains the lock and up by at least 40 pt unlocks/restores baseSpeed.
+- After a stationary 450 ms hold wins, 2x stays active until release. When unlocked, up by 40 pt enters “松手锁定倍速”; it remains confirmed until returning inside 28 pt. Releasing in that state locks 2x and preserves baseSpeed; releasing without confirmation restores the selected base rate.
+- During a locked repeat hold, down by 40 pt enters “松手退出倍速”; it remains confirmed until returning inside 28 pt. Releasing in that state unlocks and restores baseSpeed; no swipe or an up swipe retains the lock. Light haptics fire only on entering a confirmation state.
+- While holding, hide the normal toolbar, bottom transport controls, PiP/cast affordances and diagnostics. Show one of four prompts (“上滑锁定倍速” / “松手锁定倍速” / “下滑退出倍速” / “松手退出倍速”), a fine white progress line and animated 2.0× status. In portrait the status replaces the episode-sheet entry without changing its reserved height; landscape places the status below the progress line.
 - The lock state is explicit (off / held / locked) and separate from selected base speed. Menu speed selection clears a lock and updates baseSpeed; dismissal restores it; locked 2x survives episode transitions.
 - @GestureState tracks the drag lifetime and cleans up speed, seeking, and interrupted swipe state when SwiftUI cancels the gesture.
-- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. A valid long-press temporarily enables 2x; swipe down while held locks it, and a later hold with swipe up restores the previous speed. Directional locking is evaluated only after the long-press has actually won.
+- Horizontal swipe in the upper half adjusts screen brightness; horizontal swipe in the lower half previews a real video-frame thumbnail, target time and total duration, then seeks on release. A valid long-press temporarily enables 2x; swipe up while held locks it, and a later hold with swipe down restores the previous speed. Directional locking is evaluated only after the long-press has actually won.
 - Controls auto-hide after three seconds of playback idle; after every real episode identity change (manual swipe, autoplay, drawer selection or season selection), controls auto-hide 0.5 seconds after playback starts. The shared observer preserves the last non-nil episode ID across loading. Locked 2x only displays a small non-interactive status label; it does not pin the whole toolbar. Menus and paused/loading/scrubbing states keep their relevant controls visible.
 - The season/episode drawer is shown only in portrait. It supports season chips, 50-episode ranges for long series, current-episode highlighting/scroll-to-current, independent scrolling, expansion by dragging the handle, and immediate playback on selection. Grid items use a stable identifiable row model, not tuple key paths.
+
 
 ## Rendering and system integration
 

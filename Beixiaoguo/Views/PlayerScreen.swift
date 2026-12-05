@@ -81,10 +81,18 @@ struct PlayerScreen: View {
     private let accent = Color(red: 1.0, green: 0.25, blue: 0.25)
 
     private var shouldShowChrome: Bool {
-        controlsVisible || !player.isPlaying || dualLocked || player.isLoading ||
+        guard gestureMode != .holding else { return false }
+        return controlsVisible || !player.isPlaying || dualLocked || player.isLoading ||
         player.errorMessage != nil || player.completionMessage != nil ||
         showCast || showMoreMenu || showEpisodes || statusMessage != nil ||
         updateAlertPresented
+    }
+
+    private var currentHoldPromptState: DoubleSpeedHoldPromptState {
+        if holdStartedLocked {
+            return holdSwipeDirection == .down ? .releaseToExit : .swipeDownToExit
+        }
+        return holdSwipeDirection == .up ? .releaseToLock : .swipeUpToLock
     }
 
     private var hasStatusMessage: Bool {
@@ -186,8 +194,11 @@ struct PlayerScreen: View {
         }
         .onChange(of: player.isPlaying) { playing in
             if playing {
-                // scheduleAutoHide selects the short deadline while a transition is pending.
-                scheduleAutoHide()
+                // A paused-state play tap hides chrome immediately. Do not let
+                // this observer re-show it; real episode transitions still auto-hide.
+                if controlsVisible || hideChromeAfterEpisodeChange {
+                    scheduleAutoHide()
+                }
             } else {
                 autoHideTask?.cancel()
                 withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
@@ -373,19 +384,12 @@ struct PlayerScreen: View {
             }
 
             if gestureMode == .holding {
-                VStack(spacing: 5) {
-                    Text("2 倍速播放中")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("松手恢复原倍速")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.78))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color.black.opacity(0.70), in: Capsule())
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, topInset + 88)
+                doubleSpeedHoldOverlay(
+                    size: size,
+                    isLandscape: isLandscape,
+                    bottomInset: bottomInset
+                )
+                .frame(width: size.width, height: size.height, alignment: .bottom)
                 .allowsHitTesting(false)
                 .zIndex(6)
             }
@@ -407,7 +411,7 @@ struct PlayerScreen: View {
                 .zIndex(6)
             }
 
-            if diagnosticsVisible {
+            if diagnosticsVisible && gestureMode != .holding {
                 playbackDiagnosticsOverlay(
                     horizontalInset: horizontalInset,
                     topInset: topInset,
@@ -450,23 +454,29 @@ struct PlayerScreen: View {
                 .position(x: horizontalInset + 38 + 76, y: topInset + 48 + 22)
                 .zIndex(5)
 
-                if !(isScrubbing || seekGestureTarget != nil || gestureMode == .holding || player.isLoading) {
-                Button {
-                    player.togglePlayback()
-                    controlsVisible = true
-                    scheduleAutoHide()
-                } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 23, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 58, height: 58)
-                        .background(Color.black.opacity(0.52), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
-                .position(x: size.width / 2, y: size.height / 2)
-                .zIndex(5)
+                if !player.isPlaying && isVideoFrameReady &&
+                   !(isScrubbing || seekGestureTarget != nil || gestureMode == .holding || player.isLoading) {
+                    Button {
+                        autoHideTask?.cancel()
+                        hideChromeAfterEpisodeChange = false
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            controlsVisible = false
+                        }
+                        player.togglePlayback()
+                    } label: {
+                        RoundedPlayTriangle(cornerRatio: 0.18)
+                            .fill(Color.white.opacity(0.86))
+                            .frame(width: 54, height: 54)
+                            .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 2)
+                            .offset(x: 3)
+                            .frame(width: 88, height: 88)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("播放")
+                    .position(x: size.width / 2, y: size.height / 2)
+                    .transition(.opacity.combined(with: .scale(scale: 1.10)))
+                    .zIndex(5)
                 }
 
                 bottomControls(size: size, bottomInset: bottomInset)
@@ -792,42 +802,107 @@ struct PlayerScreen: View {
         }
     }
 
+    private func doubleSpeedHoldOverlay(
+        size: CGSize,
+        isLandscape: Bool,
+        bottomInset: CGFloat
+    ) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            DoubleSpeedHintPill(state: currentHoldPromptState)
+                .padding(.bottom, 26)
+
+            doubleSpeedSlimProgressBar()
+                .padding(.horizontal, max(horizontalPadding(for: size.width), CGFloat(14)))
+                .padding(.bottom, isLandscape ? 8 : 2)
+
+            if isLandscape {
+                DoubleSpeedBottomStatusView(rate: 2.0)
+                    .frame(height: 36)
+                    .padding(.bottom, max(bottomInset, 8))
+            }
+        }
+    }
+
+    private func doubleSpeedSlimProgressBar() -> some View {
+        GeometryReader { geometry in
+            let duration = player.duration.isFinite && player.duration > 0 ? player.duration : 0.001
+            let position = player.position.isFinite ? player.position : 0
+            let fraction = CGFloat(min(1, max(0, position / duration)))
+            let fillWidth = geometry.size.width * fraction
+            let dotSize: CGFloat = 6
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(height: 2)
+
+                Capsule()
+                    .fill(Color.white.opacity(0.88))
+                    .frame(width: max(0, fillWidth), height: 2)
+
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: dotSize, height: dotSize)
+                    .offset(
+                        x: min(
+                            max(0, fillWidth - dotSize / 2),
+                            max(0, geometry.size.width - dotSize)
+                        )
+                    )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(height: 12)
+    }
+
     private func episodeBar(bottomInset: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Button {
-                episodeDrawerExpanded = false
-                showEpisodes = true
-                controlsVisible = true
-                autoHideTask?.cancel()
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "rectangle.grid.3x2")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("选集")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("·")
-                        .foregroundColor(.white.opacity(0.45))
-                    Text(player.currentEpisodes.isEmpty ? "分集列表" : "全\(player.currentEpisodes.count)集")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white.opacity(0.76))
-                    Spacer()
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.76))
+            if gestureMode == .holding {
+                DoubleSpeedBottomStatusView(rate: 2.0)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(Color.black)
+                    .transition(.opacity)
+            } else {
+                Button {
+                    episodeDrawerExpanded = false
+                    showEpisodes = true
+                    controlsVisible = true
+                    autoHideTask?.cancel()
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "rectangle.grid.3x2")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("选集")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("·")
+                            .foregroundColor(.white.opacity(0.45))
+                        Text(player.currentEpisodes.isEmpty ? "分集列表" : "全\(player.currentEpisodes.count)集")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.76))
+                        Spacer()
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.76))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(Color(red: 0.10, green: 0.11, blue: 0.13))
+                    .contentShape(Rectangle())
                 }
-                .foregroundColor(.white)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(Color(red: 0.10, green: 0.11, blue: 0.13))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("打开选集面板")
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("打开选集面板")
 
             Color.black.frame(height: bottomInset)
         }
         .background(Color.black)
+        .animation(.easeInOut(duration: 0.15), value: gestureMode == .holding)
     }
 
     private func episodeDrawerOverlay(size: CGSize, bottomInset: CGFloat) -> some View {
@@ -1604,11 +1679,32 @@ struct PlayerScreen: View {
             if let target = seekGestureTarget { requestSeekThumbnail(at: target) }
         case .holding:
             let holdDy = value.location.y - holdReferenceY
-            let threshold: CGFloat = 40
+            let enterThreshold: CGFloat = 40
+            let exitThreshold: CGFloat = 28
+            let nextDirection: PlayerDoubleSpeedHoldDirection
+
             if holdStartedLocked {
-                holdSwipeDirection = holdDy <= -threshold ? .up : .none
+                // Locked: enter down-to-exit at 40 pt; stay confirmed until pulled inside 28 pt.
+                if holdSwipeDirection == .down {
+                    nextDirection = holdDy >= exitThreshold ? .down : .none
+                } else {
+                    nextDirection = holdDy >= enterThreshold ? .down : .none
+                }
             } else {
-                holdSwipeDirection = holdDy >= threshold ? .down : .none
+                // Unlocked: enter up-to-lock at -40 pt; stay confirmed until pulled inside -28 pt.
+                if holdSwipeDirection == .up {
+                    nextDirection = holdDy <= -exitThreshold ? .up : .none
+                } else {
+                    nextDirection = holdDy <= -enterThreshold ? .up : .none
+                }
+            }
+
+            if nextDirection != holdSwipeDirection {
+                let enteredConfirm = holdSwipeDirection == .none && nextDirection != .none
+                holdSwipeDirection = nextDirection
+                if enteredConfirm {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
             }
         case .idle, .undecided, .revealOnly:
             break
@@ -1659,7 +1755,12 @@ struct PlayerScreen: View {
             if !resume { scheduleAutoHide() }
         case .holding:
             player.endHold(direction: holdSwipeDirection)
-            scheduleAutoHide()
+            if player.isPlaying {
+                controlsVisible = false
+                autoHideTask?.cancel()
+            } else {
+                scheduleAutoHide()
+            }
         }
 
         gestureStartPoint = nil
@@ -2655,5 +2756,136 @@ private final class DanmakuDrawingView: UIView {
     }
 }
 
+private enum DoubleSpeedHoldPromptState: Equatable {
+    case swipeUpToLock, releaseToLock, swipeDownToExit, releaseToExit
 
+    var isHighlighted: Bool {
+        self == .releaseToLock || self == .releaseToExit
+    }
+
+    var title: String {
+        switch self {
+        case .swipeUpToLock: return "上滑锁定倍速"
+        case .releaseToLock: return "松手锁定倍速"
+        case .swipeDownToExit: return "下滑退出倍速"
+        case .releaseToExit: return "松手退出倍速"
+        }
+    }
+}
+
+private struct DoubleSpeedHintPill: View {
+    let state: DoubleSpeedHoldPromptState
+
+    var body: some View {
+        HStack(spacing: 7) {
+            iconView
+            Text(state.title)
+                .font(.system(size: 14, weight: .medium))
+        }
+        .foregroundColor(state.isHighlighted ? Color.black.opacity(0.90) : Color.white.opacity(0.92))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 11)
+        .background(Capsule().fill(state.isHighlighted ? Color.white.opacity(0.76) : Color.black.opacity(0.45)))
+        .animation(.easeInOut(duration: 0.14), value: state)
+    }
+
+    @ViewBuilder
+    private var iconView: some View {
+        switch state {
+        case .swipeUpToLock:
+            DoubleSpeedChevronStack(pointingUp: true)
+        case .releaseToLock:
+            Image(systemName: "lock.open").font(.system(size: 14, weight: .semibold))
+        case .swipeDownToExit:
+            DoubleSpeedChevronStack(pointingUp: false)
+        case .releaseToExit:
+            Image(systemName: "lock").font(.system(size: 14, weight: .semibold))
+        }
+    }
+}
+
+private struct DoubleSpeedChevronStack: View {
+    let pointingUp: Bool
+
+    var body: some View {
+        let symbol = pointingUp ? "chevron.up" : "chevron.down"
+        VStack(spacing: -5) {
+            Image(systemName: symbol)
+            Image(systemName: symbol)
+        }
+        .font(.system(size: 10, weight: .semibold))
+    }
+}
+
+private struct DoubleSpeedBottomStatusView: View {
+    let rate: Float
+
+    var body: some View {
+        HStack(spacing: 9) {
+            DoubleSpeedFastForwardTriangles()
+            HStack(spacing: 0) {
+                Text(String(format: "%.1f", rate))
+                    .foregroundColor(Color(red: 0.91, green: 0.50, blue: 0.14))
+                    .font(.system(size: 16, weight: .semibold))
+                Text(" 倍速快进中")
+                    .foregroundColor(Color.white.opacity(0.94))
+                    .font(.system(size: 15, weight: .medium))
+            }
+        }
+    }
+}
+
+private struct DoubleSpeedFastForwardTriangles: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.20)) { context in
+            let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.20) % 3
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { index in
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(.white)
+                        .opacity(opacity(for: index, phase: phase))
+                        .animation(.easeInOut(duration: 0.16), value: phase)
+                }
+            }
+            .frame(width: 28, alignment: .leading)
+        }
+    }
+
+    private func opacity(for index: Int, phase: Int) -> Double {
+        let offset = (index - phase + 3) % 3
+        switch offset {
+        case 0: return 1.0
+        case 1: return 0.35
+        default: return 0.08
+        }
+    }
+}
+
+/// Rounded, full-bodied play glyph drawn as an iOS 15-compatible vector path.
+private struct RoundedPlayTriangle: Shape {
+    var cornerRatio: CGFloat = 0.18
+
+    func path(in rect: CGRect) -> Path {
+        let sideScale = max(0.01, min(rect.width, rect.height))
+        let k = min(max(cornerRatio, 0.04), 0.25)
+        let sqrt3 = CGFloat(3.0).squareRoot()
+        let virtualSide = sideScale / (1 - 2 * (sqrt3 - 1) * k)
+        let radius = virtualSide * k
+        let visualWidth = virtualSide * (sqrt3 / 2 - k)
+        let leftX = rect.midX - visualWidth / 2
+        let rightX = leftX + virtualSide * (sqrt3 / 2)
+        let topLeft = CGPoint(x: leftX, y: rect.midY - virtualSide / 2)
+        let bottomLeft = CGPoint(x: leftX, y: rect.midY + virtualSide / 2)
+        let rightTip = CGPoint(x: rightX, y: rect.midY)
+
+        var path = Path()
+        path.move(to: CGPoint(x: leftX, y: rect.midY))
+        path.addArc(tangent1End: topLeft, tangent2End: rightTip, radius: radius)
+        path.addArc(tangent1End: rightTip, tangent2End: bottomLeft, radius: radius)
+        path.addArc(tangent1End: bottomLeft, tangent2End: topLeft, radius: radius)
+        path.closeSubpath()
+        return path
+    }
+}
 

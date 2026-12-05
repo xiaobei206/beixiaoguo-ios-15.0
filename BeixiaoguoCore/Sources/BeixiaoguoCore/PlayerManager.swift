@@ -194,19 +194,19 @@ public final class PlayerManager: ObservableObject {
         if avPlayer.rate <= 0 { resumeAtSelectedSpeed() }
     }
 
-    /// Down locks 2x; when already locked, up unlocks and restores baseSpeed.
-    /// A repeated hold released without upward movement keeps the existing lock.
+    /// Up locks 2x; when already locked, down unlocks and restores baseSpeed.
+    /// A repeat hold without the matching direction keeps an existing lock.
     public func endHold(direction: PlayerDoubleSpeedHoldDirection = .none) {
         guard doubleSpeedState == .held else { return }
         if holdStartedFromLock {
-            if direction == .up {
+            if direction == .down {
                 doubleSpeedState = .off
                 applyEffectiveSpeed(baseSpeed)
             } else {
                 doubleSpeedState = .locked
                 applyEffectiveSpeed(2.0)
             }
-        } else if direction == .down {
+        } else if direction == .up {
             doubleSpeedState = .locked
             applyEffectiveSpeed(2.0)
         } else {
