@@ -190,9 +190,9 @@ public final class PlayerManager: ObservableObject {
         Task { await loadEpisode(at: index, resumeAt: resume) }
     }
 
-    /// Attach a decoder-native YUV output only after the user starts a vertical swipe.
-    /// Normal playback therefore keeps the AVPlayerLayer path free of snapshot consumers.
+    /// Keep the v1.0.37 permanent BGRA output on iOS 16+; iOS 15 attaches NV12 only during a swipe.
     public func beginVideoFrameCapture() {
+        if #available(iOS 16.0, *) { return }
         guard currentVideoOutput == nil, let item = avPlayer.currentItem else { return }
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -202,8 +202,9 @@ public final class PlayerManager: ObservableObject {
         currentVideoOutputItem = item
     }
 
-    /// Remove the temporary output immediately after snapshot capture or gesture cancellation.
+    /// Keep the permanent iOS 16+ output attached; remove only the temporary iOS 15 output.
     public func endVideoFrameCapture() {
+        if #available(iOS 16.0, *) { return }
         guard let output = currentVideoOutput else {
             currentVideoOutputItem = nil
             return
@@ -435,6 +436,9 @@ public final class PlayerManager: ObservableObject {
         clearObservers()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        // The permanent iOS 16+ output belonged to the detached item; release our reference.
+        currentVideoOutput = nil
+        currentVideoOutputItem = nil
         currentAsset?.cancelLoading()
         currentAsset = nil
         activeLoader?.invalidate()
@@ -561,9 +565,19 @@ public final class PlayerManager: ObservableObject {
                 item = AVPlayerItem(asset: asset)
             }
 
-            // Snapshot output is attached lazily only while a vertical swipe is active.
-            currentVideoOutput = nil
-            currentVideoOutputItem = nil
+            if #available(iOS 16.0, *) {
+                // Preserve the v1.0.37 iOS 16+ capture path and output pixel format.
+                let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+                ])
+                item.add(videoOutput)
+                currentVideoOutput = videoOutput
+                currentVideoOutputItem = item
+            } else {
+                // iOS 15 attaches its lower-overhead NV12 output only after vertical gesture intent.
+                currentVideoOutput = nil
+                currentVideoOutputItem = nil
+            }
 
             clearObservers()
 
@@ -1164,10 +1178,14 @@ public final class PlayerManager: ObservableObject {
         updatePreviewExtractionForSpeed()
     }
 
-    /// Defer speculative video decoding while the main player runs above 2x.
-    /// Keep warmed assets; frame extraction resumes when the selected speed drops to <= 2x.
+    /// Only iOS 15 defers speculative neighbor decoding above 2x; iOS 16+ keeps v1.0.37 behavior.
+    private var shouldDeferPreviewExtractionForHighRate: Bool {
+        if #available(iOS 16.0, *) { return false }
+        return speed > 2.0
+    }
+
     private func updatePreviewExtractionForSpeed() {
-        if speed > 2.0 {
+        if shouldDeferPreviewExtractionForHighRate {
             for generator in previewGenerators.values {
                 generator.cancelAllCGImageGeneration()
             }
@@ -1188,7 +1206,7 @@ public final class PlayerManager: ObservableObject {
 
     private func extractFirstFramePreview(for index: Int, asset: AVURLAsset, generation requestGeneration: Int) {
         guard requestGeneration == generation,
-              speed <= 2.0,
+              !shouldDeferPreviewExtractionForHighRate,
               episodeList.indices.contains(index),
               abs(index - currentIndex) <= 1,
               prefetchedPreviews[index] == nil,

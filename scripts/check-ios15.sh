@@ -597,29 +597,50 @@ grep -Fq 'withFile(soft: true)' BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoad
 }
 
 
-# Guard iOS 15 high-rate playback against permanent snapshot-output and speculative
-# decoder overhead introduced by gesture-coupled episode paging.
+# Guard the version-specific high-rate playback mitigation.
 python3 - <<'PY'
 from pathlib import Path
 
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 load = manager[manager.index("private func loadEpisode("):manager.index("private func waitUntilReadyToPlay(")]
+begin = manager[manager.index("public func beginVideoFrameCapture()"):manager.index("/// Capture the currently displayed frame")]
+end = manager[manager.index("public func endVideoFrameCapture()"):manager.index("/// Capture the currently displayed frame")]
+gate = manager[manager.index("private var shouldDeferPreviewExtractionForHighRate"):manager.index("private func updatePreviewExtractionForSpeed()")]
 preview = manager[manager.index("private func updatePreviewExtractionForSpeed()"):manager.index("private func extractFirstFramePreview(")]
 extract = manager[manager.index("private func extractFirstFramePreview("):manager.index("private func cancelPreviewGenerationWork(")]
 
-assert "kCVPixelFormatType_32BGRA" not in manager, "Do not request BGRA frames from the live playback output."
-assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" in manager, "Swipe snapshots must use bi-planar YUV."
-assert "item.add(videoOutput)" not in load, "Normal item setup must not attach a permanent snapshot output."
-assert "public func beginVideoFrameCapture()" in manager
-assert "public func endVideoFrameCapture()" in manager
-assert "endVideoFrameCapture()" in load, "Old output must be detached before item replacement."
-assert "player.beginVideoFrameCapture()" in screen, "Only vertical gesture intent should attach snapshot output."
-assert "player.endVideoFrameCapture()" in screen, "Snapshot output must be detached when the gesture ends."
-assert "if speed > 2.0" in preview and "cancelAllCGImageGeneration()" in preview
-assert "speed <= 2.0" in extract, "Neighbor frame extraction must be blocked above 2x."
+# iOS 16+ must keep the v1.0.37 permanent BGRA output on each live item.
+branch_start = load.index("if #available(iOS 16.0, *) {")
+branch_end = load.index("} else {", branch_start)
+ios16_branch = load[branch_start:branch_end]
+assert "kCVPixelFormatType_32BGRA" in ios16_branch, "iOS 16+ must retain the original BGRA output."
+assert "item.add(videoOutput)" in ios16_branch, "iOS 16+ must attach the output during item setup."
+assert "currentVideoOutputItem = item" in ios16_branch, "Output must be associated with the live item."
+assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" not in ios16_branch
+
+# iOS 15 must use temporary NV12 only after vertical gesture intent.
+assert "if #available(iOS 16.0, *) { return }" in begin
+assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" in begin
+assert "item.add(output)" in begin
+assert "if #available(iOS 16.0, *) { return }" in end
+assert "currentVideoOutputItem?.remove(output)" in end
+assert "player.beginVideoFrameCapture()" in screen
+assert "player.endVideoFrameCapture()" in screen
+
+# The >2x neighbor-decode pause is iOS 15-only; iOS 16+ keeps the former behavior.
+assert "if #available(iOS 16.0, *) { return false }" in gate
+assert "return speed > 2.0" in gate
+assert "if shouldDeferPreviewExtractionForHighRate" in preview
+assert "!shouldDeferPreviewExtractionForHighRate" in extract
+assert "cancelAllCGImageGeneration()" in preview
+
+# Diagnostics are additive; playback rate selection and the existing resume path are untouched.
 assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames."
 assert "player.avPlayer.rate" in screen, "Diagnostics must expose the actual AVPlayer rate."
 assert "reasonForWaitingToPlay" in screen, "Diagnostics must expose the AVPlayer wait reason."
-print("iOS 15 high-rate playback regression checks passed.")
+assert "playImmediately(atRate:" in manager, "Do not change the existing iOS 15 resume path."
+print("OS-specific high-rate playback regression checks passed.")
 PY
+
+echo "Static iOS 15.0 compatibility and UI regression checks passed."

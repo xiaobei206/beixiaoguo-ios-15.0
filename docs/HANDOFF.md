@@ -1,12 +1,18 @@
-## Current release candidate — v1.0.38 / Build 38
+## Current release candidate — v1.0.39 / Build 39
 
-- Focus: high-rate playback regression reported on iPhone 13 Pro Max running iOS 15.6 after v1.0.37 gesture-coupled paging; the same iPhone model on iOS 16.1 plays normally.
-- v1.0.36 already used playImmediately(atRate:) in its iOS 15 branch; this is not a new v1.0.37 regression variable and the resume path is intentionally unchanged here.
-- The live AVPlayerItem no longer permanently owns an AVPlayerItemVideoOutput. Attach a bi-planar YUV (NV12) output only after vertical gesture intent is recognized; remove it immediately after synchronous outgoing-frame capture, cancelled swipe, dismissal, or before replacing an item.
-- Cancel/defer speculative AVAssetImageGenerator work while selected speed is above 2×. Keep warmed assets and resume frame generation when speed returns to 2× or below.
-- Diagnostics show selected and actual AVPlayer rates, access-log dropped video frames, buffer-ahead time, stalls and AVPlayer waiting reason.
-- Do not set spectral as a generic high-rate workaround: Apple documents iOS 15+ default timeDomain as supporting 1/32×–32× with lower computational cost. Device-level high-rate behavior still needs physical iOS 15.6 validation.
-- CI must pass Core tests, iOS 15 static checks, simulator Release build, device Archive, SideStore IPA packaging and artifact upload. The physical iOS 15.6 3×/4×/5× playback result is the acceptance criterion.
+- Focus: correct the cross-version scope of v1.0.38 while retaining its iOS 15 high-rate mitigation.
+- iOS 15.x: attach the bi-planar NV12 AVPlayerItemVideoOutput only after vertical gesture intent; remove it after capture/cancellation/item replacement/dismissal. Defer speculative AVAssetImageGenerator neighbor-frame decoding while selected speed is above 2×.
+- iOS 16.0+: restore the v1.0.37 permanent BGRA output on each live AVPlayerItem and continue neighbor-frame extraction at all selected speeds. Do not run the temporary-output lifecycle or >2× preview-defer policy on iOS 16+.
+- The iOS 15 playImmediately(atRate:) path, iOS 16+ AVPlayer.defaultRate path, rate choices, one AVPlayer, transition timing, PiP, AirPlay and danmaku remain unchanged.
+- The iOS 16+ permanent output is released when its AVPlayerItem is detached; iOS 15 temporary output is detached on every exit path.
+- Static CI explicitly asserts both availability branches. CI must pass Core tests, iOS 15 static checks, simulator Release build, device Archive, SideStore IPA packaging and artifact upload.
+- Physical acceptance is still required on the same iPhone 13 Pro Max hardware: iOS 15.6 and iOS 16.1 at 3×/4×/5×, repeated vertical swipes, first-frame cover, PiP and AirPlay. Do not describe CI as physical-device validation.
+
+## Historical release — v1.0.38 / Build 38 (superseded by v1.0.39)
+
+- v1.0.38 passed GitHub Actions Run #193 and was formally published.
+- Its NV12 temporary-output and >2× preview-defer changes were not availability-gated and therefore also changed iOS 16+ behavior. Keep it as a historical release; use the v1.0.39 build for the corrected per-OS behavior.
+- No physical iOS 15.6 / 16.1 acceptance result was established by Run #193.
 
 ## Historical release — v1.0.37 / Build 37
 
