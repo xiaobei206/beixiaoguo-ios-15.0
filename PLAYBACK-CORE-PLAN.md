@@ -15,7 +15,7 @@
 - 当前正式 App 仍由现有 AVPlayer 播放；未有证据表明自研解码链已经接管播放。
 - 独立 SwiftPM product/target `BeixiaoguoPlaybackCore` 已包含 PTS 有界重排缓冲、60Hz 解码后显示帧选择、双引擎路由、基于 AVAssetReader 的本地 progressive MP4 压缩样本读取、VideoToolbox H.264/HEVC 硬件解码封装，以及 AVSampleBufferAudioRenderer / AVSampleBufferRenderSynchronizer / AVSampleBufferDisplayLayer 共享时钟渲染适配器。以上新增媒体 API 尚待当前提交 CI 编译验证。
 - 播放实验室已加入持久化“自动（MP4 自研优先策略）/仅使用 AVPlayer”偏好；旧设置缺省迁移到自动。播放器诊断可复制完整报告并显示实际路由原因。因解码/显示/音频管线尚未接入 PlayerManager，自动 MP4 仍明确回退 AVPlayer，未知的硬解/FPS/同步数值保持 UNKNOWN。
-- 目前 AVAssetReader 原型仅读取本地 MP4 文件，不等同于 StreamLoader 的纯 RAM Range/CENC 管线；轻量 ISO-BMFF demux fallback、Sample Buffer PiP delegate、解码输出接入重排/60Hz enqueue、退后台 VT 重建、StreamLoader RAM-only 接入、MediaClock 弹幕改造和端到端主 App 接管尚未完成。
+- 目前 AVAssetReader 原型仅读取本地 MP4 文件，不等同于 StreamLoader 的纯 RAM Range/CENC 管线；Sample Buffer PiP delegate 已建立独立适配器，但尚未接入实际引擎控制回调；解码输出接入重排/60Hz enqueue、退后台 VT 重建、StreamLoader RAM-only 接入、MediaClock 弹幕改造和端到端主 App 接管尚未完成。
 - 不引入 libmpv 或其他重型第三方播放内核；不推倒重写主 App。
 - progressive MP4 为自研核心目标；HLS、AirPlay 视频直投、异常封装/解码失败必须保留 AVPlayer 兜底。
 - 渲染固定使用 AVSampleBufferDisplayLayer；音频时钟采用 AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer；最低 iOS 15.0。

@@ -603,6 +603,23 @@ if grep -Eqi 'libmpv|mpv\.xcframework' BeixiaoguoCore/Package.swift; then
   exit 1
 fi
 
+grep -Fq 'AVPictureInPictureController.ContentSource(' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+  echo "Missing native Sample Buffer PiP content source."
+  exit 1
+}
+grep -Fq 'AVPictureInPictureSampleBufferPlaybackDelegate' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+  echo "Missing the complete system Sample Buffer PiP delegate."
+  exit 1
+}
+grep -Fq 'pictureInPictureController(_:skipByInterval:completion:)' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+  echo "Sample Buffer PiP must route skip commands through the shared seek callback."
+  exit 1
+}
+grep -Fq 'contentSource.invalidatePlaybackState()' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+  echo "Sample Buffer PiP state must be invalidated after time/rate changes."
+  exit 1
+}
+
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
 
 
