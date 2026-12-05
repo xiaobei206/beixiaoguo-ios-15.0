@@ -40,24 +40,27 @@ struct SeriesCard: View {
     var body: some View {
         NavigationLink(destination: SeriesDetailView(seriesID: seriesID)) {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    CoverImage(url: coverURL)
-                        .frame(maxWidth: .infinity)
-                        .frame(maxHeight: .infinity)
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(badgeColor, in: Capsule())
-                            .padding(7)
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(0.72, contentMode: .fit)
+                    .overlay(
+                        CoverImage(url: coverURL)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                    )
+                    .overlay(alignment: .topLeading) {
+                        if let badge {
+                            Text(badge)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(badgeColor, in: Capsule())
+                                .padding(7)
+                        }
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(0.72, contentMode: .fit)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
@@ -110,6 +113,35 @@ struct InlineError: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct PaginationFooter: View {
+    let isLoading: Bool
+    let retryTitle: String?
+    let endTitle: String?
+    let onRetry: () -> Void
+
+    var body: some View {
+        ZStack {
+            if isLoading {
+                ProgressView("正在加载更多…")
+            } else if let title = retryTitle {
+                Button(action: onRetry) {
+                    Label(title, systemImage: "arrow.clockwise")
+                        .font(.footnote)
+                }
+                .buttonStyle(.plain)
+            } else if let title = endTitle {
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 56)
     }
 }
 

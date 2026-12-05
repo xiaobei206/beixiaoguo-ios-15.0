@@ -6,8 +6,10 @@ struct RankingView: View {
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
+        let rows = model.rankingItems.filter { !$0.seriesId.isEmpty }
+
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 15) {
                 if !model.visibleRankContents.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -28,8 +30,8 @@ struct RankingView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 15)
                         }
+                        .padding(.horizontal, 15)
                     }
                 }
 
@@ -37,9 +39,20 @@ struct RankingView: View {
                     InlineError(message: error).padding(.horizontal, 15)
                 }
 
-                let rows = model.rankingItems.filter { !$0.seriesId.isEmpty }
-                if rows.isEmpty && !model.isLoadingRanking {
-                    EmptyState(title: "排行榜暂时为空", detail: "可以稍后下拉刷新").padding(.horizontal, 15)
+                if rows.isEmpty {
+                    if model.isLoadingRanking {
+                        ProgressView("正在加载排行榜…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 56)
+                    } else {
+                        EmptyState(title: "排行榜暂时为空", detail: "可以稍后下拉刷新")
+                            .padding(.horizontal, 15)
+                        if model.rankingError != nil {
+                            Button("重试") { Task { await model.loadRanking(force: true) } }
+                                .font(.footnote)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
                 } else {
                     HStack {
                         Text("榜单内容").font(.headline)
@@ -60,26 +73,49 @@ struct RankingView: View {
                                 badgeColor: index < 3 ? .orange : Color.black.opacity(0.68)
                             )
                             .onAppear {
-                                if index >= rows.count - 6 { Task { await model.loadMoreRanking() } }
+                                if shouldPrefetchMore(index: index, total: rows.count) {
+                                    Task { await model.loadMoreRanking() }
+                                }
                             }
                         }
                     }
+                    .animation(nil, value: rows.count)
                     .padding(.horizontal, 15)
-                }
 
-                if model.isLoadingRanking {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 18)
-                } else if !model.rankingHasMore && !model.rankingItems.isEmpty {
-                    Text("已经到底了").font(.caption).foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    PaginationFooter(
+                        isLoading: model.isLoadingRanking,
+                        retryTitle: model.rankingError == nil ? nil : (model.rankingLoadFailed ? "加载失败，点击重试" : "刷新失败，点击重试"),
+                        endTitle: model.rankingHasMore ? nil : "已经到底了",
+                        onRetry: {
+                            Task {
+                                if model.rankingLoadFailed {
+                                    await model.loadMoreRanking()
+                                } else {
+                                    await model.loadRanking(force: true)
+                                }
+                            }
+                        }
+                    )
                 }
             }
-            .padding(.top, 12).padding(.bottom, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 24)
         }
         .background(AmbientBackground())
-        .navigationTitle("排行榜").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("排行榜")
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadRanking(force: true) }
         .onAppear { Task { await model.loadRanking() } }
+    }
+
+    private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
+        guard total > 0,
+              model.rankingHasMore,
+              !model.isLoadingRanking,
+              model.rankingError == nil else {
+            return false
+        }
+        return index == max(total - 4, 0)
     }
 }
 

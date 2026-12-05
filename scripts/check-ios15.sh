@@ -474,27 +474,43 @@ PY
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
 
 
-# Guard iOS 15 recommendation pagination against repeated cell-triggered tasks
-# and per-item published mutations that can destabilize lazy layouts.
+# Guard all primary feed tabs against nested lazy stacks, multiple cell triggers,
+# variable-height pagination footers, and per-item published mutations.
 python3 - <<'PY'
 from pathlib import Path
 
 discover = Path("Beixiaoguo/Views/DiscoverView.swift").read_text()
+ranking = Path("Beixiaoguo/Views/RankingView.swift").read_text()
+new_releases = Path("Beixiaoguo/Views/NewReleasesView.swift").read_text()
+components = Path("Beixiaoguo/Views/Components.swift").read_text()
 model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
 
-grid_start = discover.index("LazyVGrid(columns: columns")
-grid_end = discover.index("if !model.recommendations.isEmpty", grid_start)
-grid = discover[grid_start:grid_end]
-assert ".onAppear" not in grid, "Pagination must not launch tasks from individual poster cards."
-assert "ForEach(model.recommendations, id: \\.id)" in grid, "Poster grid must use stable series IDs."
-assert "Color.clear" in discover and "await model.loadMoreHome()" in discover, "Missing single bottom pagination sentinel."
-assert "homeLoadFailed" in discover, "Pagination failures must have an explicit retry state."
-assert "Label(\"加载失败，点击重试\"" in discover, "Pagination failure must be recoverable from the footer."
-assert "@Published public private(set) var homeLoadFailed = false" in model, "Missing home pagination failure state."
-assert "recommendations.append(contentsOf: newItems)" in model, "A page must be appended as one collection update."
-assert "model.recommendations.count - 6" not in discover, "Legacy multi-card pagination trigger must stay removed."
-assert "homeLoadFailed = true" in model and "homeLoadFailed = false" in model, "Failure state must be set and cleared."
-print("iOS 15 recommendation pagination regression checks passed.")
+for name, source in [("Discover", discover), ("Ranking", ranking), ("New Releases", new_releases)]:
+    assert "LazyVStack" not in source, f"{name} must not wrap its poster grid in an outer LazyVStack."
+    assert "VStack(alignment: .leading" in source, f"{name} must use a regular outer VStack."
+    assert "PaginationFooter(" in source, f"{name} must use the shared fixed-height footer."
+    assert "return index == max(total - 4, 0)" in source, f"{name} must use one prefetch threshold card."
+    assert "index >= " not in source, f"{name} must not use a multi-card pagination threshold."
+    assert ".refreshable" in source, f"{name} must retain pull-to-refresh."
+
+assert "frame(height: 56)" in components, "Pagination footer height must remain fixed at 56 pt."
+assert "ProgressView(\"正在加载更多…\")" in components
+assert "Label(title, systemImage: \"arrow.clockwise\")" in components
+assert "Color.clear" in components, "Idle footer must preserve the fixed geometry."
+assert ".aspectRatio(0.72, contentMode: .fit)" in components
+assert "CoverImage(url: coverURL)" in components, "Poster cover must render inside the fixed geometry overlay."
+assert "recommendations.append(contentsOf: newItems)" in model
+assert "rankingItems.append(contentsOf: newItems)" in model
+assert "newReleases.append(contentsOf: newItems)" in model
+assert "rankingLoadFailed" in model and "newReleasesLoadFailed" in model
+assert "rankingLoadFailed = !reset" in model and "newReleasesLoadFailed = !reset" in model
+assert "self.recommendations = newItems" in model
+assert "self.rankingItems = newItems" in model
+assert "self.newReleases = newItems" in model
+assert "homeLoadFailed = !reset" in model
+assert "private static let keyFormatter" in new_releases
+assert new_releases.count("DateFormatter()") == 3, "DateFormatter instances must be static and reused."
+print("iOS 15 three-tab layout, pagination, refresh and poster geometry regression checks passed.")
 PY
 
 

@@ -1,17 +1,21 @@
-## Current release — v1.0.35 / Build 35
+## Current release — v1.0.36 / Build 36
 
-- Current release/build identity: v1.0.35 / Build 35; minimum iOS 15.0.
-- Home pagination: a single bottom sentinel triggers the next page, the grid uses stable series IDs, and each fetched page is appended in one collection update rather than one published mutation per poster.
-- A failed next-page request keeps already visible posters and exposes an explicit footer retry. Keep these protections; do not restore per-card onAppear pagination.
-- Home, Ranking and New Releases first-page requests are AppModel-owned unstructured tasks, independent of a SwiftUI tab's .task lifecycle. Keep per-tab error properties separate, suppress CancellationError / NSURLErrorCancelled as non-business events, and clear each request handle only when its UUID still owns the slot.
-- Initial loads are kicked off by .onAppear-created unstructured Tasks; refreshable remains on the persistent ScrollView. Do not reintroduce view-lifetime-bound .task calls for feed requests.
-- GitHub Actions must pass the Core tests, iOS 15 static regression checks, simulator build, device Archive and IPA packaging. The iOS 15.6 / 16.1 real-device scroll test remains an acceptance requirement.
-- Preserve the two-tap flow after chrome auto-hides: first short canvas tap reveals controls; a second tap with controls visible pauses. Do not change the first tap into an immediate pause.
-- Playback state has no central pause button. Paused state shows a 54 pt rounded vector play triangle with an 88 pt hit target; tapping it resumes playback and immediately hides chrome.
-- Long press remains one DragGesture plus the existing 450 ms delay and 12 pt touch-slop cancellation. While unlocked, upward movement enters lock confirmation at 40 pt and returns to neutral only inside 28 pt. While locked, downward movement enters exit confirmation at 40 pt and returns to neutral only inside 28 pt. Light haptics fire on confirmation entry only.
-- Holding hides the normal toolbar, transport controls, PiP/cast buttons and diagnostics. Four prompts sit above a thin white progress line; portrait temporarily replaces the episode-sheet bar with the 2.0× status at the same height, while landscape places the status beneath the progress line.
-- PlayerManager owns the semantic transition: unlocked + .up locks 2×; locked + .down unlocks and restores baseSpeed. Opposite-direction releases do not change the stable state.
-- The current interaction contract and static regression gate are updated together. GitHub Actions must pass Core tests, iOS 15 compatibility checks, simulator build, device Archive and IPA packaging; iOS 15.6 / 16.1 real-device touch/layout checks remain necessary.
+- Current release/build identity: v1.0.36 / Build 36; minimum iOS 15.0.
+- Discover, Ranking and New Releases use a regular outer VStack with a LazyVGrid for posters; do not reintroduce an outer LazyVStack around those grids.
+- Each feed uses one prefetch threshold at index total - 4. Do not attach pagination Tasks to multiple near-bottom cards.
+- All three feeds use the shared PaginationFooter with a fixed 56 pt height for loading, retry, idle and end states.
+- SeriesCard poster geometry is established by a 0.72 aspect-ratio Color.clear base; CoverImage belongs in the overlay and must not determine the cell's size.
+- Pull-to-refresh keeps the existing list visible while fetching; reset responses replace the list only after success. Failed refreshes retain old items and expose a refresh retry; failed next-page requests retain items and retry the same cursor.
+- Ranking and New Releases use page-level de-duplication and append(contentsOf:); New Releases reuses static DateFormatter instances.
+- Preserve v1.0.35 AppModel-owned unstructured feed tasks, UUID-owned cleanup, independent per-tab errors, and CancellationError / NSURLErrorCancelled filtering.
+- GitHub Actions must pass Core tests, iOS 15 static regression checks, simulator build, device Archive and IPA packaging. iOS 15.6 / 16.1 real-device cold start, refresh and repeated-pagination tests remain required.
+
+## v1.0.35 historical baseline
+
+- AppModel owns Home, Ranking, New Releases and Hot Search tasks independently of SwiftUI view lifetime.
+- Cancellation errors are treated as cancellations rather than feed failures; each feed has its own error property and request handles are cleared only by their owning UUID.
+- Initial feed loading starts from onAppear-created Tasks; keep refreshable attached to the persistent ScrollView.
+
 # iOS 15 player development handoff
 
 ## Current release correction — v1.0.32

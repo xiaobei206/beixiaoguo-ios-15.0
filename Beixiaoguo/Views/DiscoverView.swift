@@ -7,7 +7,7 @@ struct DiscoverView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("贝小果").font(.largeTitle.bold())
@@ -20,58 +20,69 @@ struct DiscoverView: View {
                     }
                 }
                 .padding(.top, 8)
-                if let error = model.homeError { InlineError(message: error) }
+
+                if let error = model.homeError {
+                    InlineError(message: error)
+                }
+
                 if !model.recommendations.isEmpty {
                     HStack {
                         Text("为你推荐").font(.headline)
                         Spacer()
                         Text("\(model.recommendations.count) 部").font(.caption).foregroundColor(.secondary)
                     }
+
                     LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(model.recommendations, id: \.id) { item in
+                        ForEach(Array(model.recommendations.enumerated()), id: \.element.id) { index, item in
                             SeriesCard(
-                                seriesID: item.id, title: item.title, coverURL: item.coverUrl,
+                                seriesID: item.id,
+                                title: item.title,
+                                coverURL: item.coverUrl,
                                 subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category
                             )
-
+                            .onAppear {
+                                if shouldPrefetchMore(index: index, total: model.recommendations.count) {
+                                    Task { await model.loadMoreHome() }
+                                }
+                            }
                         }
                     }
+                    .animation(nil, value: model.recommendations.count)
+
+                    PaginationFooter(
+                        isLoading: model.isLoadingHome,
+                        retryTitle: model.homeError == nil ? nil : (model.homeLoadFailed ? "加载失败，点击重试" : "刷新失败，点击重试"),
+                        endTitle: model.recommendationHasMore ? nil : "已经看到全部推荐",
+                        onRetry: {
+                            Task {
+                                if model.homeLoadFailed {
+                                    await model.loadMoreHome()
+                                } else {
+                                    await model.loadHome(force: true)
+                                }
+                            }
+                        }
+                    )
                 } else if model.isLoadingHome {
-                    ProgressView("正在加载推荐…").frame(maxWidth: .infinity).padding(.vertical, 56)
+                    ProgressView("正在加载推荐…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 56)
                 } else {
                     EmptyState(title: "暂时没有推荐内容", detail: "下拉刷新，或检查网络连接")
-                }
-                if !model.recommendations.isEmpty {
-                    if model.isLoadingHome {
-                        ProgressView("正在加载更多…").frame(maxWidth: .infinity).padding(.vertical, 16)
-                    } else if model.homeLoadFailed {
-                        Button {
-                            Task { await model.loadMoreHome() }
-                        } label: {
-                            Label("加载失败，点击重试", systemImage: "arrow.clockwise")
-                                .font(.footnote)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                        }
-                        .buttonStyle(.plain)
-                    } else if model.recommendationHasMore {
-                        // A single pagination sentinel avoids starting a Task from
-                        // several near-bottom cards at once (notably fragile on iOS 15).
-                        Color.clear
+                    if model.homeError != nil {
+                        Button("重新加载") { Task { await model.loadHome(force: true) } }
+                            .font(.footnote)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 1)
-                            .onAppear {
-                                Task { await model.loadMoreHome() }
-                            }
-                            .accessibilityHidden(true)
-                    } else {
-                        Text("已经看到全部推荐").font(.caption).foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity).padding(.vertical, 14)
                     }
                 }
+
                 if let hot = model.hotSearch, !hot.guesses.isEmpty {
                     VStack(alignment: .leading, spacing: 11) {
-                        HStack { Text("猜你想搜").font(.headline); Spacer(); Image(systemName: "flame.fill").foregroundColor(.orange) }
+                        HStack {
+                            Text("猜你想搜").font(.headline)
+                            Spacer()
+                            Image(systemName: "flame.fill").foregroundColor(.orange)
+                        }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(Array(hot.guesses.prefix(16).enumerated()), id: \.offset) { _, item in
@@ -87,11 +98,23 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .padding(.horizontal, 15).padding(.bottom, 24)
+            .padding(.horizontal, 15)
+            .padding(.bottom, 24)
         }
         .background(AmbientBackground())
-        .navigationTitle("推荐").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("推荐")
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadHome(force: true) }
         .onAppear { Task { await model.loadHome() } }
+    }
+
+    private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
+        guard total > 0,
+              model.recommendationHasMore,
+              !model.isLoadingHome,
+              model.homeError == nil else {
+            return false
+        }
+        return index == max(total - 4, 0)
     }
 }

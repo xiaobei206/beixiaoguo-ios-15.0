@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="修复 iOS 15.6 / 16.1 启动时推荐、排行榜、新剧分栏误报 Swift.CancellationError 的问题：三个分栏与热搜首屏请求改由 AppModel 持有独立任务，脱离 SwiftUI 页面 .task 生命周期；过滤 CancellationError / URLError.cancelled，不将取消显示为业务错误；分栏错误状态隔离，并按请求 UUID 清理任务句柄。保留 v1.0.34 的推荐分页白屏修复、iOS 15.0 最低部署目标、Openhongguo SDK 1.0.7、播放器功能与缓存行为。新增静态回归检查；CI 和 iOS 15.6 / 16.1 真机冷启动验收均为发布门槛。"
+          NOTES="统一加固推荐、排行榜、新剧三个主列表的 iOS 15 布局与分页：外层使用普通 VStack、海报网格保留 LazyVGrid；分页由单一倒数第 4 张卡片触发；共享 56pt 固定高度 Footer 提供加载、失败重试与到底状态；SeriesCard 封面先锁定 0.72 宽高比再通过 overlay 加载，避免原图尺寸参与网格测量。下拉刷新改为请求成功后替换旧数据，失败时保留已有列表；排行榜和新剧分页失败可单独重试；新剧日期格式化器改为静态复用。保留 v1.0.35 的 AppModel 独立请求任务、取消异常过滤与分栏错误隔离，最低部署目标仍为 iOS 15.0。CI 验证通过仍不替代 iOS 15.6 / 16.1 真机连续分页验收。
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
