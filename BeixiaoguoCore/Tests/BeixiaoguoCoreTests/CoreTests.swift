@@ -34,6 +34,15 @@ final class CoreTests: XCTestCase {
     }
 }
 
+final class StreamRangeRequestTransitionTests: XCTestCase {
+    func testRangeOffsetsClassifyNearContiguousAndDiscontinuousPatterns() {
+        XCTAssertEqual(StreamRangeRequestTransition.classify(delta: 0), .nearContiguous)
+        XCTAssertEqual(StreamRangeRequestTransition.classify(delta: 64 * 1024), .nearContiguous)
+        XCTAssertEqual(StreamRangeRequestTransition.classify(delta: 256 * 1024), .forwardGap)
+        XCTAssertEqual(StreamRangeRequestTransition.classify(delta: -256 * 1024), .backwardOrOverlap)
+    }
+}
+
 final class StreamCacheProgressTests: XCTestCase {
     func testCacheProgressDistinguishesPartialFromCompleteBody() {
         let partial = StreamCacheProgress(

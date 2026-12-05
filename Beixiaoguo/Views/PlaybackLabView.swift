@@ -16,6 +16,9 @@ struct PlaybackLabView: View {
 
     private var activeConfig: PlaybackLabConfig { playbackLab.config }
     private var hasUnappliedChanges: Bool { draft != activeConfig }
+    private var isIOS15ExperimentSystem: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 15
+    }
 
     private var currentCacheDescription: String {
         guard activeConfig.mediaPrefetchEnabled else { return "正文预取已关闭" }
@@ -124,6 +127,47 @@ struct PlaybackLabView: View {
                             .background(gold, in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("3× 卡顿诊断实验").font(.headline).foregroundColor(gold)
+                    Text("默认完全保持现有播放行为。实验选项不保存到长期设置，退出应用后自动恢复默认；不会为测帧间隔额外挂载 AVPlayerItemVideoOutput。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.58)).fixedSize(horizontal: false, vertical: true)
+                    Picker("iOS 15 起播方式（新剧集生效）", selection: Binding(
+                        get: { player.startupExperimentMode },
+                        set: { player.setStartupExperimentMode($0) }
+                    )) {
+                        ForEach(PlaybackStartupExperiment.allCases) { mode in Text(mode.title).tag(mode) }
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
+                    .tint(gold)
+                    .disabled(!isIOS15ExperimentSystem)
+                    statusRow("起播实验状态", isIOS15ExperimentSystem
+                        ? (player.startupExperimentMode == .playImmediately ? "默认路径" : "实验路径 · 下一集起效")
+                        : "仅 iOS 15.x 生效；当前系统不变更")
+                    Picker("音频变速算法（即时）", selection: Binding(
+                        get: { player.audioPitchExperimentMode },
+                        set: { player.setAudioPitchExperimentMode($0) }
+                    )) {
+                        ForEach(PlaybackAudioPitchExperiment.allCases) { mode in Text(mode.title).tag(mode) }
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
+                    .tint(gold)
+                    .disabled(!isIOS15ExperimentSystem)
+                    statusRow("音频算法实验", player.audioPitchExperimentMode.title)
+                    Button {
+                        player.setStartupExperimentMode(.playImmediately)
+                        player.setAudioPitchExperimentMode(.systemDefault)
+                    } label: {
+                        Text("恢复实验默认（不影响缓存参数）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(gold)
+                            .frame(maxWidth: .infinity).padding(.vertical, 9)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(gold.opacity(0.4), lineWidth: 1))
+                    }
+                    Text("起播方式只在 iOS 15.x 新剧集启动时对照 playImmediately 与直接 rate 设速；音频算法切换即时作用于当前集。Range 访问模式是供数路径证据，不单凭它断言 I-frame-only 解码。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.58)).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
             }
             .padding(15)
         }

@@ -1605,9 +1605,19 @@ struct PlayerScreen: View {
         isLandscape: Bool
     ) -> some View {
         let item = player.avPlayer.currentItem
-        let buffered = item?.loadedTimeRanges.first?.timeRangeValue
-        let bufferedEnd = (buffered?.start.seconds ?? 0) + (buffered?.duration.seconds ?? 0)
-        let bufferAhead = max(0, bufferedEnd - player.position)
+        let bufferAhead = player.currentBufferAheadSeconds
+        let bufferAheadText = bufferAhead.map { String(format: "%.1f 秒", $0) } ?? "未知（当前播放点无连续缓冲范围）"
+        let fastForwardCapability = item.map {
+            $0.status == .readyToPlay ? ($0.canPlayFastForward ? "是" : "否") : "未就绪"
+        } ?? "无播放项目"
+        let bufferEmpty = item.map {
+            $0.status == .readyToPlay ? ($0.isPlaybackBufferEmpty ? "是" : "否") : "无播放项目"
+        } ?? "无播放项目"
+        let audioAlgorithm = item.map { String(describing: $0.audioTimePitchAlgorithm) } ?? "未知"
+        let activeCacheText: String = {
+            guard let progress = player.activeCacheProgress else { return "UNKNOWN（缓存进度不可用）" }
+            return "\(progress.cachedBytes)/\(progress.totalBytes) bytes · complete=\(progress.isComplete)"
+        }()
         let state: String = {
             if player.isLoading { return "加载中" }
             if player.isPlaying { return "播放中" }
@@ -1625,7 +1635,13 @@ struct PlayerScreen: View {
             Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.avPlayer.rate))")
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
-            Text(String(format: "缓冲余量：%.1f 秒", bufferAhead))
+            Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.avPlayer.rate)))×")
+            Text("缓冲余量：\(bufferAheadText)")
+            Text("canPlayFastForward：\(fastForwardCapability)")
+            Text("isPlaybackBufferEmpty：\(bufferEmpty)")
+            Text("音频变速算法：\(audioAlgorithm)")
+            Text("自动等待减卡顿：\(player.avPlayer.automaticallyWaitsToMinimizeStalling ? "开" : "关")")
+            Text("当前集 RAM：\(activeCacheText)")
             if let latestAccess {
                 Text(String(format: "观测码率：%.0f kb/s", latestAccess.observedBitrate / 1000))
                 Text("卡顿次数：\(latestAccess.numberOfStalls)")

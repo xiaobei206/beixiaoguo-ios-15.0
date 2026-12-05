@@ -635,12 +635,20 @@ assert "if shouldDeferPreviewExtractionForHighRate" in preview
 assert "!shouldDeferPreviewExtractionForHighRate" in extract
 assert "cancelAllCGImageGeneration()" in preview
 
-# Diagnostics are additive; playback rate selection and the existing resume path are untouched.
-assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames."
+# Diagnostics observe the current player/loader only; do not add a render-path output tap.
+assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames when available."
 assert "player.avPlayer.rate" in screen, "Diagnostics must expose the actual AVPlayer rate."
 assert "reasonForWaitingToPlay" in screen, "Diagnostics must expose the AVPlayer wait reason."
-assert "playImmediately(atRate:" in manager, "Do not change the existing iOS 15 resume path."
-print("OS-specific high-rate playback regression checks passed.")
+assert manager.count("AVPlayerItemVideoOutput(") == 2, "Diagnostics must not add a third AVPlayerItemVideoOutput."
+stream = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()
+assert "STREAM_RANGE window=1s" in stream, "Missing one-second Range telemetry."
+assert "data.requestedOffset" in stream and "prefixDeliveredBytes" in stream and "networkDeliveredBytes" in stream, "Missing Range and prefix/CDN counters."
+resume = manager[manager.index("private func resumeAtSelectedSpeed"):manager.index("private func recordPlaybackTelemetry")]
+assert "avPlayer.playImmediately(atRate: speed)" in resume, "Default iOS 15 startup must remain playImmediately."
+assert 'path == "resume_new_item" && startupExperimentMode == .standardRate' in resume, "Startup experiment must be opt-in and new-item-only."
+assert "avPlayer.rate = speed" in resume, "Missing opt-in standard-rate experiment."
+assert "audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault" in manager, "Audio experiment must default to system behaviour."
+print("OS-specific high-rate playback and diagnostic regression checks passed.")
 PY
 
 echo "Static iOS 15.0 compatibility and UI regression checks passed."

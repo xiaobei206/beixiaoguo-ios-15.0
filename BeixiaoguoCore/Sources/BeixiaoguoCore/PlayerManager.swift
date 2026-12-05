@@ -12,6 +12,34 @@ public enum PlayerDoubleSpeedState: Equatable {
     case locked
 }
 
+/// Temporary iOS 15 startup experiment; production default remains playImmediately.
+public enum PlaybackStartupExperiment: String, CaseIterable, Identifiable {
+    case playImmediately
+    case standardRate
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .playImmediately: return "默认：playImmediately"
+        case .standardRate: return "实验：标准 rate"
+        }
+    }
+}
+
+/// Temporary iOS 15 audio pitch experiment; production default remains the item's own value.
+public enum PlaybackAudioPitchExperiment: String, CaseIterable, Identifiable {
+    case systemDefault
+    case spectral
+    case varispeed
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .systemDefault: return "系统默认"
+        case .spectral: return ".spectral"
+        case .varispeed: return ".varispeed"
+        }
+    }
+}
+
 /// Direction sampled while a temporary/locked 2x hold is active.
 public enum PlayerDoubleSpeedHoldDirection: Equatable {
     case none
@@ -60,12 +88,85 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var speed: Float = 1.0
     @Published public private(set) var baseSpeed: Float = 1.0
     @Published public private(set) var doubleSpeedState: PlayerDoubleSpeedState = .off
+    @Published public private(set) var startupExperimentMode: PlaybackStartupExperiment = .playImmediately
+    @Published public private(set) var audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault
     private var holdStartedFromLock = false
 
     public let avPlayer = AVPlayer()
     public var onProgress: ((ProgressSnapshot) -> Void)?
     public var onDiagnostic: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }
+
+    public var currentBufferAheadSeconds: Double? {
+        guard let item = avPlayer.currentItem else { return nil }
+        let seconds = avPlayer.currentTime().seconds
+        let current = seconds.isFinite ? seconds : position
+        guard current.isFinite else { return nil }
+        let ranges: [(start: Double, end: Double)] = item.loadedTimeRanges.compactMap { value in
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let end = start + range.duration.seconds
+            guard start.isFinite, end.isFinite, end >= start else { return nil }
+            return (start, end)
+        }.sorted { $0.start < $1.start }
+        guard var contiguousEnd = ranges.first(where: {
+            $0.start <= current + 0.05 && $0.end >= current - 0.05
+        })?.end else { return nil }
+        for range in ranges where range.start <= contiguousEnd + 0.05 && range.end > contiguousEnd {
+            contiguousEnd = range.end
+        }
+        return max(0, contiguousEnd - current)
+    }
+
+    public func playbackDiagnosticSnapshot() -> [String] {
+        let item = avPlayer.currentItem
+        let fastForward = item.map { value in
+            value.status == .readyToPlay ? String(value.canPlayFastForward) : "UNKNOWN(not-ready)"
+        } ?? "UNKNOWN(no-item)"
+        let likelyToKeepUp = item.map { value in
+            value.status == .readyToPlay ? String(value.isPlaybackLikelyToKeepUp) : "UNKNOWN(not-ready)"
+        } ?? "UNKNOWN(no-item)"
+        let bufferEmpty = item.map { value in
+            value.status == .readyToPlay ? String(value.isPlaybackBufferEmpty) : "UNKNOWN(not-ready)"
+        } ?? "UNKNOWN(no-item)"
+        let bufferFull = item.map { value in
+            value.status == .readyToPlay ? String(value.isPlaybackBufferFull) : "UNKNOWN(not-ready)"
+        } ?? "UNKNOWN(no-item)"
+        let algorithm = item.map { String(describing: $0.audioTimePitchAlgorithm) } ?? "UNKNOWN(no-item)"
+        let bufferAhead = currentBufferAheadSeconds.map { String(format: "%.2f sec", $0) } ?? "UNKNOWN(no-contiguous-range)"
+        let activeCache: String
+        if let progress = activeCacheProgress {
+            activeCache = "\(progress.cachedBytes)/\(progress.totalBytes) bytes; isComplete=\(progress.isComplete); targetBytes=\(progress.targetBytes)"
+        } else {
+            activeCache = "UNKNOWN(activeCacheProgress=nil; not 0%)"
+        }
+        let accessLog: String
+        if let event = item?.accessLog()?.events.last {
+            accessLog = "observedBitrate=\(Int(event.observedBitrate))bps, stalls=\(event.numberOfStalls), droppedVideoFrames=\(event.numberOfDroppedVideoFrames)"
+        } else {
+            accessLog = "nil (custom resource scheme may not expose AVPlayer access log)"
+        }
+        let stream = currentStreamIsHLS.map { $0 ? "HLS" : "Range/MP4" } ?? "UNKNOWN"
+        var snapshot = [
+            "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(item.map { String(describing: $0.status) } ?? "no-item")",
+            "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, actualRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
+            "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
+            "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",
+            "startupExperiment=\(startupExperimentMode.rawValue), audioPitchExperiment=\(audioPitchExperimentMode.rawValue), accessLog=\(accessLog)",
+            "Range offset classification is heuristic only; it does not prove AVFoundation I-frame-only playback."
+        ]
+#if os(iOS)
+        if #available(iOS 16.0, *) { snapshot.append("defaultRate=\(avPlayer.defaultRate)") }
+        else { snapshot.append("defaultRate=NOT_AVAILABLE_ON_iOS15") }
+#endif
+        return snapshot
+    }
+
+    public var playbackTelemetryReport: String {
+        playbackTelemetryEvents.isEmpty
+            ? "暂无播放时序采样（MP4 Range 采样仅适用于 StreamLoader；HLS 没有该类数据）"
+            : playbackTelemetryEvents.joined(separator: "\n")
+    }
 
     private let client: OpenhongguoClient?
     private var currentSeries: Series?
@@ -98,6 +199,10 @@ public final class PlayerManager: ObservableObject {
     private static let previewCIContext = CIContext(options: [.useSoftwareRenderer: false])
     private var labConfig = PlaybackLabConfig.preset(.balanced)
     private var lastProgressWriteSecond: Double = -Double.infinity
+    private var playbackTelemetryEvents: [String] = []
+    private weak var metadataLoggedItem: AVPlayerItem?
+    private weak var audioPitchExperimentItem: AVPlayerItem?
+    private var audioPitchBaselineAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
 
     init(client: OpenhongguoClient?) {
         self.client = client
@@ -289,6 +394,11 @@ public final class PlayerManager: ObservableObject {
     /// Explicit speed-menu selection (and genuine external rate selection).
     public func selectSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
+        if avPlayer.timeControlStatus == .playing && avPlayer.rate > 0 {
+            recordPlaybackTelemetry(
+                "PLAYBACK_RATE_CHANGE path=speed_changed_while_playing position=\(Int(position)) actualRateBefore=\(avPlayer.rate) targetSpeed=\(rate)"
+            )
+        }
         baseSpeed = rate
         holdStartedFromLock = false
         doubleSpeedState = .off
@@ -483,6 +593,7 @@ public final class PlayerManager: ObservableObject {
         cancelPreviewGenerationWork()
         endVideoFrameCapture()
         cancelPrewarmTask()
+        activeLoader?.setPlaybackRangeDiagnostics(enabled: false)
         activeLoader?.cancelPreload()
         avPlayer.pause()
         isPlaying = false
@@ -565,6 +676,8 @@ public final class PlayerManager: ObservableObject {
                 item = AVPlayerItem(asset: asset)
             }
 
+            applyAudioPitchExperiment(to: item)
+
             if #available(iOS 16.0, *) {
                 // Preserve the v1.0.37 iOS 16+ capture path and output pixel format.
                 let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: [
@@ -618,6 +731,11 @@ public final class PlayerManager: ObservableObject {
                 outgoingLoader?.invalidate()
             }
 
+            if let newLoader {
+                newLoader.setPlaybackRangeDiagnostics(enabled: true) { [weak self] event in
+                    Task { @MainActor [weak self] in self?.recordPlaybackTelemetry(event) }
+                }
+            }
             activeLoader = newLoader
             currentAsset = newAsset
             currentPlaybackResult = result
@@ -650,13 +768,14 @@ public final class PlayerManager: ObservableObject {
             installObservers(for: item)
             try await waitUntilReadyToPlay(item, generation: requestGeneration)
             guard requestGeneration == generation else { return }
+            logReadyItemMetadata(item)
 
             if resumeAt > 0 {
                 await avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
             }
             guard requestGeneration == generation else { return }
 
-            resumeAtSelectedSpeed()
+            resumeAtSelectedSpeed(path: "resume_new_item")
             onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
             saveProgress()
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
@@ -687,17 +806,107 @@ public final class PlayerManager: ObservableObject {
         throw AppError("等待视频资源就绪超时")
     }
 
-    private func resumeAtSelectedSpeed() {
+    private func resumeAtSelectedSpeed(path: String = "resume_existing_item") {
         applyEffectiveSpeed(speed)
+        recordPlaybackTelemetry(
+            "PLAYBACK_RESUME path=\(path) targetSpeed=\(speed) actualRateBefore=\(avPlayer.rate) " +
+            "timeControlStatusBefore=\(String(describing: avPlayer.timeControlStatus)) " +
+            "startupExperiment=\(startupExperimentMode.rawValue) automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling)"
+        )
 #if os(iOS)
         if #available(iOS 16.0, *) {
             avPlayer.play()
+        } else if path == "resume_new_item" && startupExperimentMode == .standardRate {
+            avPlayer.rate = speed
         } else {
             avPlayer.playImmediately(atRate: speed)
         }
 #else
         avPlayer.playImmediately(atRate: speed)
 #endif
+        recordPlaybackTelemetry(
+            "PLAYBACK_RESUME_RESULT path=\(path) actualRateAfter=\(avPlayer.rate) " +
+            "timeControlStatusAfter=\(String(describing: avPlayer.timeControlStatus)) " +
+            "reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")"
+        )
+    }
+
+    private func recordPlaybackTelemetry(_ event: String) {
+        playbackTelemetryEvents.append("\(ISO8601DateFormatter().string(from: Date())) \(event)")
+        if playbackTelemetryEvents.count > 180 { playbackTelemetryEvents.removeFirst(playbackTelemetryEvents.count - 180) }
+    }
+
+    private func logReadyItemMetadata(_ item: AVPlayerItem) {
+        guard metadataLoggedItem !== item else { return }
+        metadataLoggedItem = item
+        let track = item.asset.tracks(withMediaType: .video).first
+        let codecName: String
+        if let description = track?.formatDescriptions.first as? CMFormatDescription {
+            let subtype = CMFormatDescriptionGetMediaSubType(description)
+            let bytes: [UInt8] = [
+                UInt8((subtype >> 24) & 0xff), UInt8((subtype >> 16) & 0xff),
+                UInt8((subtype >> 8) & 0xff), UInt8(subtype & 0xff)
+            ]
+            let fourCC = String(bytes: bytes, encoding: .ascii) ?? String(format: "0x%08X", subtype)
+            switch fourCC {
+            case "avc1", "avc3": codecName = "H.264/\(fourCC)"
+            case "hvc1", "hev1": codecName = "HEVC/\(fourCC)"
+            default: codecName = fourCC
+            }
+        } else { codecName = "UNKNOWN" }
+        let fps: String
+        if let track, track.nominalFrameRate.isFinite, track.nominalFrameRate > 0 {
+            fps = String(format: "%.2f", Double(track.nominalFrameRate))
+        } else { fps = "UNKNOWN" }
+        let dataRate: String
+        if let track, track.estimatedDataRate.isFinite, track.estimatedDataRate > 0 {
+            dataRate = String(format: "%.2f Mbps", Double(track.estimatedDataRate) / 1_000_000)
+        } else { dataRate = "UNKNOWN" }
+        let resolution: String
+        if let track, track.naturalSize.width.isFinite, track.naturalSize.height.isFinite,
+           track.naturalSize.width > 0, track.naturalSize.height > 0 {
+            resolution = "\(Int(abs(track.naturalSize.width)))x\(Int(abs(track.naturalSize.height)))"
+        } else { resolution = "UNKNOWN" }
+        recordPlaybackTelemetry(
+            "VIDEO_METADATA readyToPlay codec=\(codecName) nominalFrameRate=\(fps) estimatedDataRate=\(dataRate) " +
+            "resolution=\(resolution) audioTimePitchAlgorithm=\(String(describing: item.audioTimePitchAlgorithm)) " +
+            "canPlayFastForward=\(item.canPlayFastForward) automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling) " +
+            "isPlaybackLikelyToKeepUp=\(item.isPlaybackLikelyToKeepUp) isPlaybackBufferEmpty=\(item.isPlaybackBufferEmpty)"
+        )
+    }
+
+    public func setStartupExperimentMode(_ mode: PlaybackStartupExperiment) {
+#if os(iOS)
+        if #available(iOS 16.0, *), mode == .standardRate { return }
+#endif
+        guard mode != startupExperimentMode else { return }
+        startupExperimentMode = mode
+        recordPlaybackTelemetry("EXPERIMENT startupMode=\(mode.rawValue); affects iOS 15 new-item startup only")
+    }
+
+    public func setAudioPitchExperimentMode(_ mode: PlaybackAudioPitchExperiment) {
+#if os(iOS)
+        if #available(iOS 16.0, *) { return }
+#endif
+        guard mode != audioPitchExperimentMode else { return }
+        audioPitchExperimentMode = mode
+        if let item = avPlayer.currentItem { applyAudioPitchExperiment(to: item) }
+        recordPlaybackTelemetry("EXPERIMENT audioPitchMode=\(mode.rawValue); changed current iOS 15 item immediately")
+    }
+
+    private func applyAudioPitchExperiment(to item: AVPlayerItem) {
+        if audioPitchExperimentItem !== item {
+            audioPitchExperimentItem = item
+            audioPitchBaselineAlgorithm = item.audioTimePitchAlgorithm
+        }
+#if os(iOS)
+        if #available(iOS 16.0, *) { return }
+#endif
+        switch audioPitchExperimentMode {
+        case .systemDefault: item.audioTimePitchAlgorithm = audioPitchBaselineAlgorithm
+        case .spectral: item.audioTimePitchAlgorithm = .spectral
+        case .varispeed: item.audioTimePitchAlgorithm = .varispeed
+        }
     }
 
     private func installObservers(for item: AVPlayerItem) {
@@ -724,6 +933,7 @@ public final class PlayerManager: ObservableObject {
                 guard let self else { return }
                 switch item.status {
                 case .readyToPlay:
+                    if self.avPlayer.currentItem === item { self.logReadyItemMetadata(item) }
                     self.onDiagnostic?("AVPlayerItem 状态：readyToPlay")
                 case .failed:
                     let detail = item.error?.localizedDescription ?? "AVPlayerItem 加载失败"

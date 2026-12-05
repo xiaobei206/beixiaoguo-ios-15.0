@@ -26,6 +26,20 @@ public struct StreamCacheProgress: Equatable, Sendable {
     }
 }
 
+/// Heuristic classification of consecutive AVFoundation byte-range requests.
+/// Discontinuous offsets describe access patterns only; they do not prove a decoder mode.
+enum StreamRangeRequestTransition: Equatable {
+    case nearContiguous
+    case forwardGap
+    case backwardOrOverlap
+
+    static func classify(delta: Int64, tolerance: Int64 = 128 * 1024) -> Self {
+        if delta > tolerance { return .forwardGap }
+        if delta < -tolerance { return .backwardOrOverlap }
+        return .nearContiguous
+    }
+}
+
 /// StreamLoader plays one episode's file on the CDN through AVFoundation.
 /// The asset it makes has a URL of its own scheme, so AVFoundation asks the
 /// loader for each byte range it wants; the loader downloads the range and
@@ -65,6 +79,24 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
     private var preloadGeneration = 0
     private var preloadCompletion: ((Result<StreamCacheProgress, Error>) -> Void)?
     private var preloadProgressHandler: ((StreamCacheProgress) -> Void)?
+
+    private struct RangeDiagnosticsWindow {
+        var requestCount = 0
+        var requestedBytes: Int64 = 0
+        var nearContiguousCount = 0
+        var forwardGapCount = 0
+        var backwardOrOverlapCount = 0
+        var prefixDeliveredBytes: Int64 = 0
+        var networkDeliveredBytes: Int64 = 0
+        var samples: [String] = []
+    }
+
+    private let rangeDiagnosticsLock = NSLock()
+    private var rangeDiagnosticsEnabled = false
+    private var rangeDiagnosticsWindow = RangeDiagnosticsWindow()
+    private var previousRequestedRangeEnd: Int64?
+    private var rangeDiagnosticsTimer: DispatchSourceTimer?
+    private var rangeDiagnosticsHandler: (@Sendable (String) -> Void)?
 
     /// What waits for the file to be learned; `soft` for a read ahead,
     /// whose failure doesn't stop the episode trying again as it plays.
@@ -133,9 +165,102 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
         return asset
     }
 
+    /// Enables one-second telemetry for the active playback loader. It does not alter playback.
+    func setPlaybackRangeDiagnostics(
+        enabled: Bool,
+        onEvent: (@Sendable (String) -> Void)? = nil
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopRangeDiagnosticsTimer()
+            self.rangeDiagnosticsHandler = enabled && !self.invalidated ? onEvent : nil
+            self.rangeDiagnosticsLock.lock()
+            self.rangeDiagnosticsEnabled = enabled && !self.invalidated
+            self.rangeDiagnosticsWindow = RangeDiagnosticsWindow()
+            self.previousRequestedRangeEnd = nil
+            self.rangeDiagnosticsLock.unlock()
+            guard enabled, !self.invalidated else { return }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now() + 1, repeating: .seconds(1), leeway: .milliseconds(150))
+            timer.setEventHandler { [weak self] in self?.emitRangeDiagnosticsWindow() }
+            self.rangeDiagnosticsTimer = timer
+            timer.resume()
+        }
+    }
+
+    private func stopRangeDiagnosticsTimer() {
+        rangeDiagnosticsTimer?.setEventHandler {}
+        rangeDiagnosticsTimer?.cancel()
+        rangeDiagnosticsTimer = nil
+    }
+
+    private func recordRangeRequest(requestedOffset: Int64, currentOffset: Int64, end: Int64) {
+        rangeDiagnosticsLock.lock()
+        defer { rangeDiagnosticsLock.unlock() }
+        guard rangeDiagnosticsEnabled else { return }
+        let length = max(0, end - requestedOffset)
+        rangeDiagnosticsWindow.requestCount += 1
+        rangeDiagnosticsWindow.requestedBytes += length
+        if let previousEnd = previousRequestedRangeEnd {
+            switch StreamRangeRequestTransition.classify(delta: requestedOffset - previousEnd) {
+            case .nearContiguous: rangeDiagnosticsWindow.nearContiguousCount += 1
+            case .forwardGap: rangeDiagnosticsWindow.forwardGapCount += 1
+            case .backwardOrOverlap: rangeDiagnosticsWindow.backwardOrOverlapCount += 1
+            }
+        }
+        previousRequestedRangeEnd = end
+        if rangeDiagnosticsWindow.samples.count < 6 {
+            rangeDiagnosticsWindow.samples.append("offset=\(requestedOffset),current=\(currentOffset),length=\(length)")
+        }
+    }
+
+    private func recordRangeDelivery(bytes: Int64, fromPrefix: Bool) {
+        guard bytes > 0 else { return }
+        rangeDiagnosticsLock.lock()
+        defer { rangeDiagnosticsLock.unlock() }
+        guard rangeDiagnosticsEnabled else { return }
+        if fromPrefix { rangeDiagnosticsWindow.prefixDeliveredBytes += bytes }
+        else { rangeDiagnosticsWindow.networkDeliveredBytes += bytes }
+    }
+
+    private func emitRangeDiagnosticsWindow() {
+        rangeDiagnosticsLock.lock()
+        let enabled = rangeDiagnosticsEnabled
+        let snapshot = rangeDiagnosticsWindow
+        rangeDiagnosticsWindow = RangeDiagnosticsWindow()
+        rangeDiagnosticsLock.unlock()
+        guard enabled, let handler = rangeDiagnosticsHandler else { return }
+        let deliveredBytes = snapshot.prefixDeliveredBytes + snapshot.networkDeliveredBytes
+        let prefixHit = deliveredBytes > 0
+            ? "\(Int((Double(snapshot.prefixDeliveredBytes) / Double(deliveredBytes) * 100).rounded()))%"
+            : "UNKNOWN"
+        let discontinuous = snapshot.forwardGapCount + snapshot.backwardOrOverlapCount
+        let pattern: String
+        if snapshot.requestCount == 0 { pattern = "no-request" }
+        else if snapshot.requestCount < 2 { pattern = "insufficient-samples" }
+        else if discontinuous > snapshot.nearContiguousCount { pattern = "discontinuous-dominant" }
+        else if discontinuous == 0 { pattern = "near-contiguous-dominant" }
+        else { pattern = "mixed" }
+        let samples = snapshot.samples.isEmpty ? "-" : snapshot.samples.joined(separator: ";")
+        handler(
+            "STREAM_RANGE window=1s requests=\(snapshot.requestCount) requestedBytes=\(snapshot.requestedBytes) " +
+            "pattern=\(pattern) nearContiguous=\(snapshot.nearContiguousCount) " +
+            "forwardGaps=\(snapshot.forwardGapCount) backwardOrOverlap=\(snapshot.backwardOrOverlapCount) " +
+            "prefixDeliveredBytes=\(snapshot.prefixDeliveredBytes) networkDeliveredBytes=\(snapshot.networkDeliveredBytes) " +
+            "prefixHit=\(prefixHit) ranges=[\(samples)]"
+        )
+    }
+
     /// Stops every download and lets the loader go.
     public func invalidate() {
         queue.async { [self] in
+            stopRangeDiagnosticsTimer()
+            rangeDiagnosticsLock.lock()
+            rangeDiagnosticsEnabled = false
+            rangeDiagnosticsWindow = RangeDiagnosticsWindow()
+            previousRequestedRangeEnd = nil
+            rangeDiagnosticsLock.unlock()
+            rangeDiagnosticsHandler = nil
             invalidated = true
             preloadGeneration += 1
             preloadTask?.cancel()
@@ -411,6 +536,7 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
         let start = data.currentOffset
         let end = data.requestsAllDataToEndOfResource
             ? file.size : min(file.size, data.requestedOffset + Int64(data.requestedLength))
+        recordRangeRequest(requestedOffset: data.requestedOffset, currentOffset: start, end: end)
         read(LoadingSink(req), from: start, to: end)
     }
 
@@ -424,7 +550,9 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
         var start = start
         if start < Int64(prefix.count), start < end {
             let upto = min(end, Int64(prefix.count))
-            let more = sink.respond(prefix.subdata(in: Int(start)..<Int(upto)))
+            let prefixData = prefix.subdata(in: Int(start)..<Int(upto))
+            let more = sink.respond(prefixData)
+            if sink is LoadingSink { recordRangeDelivery(bytes: Int64(prefixData.count), fromPrefix: true) }
             start = upto
             if start < end && !more {
                 sink.whenReady { [self, start] in
@@ -593,6 +721,7 @@ extension StreamLoader: URLSessionDataDelegate {
         guard !chunk.isEmpty else { return }
         file?.layout?.decrypt(&chunk, at: t.next)
         let more = t.request.respond(chunk)
+        if t.request is LoadingSink { recordRangeDelivery(bytes: Int64(chunk.count), fromPrefix: false) }
         t.next += Int64(chunk.count)
         good = t.source
         if t.next >= t.end {
