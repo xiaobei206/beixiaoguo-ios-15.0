@@ -1,3 +1,13 @@
+## Architecture frozen — Beixiaoguo Playback Core (2026-12-06)
+
+- User approved and froze `docs/PLAYBACK-CORE-ARCHITECTURE.md`; the three implementation patches below are part of the frozen constraints. This freezes design only, not permission to start M0 source implementation.
+- B-frame ordering: AVAssetReaderTrackOutput with nil outputSettings returns compressed samples in decode order. VideoToolbox callbacks are not guaranteed to arrive in display order. Require a PTS reorder queue between VT output and display scheduling. Start with a 4–8 frame capacity budget, then size/advance its safe watermark from actual codec reorder depth / GOP / VT in-flight PTS; 4–8 is not a universal fixed maximum.
+- Display memory: after full dependency-preserving decode and PTS reorder, drop frames that miss the display deadline before enqueueing to AVSampleBufferDisplayLayer. Never enqueue every decoded IOSurface and rely on the Layer to catch up; bound VT in-flight, reorder and Layer queues.
+- M3 RAM-only source: M0 uses local decrypted MP4 with AVAssetReader. M3 retains 0 media-body disk writes and current StreamLoader Range/CENC source. Test AVAssetReader over the custom AVURLAsset resource loader rather than asserting unsupported status without evidence. The default M3 plan reserves a lightweight in-memory ISO-BMFF demuxer if Reader cannot meet RAM-only/seek/range requirements. Existing CENC.swift has partial moov/track/sample-layout/protection box parsing, not a general demuxer.
+- M0 hard gates on iOS 15.6: confirm VT hardware decode property true; measure synchronizer 3×/4×/5×; compare timeDomain and spectral for continuous sound, no audible artifacts or A/V drift; test native Sample Buffer PiP and system command callbacks at 3×/4×/5×; perform post-decode display selection before Layer enqueue and prove bounded IOSurface / queues.
+- Gate A: Build 1.0.41 / 41 has passed GitHub Actions Run #201 and was formally published. The remaining prerequisite is physical iOS 15.6 diagnostic evidence from the user's phone. M0 implementation remains blocked until this diagnostic is closed.
+- Keep main App playback code untouched. No `libmpv`. HLS / AirPlay remain on AVPlayer. This was a documentation-only amendment.
+
 ## Beixiaoguo Playback Core — design proposal (pending user approval)
 
 - Architecture proposal: independent Swift package + independent M0 demo app; no libmpv; MP4 custom engine only; HLS / AirPlay remain on AVPlayer.

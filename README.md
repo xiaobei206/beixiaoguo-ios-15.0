@@ -1,3 +1,10 @@
+## v1.0.41 · iOS 15 高倍速时序诊断（iOS 15.0+）
+
+- Build 41 增加独立墙钟采样：选中 2× 及以上时，每秒记录目标 / 实际 AVPlayer rate、媒体时间推进倍率、bufferAhead、waiting reason、缓冲状态及可用的丢帧 / stall 信息。
+- 切换倍速后立即记录应用后的实际 rate 与 timeControlStatus。
+- 不改变默认解码、缓冲、起播、音频算法、Range / CENC 或渲染行为，不额外挂载 AVPlayerItemVideoOutput。
+- CI Run #201 已通过并正式发布；真机 iOS 15.6 诊断仍待验收。
+
 ## v1.0.40 · 3× 卡顿诊断与默认关闭的对照实验（iOS 15.0+）
 
 - 诊断版默认不改变播放行为：iOS 15 仍使用既有 playImmediately 起播方式、临时 NV12 输出与高倍速暂停邻集预览策略；iOS 16+ 仍使用 v1.0.37 常驻 BGRA 输出和原邻集预览策略。
