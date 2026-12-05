@@ -1845,12 +1845,26 @@ struct PlayerScreen: View {
 
             let distanceThreshold = max(size.height * 0.22, CGFloat(72))
             let flickThreshold = max(size.height * 0.35, CGFloat(140))
-            let goNext = dy < -distanceThreshold || (dy < -20 && predictedY < -flickThreshold)
-            let goPrevious = dy > distanceThreshold || (dy > 20 && predictedY > flickThreshold)
+            let goNextFlick = dy < -20 && predictedY < -flickThreshold
+            let goPreviousFlick = dy > 20 && predictedY > flickThreshold
+            let goNext = dy < -distanceThreshold || goNextFlick
+            let goPrevious = dy > distanceThreshold || goPreviousFlick
+            let predictedVelocityDelta = abs(predictedY - dy)
+            let quickFlick = predictedVelocityDelta >= max(size.height * 0.18, CGFloat(80))
             if goNext {
-                moveEpisode(next: true, height: size.height, predictedEndTranslation: predictedY)
+                moveEpisode(
+                    next: true,
+                    height: size.height,
+                    predictedEndTranslation: predictedY,
+                    quickFlick: quickFlick
+                )
             } else if goPrevious {
-                moveEpisode(next: false, height: size.height, predictedEndTranslation: predictedY)
+                moveEpisode(
+                    next: false,
+                    height: size.height,
+                    predictedEndTranslation: predictedY,
+                    quickFlick: quickFlick
+                )
             } else {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                     swipeOffset = 0
@@ -1949,7 +1963,8 @@ struct PlayerScreen: View {
     private func moveEpisode(
         next: Bool,
         height: CGFloat,
-        predictedEndTranslation: CGFloat
+        predictedEndTranslation: CGFloat,
+        quickFlick: Bool
     ) {
         guard !isEpisodeTransitioning else { return }
         let sourceIndex = player.currentIndex
@@ -1991,13 +2006,22 @@ struct PlayerScreen: View {
             CGFloat(0),
             min(CGFloat(1), (height - abs(swipeOffset)) / max(height, CGFloat(1)))
         )
-        let momentum = min(
-            CGFloat(1),
-            abs(predictedEndTranslation - swipeOffset) / max(height, CGFloat(1))
-        )
-        let distanceDuration = 0.12 + Double(remainingRatio) * 0.10
-        let momentumDuration = 0.22 - Double(momentum) * 0.12
-        let slideDuration = max(0.10, min(0.22, min(distanceDuration, momentumDuration)))
+        let slideDuration: Double
+        if quickFlick {
+            let heightValue = max(height, CGFloat(1))
+            let flickFloor = max(CGFloat(0.35), CGFloat(140) / heightValue)
+            let predictedRatio = min(CGFloat(1), abs(predictedEndTranslation) / heightValue)
+            let flickIntensity = min(
+                CGFloat(1),
+                max(CGFloat(0), (predictedRatio - flickFloor) / max(CGFloat(0.01), 1 - flickFloor))
+            )
+            // A light flick finishes in 100–140 ms, with stronger projected
+            // momentum moving toward the shorter end of the interval.
+            slideDuration = 0.10 + Double(1 - flickIntensity) * 0.04
+        } else {
+            // A slower drag keeps a 160–220 ms completion window.
+            slideDuration = 0.16 + Double(remainingRatio) * 0.06
+        }
 
         withAnimation(.easeOut(duration: slideDuration)) {
             swipeOffset = next ? -height : height

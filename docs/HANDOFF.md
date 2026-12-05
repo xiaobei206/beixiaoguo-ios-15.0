@@ -9,7 +9,7 @@
 ## Unreleased — coupled vertical episode paging
 
 - Vertical paging is gesture-coupled: the current live AVPlayerLayer follows the finger while the immediately previous/next full-screen slot moves in lockstep. An uncommitted drag springs back without changing the AVPlayer item or pausing playback.
-- A committed swipe snapshots the outgoing frame, stages the same single PlayerLayerSurface in the incoming slot, and calls playEpisode immediately in parallel with the remaining slide. The old 110 ms pre-transition sleep is removed.
+- A committed swipe snapshots the outgoing frame, stages the same single PlayerLayerSurface in the incoming slot, and calls playEpisode immediately in parallel with the remaining slide. The old 110 ms pre-transition sleep is removed. Quick flicks use 100–140 ms projected-momentum timing; slower drags use 160–220 ms.
 - First-frame previews are decoded only after the corresponding MP4 byte/resource prefetch finishes; at most currentIndex - 1, currentIndex and currentIndex + 1 are retained at 540 × 960 maximum. HLS or unavailable previews use a darkened series-cover / episode-number fallback.
 - AVPlayerItemVideoOutput snapshots are reduced before CGImage creation and fall back to the cached preview. PiP, AirPlay and danmaku retain the existing single AVPlayer; danmaku is hidden during the committed transition.
 - Incoming-cover release is gated by exact target episode ID and isLoading=false. Because AVPlayerLayer.isReadyForDisplay may not produce a fresh KVO edge after same-layer item replacement on iOS 15/16, playing state plus a 600 ms ready-item fallback prevents a permanently stuck cover.
