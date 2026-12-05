@@ -7,6 +7,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var recommendations: [SeriesSummary] = []
     @Published public private(set) var recommendationHasMore = true
     @Published public private(set) var isLoadingHome = false
+    @Published public private(set) var homeLoadFailed = false
 
     @Published public private(set) var rankingItems: [RankItem] = []
     @Published public private(set) var rankingHasMore = true
@@ -79,6 +80,7 @@ public final class AppModel: ObservableObject {
             recommendations = []
             recommendationCursor = ""
             recommendationHasMore = true
+            homeLoadFailed = false
             seenRecommendations.removeAll()
         }
         await loadMoreHome()
@@ -88,11 +90,13 @@ public final class AppModel: ObservableObject {
     public func loadMoreHome() async {
         guard !isLoadingHome, recommendationHasMore else { return }
         guard let client else {
+            homeLoadFailed = true
             lastError = startupError ?? "SDK 尚未初始化"
             return
         }
 
         isLoadingHome = true
+        homeLoadFailed = false
         let cursor = recommendationCursor
         appendDiagnostic("推荐请求开始：\(cursor.isEmpty ? "首屏" : "下一页")")
         defer { isLoadingHome = false }
@@ -102,14 +106,21 @@ public final class AppModel: ObservableObject {
                 DiscoverOptions(cursor: cursor.isEmpty ? nil : cursor)
             )
             let before = recommendations.count
-            for item in page.items where !item.id.isEmpty && seenRecommendations.insert(item.id).inserted {
-                recommendations.append(item)
+            var newItems: [SeriesSummary] = []
+            for item in page.items {
+                guard !item.id.isEmpty else { continue }
+                guard seenRecommendations.insert(item.id).inserted else { continue }
+                newItems.append(item)
             }
+            // Publish one collection change per page rather than one per poster.
+            recommendations.append(contentsOf: newItems)
             recommendationCursor = page.cursor
             recommendationHasMore = page.hasMore && !page.cursor.isEmpty
+            homeLoadFailed = false
             lastError = nil
             appendDiagnostic("推荐成功：返回 \(page.items.count)，新增 \(recommendations.count - before)，累计 \(recommendations.count)，hasMore=\(recommendationHasMore)")
         } catch {
+            homeLoadFailed = true
             lastError = error.localizedDescription
             appendDiagnostic("推荐失败：\(error.localizedDescription)")
         }

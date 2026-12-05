@@ -28,16 +28,12 @@ struct DiscoverView: View {
                         Text("\(model.recommendations.count) 部").font(.caption).foregroundColor(.secondary)
                     }
                     LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(Array(model.recommendations.enumerated()), id: \.element.id) { index, item in
+                        ForEach(model.recommendations, id: \.id) { item in
                             SeriesCard(
                                 seriesID: item.id, title: item.title, coverURL: item.coverUrl,
                                 subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category
                             )
-                            .onAppear {
-                                if index >= model.recommendations.count - 6 {
-                                    Task { await model.loadMoreHome() }
-                                }
-                            }
+
                         }
                     }
                 } else if model.isLoadingHome {
@@ -45,11 +41,33 @@ struct DiscoverView: View {
                 } else {
                     EmptyState(title: "暂时没有推荐内容", detail: "下拉刷新，或检查网络连接")
                 }
-                if model.isLoadingHome && !model.recommendations.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
-                } else if !model.recommendationHasMore && !model.recommendations.isEmpty {
-                    Text("已经看到全部推荐").font(.caption).foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                if !model.recommendations.isEmpty {
+                    if model.isLoadingHome {
+                        ProgressView("正在加载更多…").frame(maxWidth: .infinity).padding(.vertical, 16)
+                    } else if model.homeLoadFailed {
+                        Button {
+                            Task { await model.loadMoreHome() }
+                        } label: {
+                            Label("加载失败，点击重试", systemImage: "arrow.clockwise")
+                                .font(.footnote)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                        }
+                        .buttonStyle(.plain)
+                    } else if model.recommendationHasMore {
+                        // A single pagination sentinel avoids starting a Task from
+                        // several near-bottom cards at once (notably fragile on iOS 15).
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 1)
+                            .onAppear {
+                                Task { await model.loadMoreHome() }
+                            }
+                            .accessibilityHidden(true)
+                    } else {
+                        Text("已经看到全部推荐").font(.caption).foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    }
                 }
                 if let hot = model.hotSearch, !hot.guesses.isEmpty {
                     VStack(alignment: .leading, spacing: 11) {

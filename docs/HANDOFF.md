@@ -1,6 +1,9 @@
-## Current release interaction update — v1.0.33 / Build 33
+## Current release — v1.0.34 / Build 34
 
-- Current release/build identity: v1.0.33 / Build 33; minimum iOS 15.0.
+- Current release/build identity: v1.0.34 / Build 34; minimum iOS 15.0.
+- Home pagination: a single bottom sentinel triggers the next page, the grid uses stable series IDs, and each fetched page is appended in one collection update rather than one published mutation per poster.
+- A failed next-page request keeps already visible posters and exposes an explicit footer retry. Keep these protections; do not restore per-card onAppear pagination.
+- GitHub Actions must pass the Core tests, iOS 15 static regression checks, simulator build, device Archive and IPA packaging. The iOS 15.6 / 16.1 real-device scroll test remains an acceptance requirement.
 - Preserve the two-tap flow after chrome auto-hides: first short canvas tap reveals controls; a second tap with controls visible pauses. Do not change the first tap into an immediate pause.
 - Playback state has no central pause button. Paused state shows a 54 pt rounded vector play triangle with an 88 pt hit target; tapping it resumes playback and immediately hides chrome.
 - Long press remains one DragGesture plus the existing 450 ms delay and 12 pt touch-slop cancellation. While unlocked, upward movement enters lock confirmation at 40 pt and returns to neutral only inside 28 pt. While locked, downward movement enters exit confirmation at 40 pt and returns to neutral only inside 28 pt. Light haptics fire on confirmation entry only.

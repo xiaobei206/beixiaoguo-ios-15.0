@@ -472,3 +472,27 @@ assert 'isCheckingForUpdates ? "正在检查更新…" : "检查更新"' not in 
 PY
 
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
+
+
+# Guard iOS 15 recommendation pagination against repeated cell-triggered tasks
+# and per-item published mutations that can destabilize lazy layouts.
+python3 - <<'PY'
+from pathlib import Path
+
+discover = Path("Beixiaoguo/Views/DiscoverView.swift").read_text()
+model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+
+grid_start = discover.index("LazyVGrid(columns: columns")
+grid_end = discover.index("if !model.recommendations.isEmpty", grid_start)
+grid = discover[grid_start:grid_end]
+assert ".onAppear" not in grid, "Pagination must not launch tasks from individual poster cards."
+assert "ForEach(model.recommendations, id: \\.id)" in grid, "Poster grid must use stable series IDs."
+assert "Color.clear" in discover and "await model.loadMoreHome()" in discover, "Missing single bottom pagination sentinel."
+assert "homeLoadFailed" in discover, "Pagination failures must have an explicit retry state."
+assert "Label(\"加载失败，点击重试\"" in discover, "Pagination failure must be recoverable from the footer."
+assert "@Published public private(set) var homeLoadFailed = false" in model, "Missing home pagination failure state."
+assert "recommendations.append(contentsOf: newItems)" in model, "A page must be appended as one collection update."
+assert "model.recommendations.count - 6" not in discover, "Legacy multi-card pagination trigger must stay removed."
+assert "homeLoadFailed = true" in model and "homeLoadFailed = false" in model, "Failure state must be set and cleared."
+print("iOS 15 recommendation pagination regression checks passed.")
+PY
