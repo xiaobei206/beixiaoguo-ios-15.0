@@ -841,7 +841,9 @@ public final class PlayerManager: ObservableObject {
         metadataLoggedItem = item
         let track = item.asset.tracks(withMediaType: .video).first
         let codecName: String
-        if let description = track?.formatDescriptions.first {
+        if let untypedDescription = track?.formatDescriptions.first {
+            // AVAssetTrack exposes this Objective-C array as [Any]; its elements are CMFormatDescription instances.
+            let description = untypedDescription as! CMFormatDescription
             let subtype = CMFormatDescriptionGetMediaSubType(description)
             let bytes: [UInt8] = [
                 UInt8((subtype >> 24) & 0xff), UInt8((subtype >> 16) & 0xff),
