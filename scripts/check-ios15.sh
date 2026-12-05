@@ -560,7 +560,7 @@ grep -Fq '@ObservedObject private var playbackLab: PlaybackLabStore' Beixiaoguo/
 if grep -Fq 'model.player.' Beixiaoguo/Views/PlaybackLabView.swift; then
   echo "PlaybackLabView must read observed player directly instead of nested model.player."
   exit 1
-}
+fi
 grep -Fq 'retainedPreviousDepth' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
   echo "PlaybackLabConfig must retain previous watched episodes."
   exit 1
