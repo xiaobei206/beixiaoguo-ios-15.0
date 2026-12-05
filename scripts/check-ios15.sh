@@ -302,7 +302,7 @@ assert "holdDy <= -enterThreshold" in hold and "holdDy >= enterThreshold" in hol
 assert "holdDy <= -exitThreshold" in hold and "holdDy >= exitThreshold" in hold, "Hold confirmation must use hysteresis exit thresholds."
 assert "enteredConfirm" in hold and "if enteredConfirm" in hold, "Haptics must fire only when entering confirmation."
 
-ended = screen[screen.index("private func handleVideoGestureEnded"):screen.index("private func moveEpisode(next:")]
+ended = screen[screen.index("private func handleVideoGestureEnded"):screen.index("private func moveEpisode(")]
 reveal = ended[ended.index("case .revealOnly:"):ended.index("case .undecided, .idle:")]
 assert "break" in reveal and "player.togglePlayback()" not in reveal, "Preserve first-tap reveal without pause."
 undecided = ended[ended.index("case .undecided, .idle:"):ended.index("case .vertical:")]
