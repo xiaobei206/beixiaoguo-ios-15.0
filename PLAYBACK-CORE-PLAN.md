@@ -1,68 +1,40 @@
 # Beixiaoguo Playback Core — 开发路线入口
 
-> 本文件是新对话与开发者的导航入口。它只维护项目目标、当前阶段、执行顺序和权威文档链接；具体技术设计以架构文档为准，最新开发状态以交接文档为准。
+> 本文件维护当前执行授权、阶段状态与权威文档入口。技术实现以 `docs/PLAYBACK-CORE-ARCHITECTURE.md` 为准，实际提交与验证证据以 `docs/HANDOFF.md`、GitHub main 和 Actions 为准。
+
+## 当前执行授权（2026-12-05）
+
+**产品经理已明确授权豁免 Gate A/B/C 的人工阻塞与阶段间人工确认，要求连续推进 M0–M7，并发布供 iPhone 13 Pro Max 真机统一验收的无签名 IPA。**
+
+该授权覆盖本文件及 `docs/HANDOFF.md` 中先前“Gate A 关闭后才允许启动 M0”“M0 真机验收后才允许主 App 集成”“阶段间等待人工确认”的流程性限制。开发者应直接在 `main` 上持续推进，不中途等待人工确认。
+
+授权不等于技术测试通过，也不允许伪造真机结果。Gate A 原始诊断数据、M0 的硬解/音画同步/PiP/热量/内存结果、iOS 15.6 与 16.1 真机验收仍须如实标记为“待验证”；自动化 CI 不能替代真实设备验收。新 Release 是供用户验收的测试候选，不能宣称已经通过设备验收。
 
 ## 当前状态
 
-**架构已获用户确认并冻结；M0 尚未启动。**
-
-- 当前正式 App 仍使用现有 AVPlayer 播放链路。
-- 新核心计划以独立 Swift Package `BeixiaoguoPlaybackCore` 和独立 M0 验证 App 起步。
-- 第一阶段只验证 progressive MP4；HLS 与 AirPlay 暂时继续由 AVPlayer 负责。
-- 不引入 libmpv，不推倒重写主 App，不在 M0 阶段改动现有主 App 播放代码。
-- M0 开始前必须先完成下方 Gate A；不能因为架构已冻结就提前写 M0 或替换主播放器。
+- 当前正式 App 仍由现有 AVPlayer 播放；未有证据表明自研解码链已经接管播放。
+- 独立 SwiftPM product/target `BeixiaoguoPlaybackCore` 已建立第一批纯调度/路由基础：PTS 有界稳定重排缓冲、60Hz 显示机会选择、双引擎选择规则；自动化测试已加入，当前提交 CI 结果须以 Actions 实际状态为准。
+- VideoToolbox、AVAssetReader/ISO-BMFF、Sample Buffer 音频时钟、Sample Buffer PiP、StreamLoader RAM-only 接入、MediaClock 弹幕改造、播放器/实验室完整 UI 接入尚未完成。
+- 不引入 libmpv 或其他重型第三方播放内核；不推倒重写主 App。
+- progressive MP4 为自研核心目标；HLS、AirPlay 视频直投、异常封装/解码失败必须保留 AVPlayer 兜底。
+- 渲染固定使用 AVSampleBufferDisplayLayer；音频时钟采用 AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer；最低 iOS 15.0。
 
 ## 权威文档
 
-1. **[完整架构设计：docs/PLAYBACK-CORE-ARCHITECTURE.md](docs/PLAYBACK-CORE-ARCHITECTURE.md)**  
-   技术方案和冻结约束的唯一详细说明，包括 VideoToolbox 硬解、DTS/PTS 与 B 帧重排、帧调度、音频时钟、Sample Buffer PiP、解封装、M0 结构和真机验收标准。
+1. [完整播放核心架构](docs/PLAYBACK-CORE-ARCHITECTURE.md)：冻结技术边界、媒体时序、解码/渲染、PiP、RAM-only、验收标准。
+2. [开发交接](docs/HANDOFF.md)：每轮工作状态、提交、测试、CI、未完成风险。
+3. [项目总览](README.md)：主 App 功能、版本与发布记录。
 
-2. **[开发交接：docs/HANDOFF.md](docs/HANDOFF.md)**  
-   每轮开发必须先检查的当前状态、已完成工作、未完成门槛、风险和下一步。若本入口与交接文档的阶段状态不一致，以最新交接记录为准，并核对 GitHub main 与 Actions。
+## 连续执行路线（M0–M7）
 
-3. **[项目总览与版本记录：README.md](README.md)**  
-   主 App 的版本、发布和项目概况。
+- **M0**：独立验证 App/测试素材；AVAssetReader 压缩样本读取；VideoToolbox 硬解与真实硬件状态；DTS/PTS 与 B 帧重排；显示帧调度；AVSampleBuffer 音频/统一时钟；Sample Buffer PiP。
+- **M1–M2**：完善 H.264/HEVC 样本、回调代次、资源有界、iOS 15/16/17 renderer availability、错误恢复和确定性测试。
+- **M3–M4**：先对当前 StreamLoader 自定义 AVURLAsset resource loader 验证 RAM-only/CENC/Range/Seek；只有 Reader 无法满足时才实现所需最小 ISO-BMFF parser；实现 IDR/合法恢复点回溯、纯内存缓存、倍速和中断恢复。
+- **M5–M6**：PlaybackEngine/AVPlayerEngine/CustomMP4Engine 接入；弹幕统一由 MediaClock 驱动；HLS/AirPlay/异常回退；播放实验室持久化引擎策略和实时诊断；保留所有现有 UI/业务能力。
+- **M7**：测试、iOS 15 静态门禁、模拟器构建、设备 Archive、无签名 IPA、Release Notes、正式 GitHub Release。每项结果分别记录，不混为一谈。
 
-## 执行路线与硬门槛
+## 每轮启动
 
-### Gate A — 完成现有播放器的 iOS 15.6 诊断
+读取本文件、`docs/HANDOFF.md`、`docs/PLAYBACK-CORE-ARCHITECTURE.md)，检查 main、最近提交、正式 Release、Actions 运行和 jobs；从实际仓库状态继续。直接在 main 原子提交；失败时调查修复并重新触发 CI。
 
-- 使用正式发布的 **v1.0.41 / Build 41** 在目标 iPhone 13 Pro Max / iOS 15.6 上复现原来的 3× 卡顿场景。
-- 收集 2× 及以上的 `PLAYBACK_SAMPLE path=high_rate` 连续采样，重点检查 targetRate、actualRate、observedMediaRate、timeControlStatus、waitingReason、bufferAhead 和缓冲状态。
-- 结合切换倍速结果判断是否真的达到目标速率、媒体时间是否持续推进，以及是否发生等待或缓冲不足。
-- **通过条件：** 真机证据已收集并完成归因记录；不能以 CI 通过、安装成功或单张诊断快照替代。
-- **当前状态：待用户提供 iOS 15.6 真机诊断。Gate A 未关闭前，不启动 M0 实现。**
-
-### Gate B — 独立 M0 原型
-
-Gate A 关闭后，按冻结架构创建独立 Swift Package 和独立验证 App，不接入主 App。重点验证：
-
-- AVAssetReader 读取本地解密 progressive MP4 的压缩样本，保留 DTS、PTS、duration、格式与同步样本信息。
-- VideoToolbox 硬件解码确实启用；输入按解码顺序提交，输出按 PTS 重排。
-- 仅在解码完成、PTS 排序之后、交给显示层 enqueue 之前丢弃过期显示帧；限制 VT in-flight、重排队列和显示队列，控制 IOSurface / 内存占用。
-- 使用 AVSampleBufferRenderSynchronizer 统一音视频时钟；明确测试 timeDomain 与 spectral。
-- 使用 AVSampleBufferDisplayLayer 和系统 Sample Buffer PiP，验证播放、暂停、跳转等系统命令回传。
-- 在 iOS 15.6 真机上完成 1×–5×、音画同步、PiP、热量和内存验收。
-
-具体数值、测试步骤和通过标准以架构文档为准；不能把 decoded FPS 或 enqueue FPS 冒充实际上屏 FPS。
-
-### Gate C — 主 App 双引擎接入
-
-只有 M0 通过目标真机验收后，才规划主 App 集成：
-
-- 以 PlaybackEngine 抽象统一入口，保留 AVPlayerEngine 处理 HLS / AirPlay，并由 CustomMP4Engine 接管符合条件的 progressive MP4。
-- 先抽离媒体时钟接口，并将弹幕从 AVPlayer 专属同步层解耦到 MediaClock。
-- 分阶段通过 feature flag 灰度启用；保留 AVPlayer fallback 和回退路径。
-- 不改变 SDK、登录、推荐、收藏等业务层，除非集成所必需并经过单独评审。
-
-## 每轮新对话的启动要求
-
-开始任何播放核心开发前，按顺序：
-
-1. 阅读本文件，理解项目边界和 Gate 状态。
-2. 阅读 [docs/HANDOFF.md](docs/HANDOFF.md)，确认最新进度和阻塞项。
-3. 阅读 [docs/PLAYBACK-CORE-ARCHITECTURE.md](docs/PLAYBACK-CORE-ARCHITECTURE.md)，遵守冻结技术约束。
-4. 检查 GitHub 当前 `main`、最近相关提交与 GitHub Actions 实际结果；不要仅凭旧对话摘要判断状态。
-5. 只执行当前 Gate 允许的工作；每次改动保持原子化，更新交接文档并提供真实测试 / CI 证据。
-
-**当前唯一下一步：完成 Gate A 的 iOS 15.6 真机诊断。** 在此之前只允许诊断分析和必要的文档维护，不允许开始 M0 源码、实验 App 或主 App 播放架构改造。
+**当前工作状态：M0 的确定性调度/路由基础已提交；继续实施真正的解封装、硬解、音频/渲染/PiP 与主 App 集成，不得把该基础模块描述为完整播放引擎。**

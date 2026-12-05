@@ -1,0 +1,132 @@
+import CoreMedia
+import XCTest
+@testable import BeixiaoguoPlaybackCore
+
+final class PlaybackSchedulingTests: XCTestCase {
+    private func time(_ value: Int64, scale: Int32 = 1_000) -> CMTime {
+        CMTime(value: value, timescale: scale)
+    }
+
+    func testPTSReorderBufferRestoresPresentationOrderWithoutChangingPayloads() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
+        try buffer.insert("P-frame", presentationTime: time(300))
+        try buffer.insert("B-frame-1", presentationTime: time(100))
+        try buffer.insert("B-frame-2", presentationTime: time(200))
+
+        let ready = buffer.removeReady(through: time(200))
+        XCTAssertEqual(ready.map(\.payload), ["B-frame-1", "B-frame-2"])
+        XCTAssertEqual(ready.map(\.presentationTime.value), [100, 200])
+        XCTAssertEqual(buffer.count, 1)
+        XCTAssertEqual(buffer.removeReady(through: time(300)).map(\.payload), ["P-frame"])
+    }
+
+    func testEqualPTSValuesKeepCallbackArrivalOrder() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 4)
+        try buffer.insert("first", presentationTime: time(100))
+        try buffer.insert("second", presentationTime: time(100))
+        try buffer.insert("third", presentationTime: time(100))
+
+        XCTAssertEqual(buffer.removeReady(through: time(100)).map(\.payload), [
+            "first", "second", "third"
+        ])
+    }
+
+    func testQueueOverflowBackpressuresInsteadOfDroppingFrames() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 1)
+        try buffer.insert("kept", presentationTime: time(100))
+
+        XCTAssertThrowsError(try buffer.insert("not accepted", presentationTime: time(200))) {
+            XCTAssertEqual(
+                $0 as? PlaybackSchedulingError,
+                .capacityExceeded(limit: 1)
+            )
+        }
+        XCTAssertEqual(buffer.count, 1)
+        XCTAssertEqual(buffer.removeReady(through: time(100)).map(\.payload), ["kept"])
+    }
+
+    func testInvalidPTSIsRejected() {
+        var buffer = PlaybackPTSReorderBuffer<String>()
+        XCTAssertThrowsError(try buffer.insert("invalid", presentationTime: .invalid)) {
+            XCTAssertEqual($0 as? PlaybackSchedulingError, .invalidTimestamp)
+        }
+    }
+
+    func testDisplaySchedulerSelectsLatestDueDecodedFrameAndDefersFutureFrames() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
+        try buffer.insert("frame-0", presentationTime: time(0, scale: 60_000))
+        try buffer.insert("frame-1", presentationTime: time(500, scale: 60_000))
+        try buffer.insert("frame-2", presentationTime: time(1_000, scale: 60_000))
+        try buffer.insert("frame-3", presentationTime: time(1_500, scale: 60_000))
+
+        let ordered = buffer.removeReady(through: time(1_500, scale: 60_000))
+        let selection = PlaybackDisplayScheduler(refreshRate: 60).select(
+            from: ordered,
+            mediaClock: time(0, scale: 60_000)
+        )
+
+        XCTAssertEqual(selection.selected?.payload, "frame-2")
+        XCTAssertEqual(selection.skippedDecodedFrameCount, 2)
+        XCTAssertEqual(selection.deferredFrames.map(\.payload), ["frame-3"])
+    }
+
+    func testDisplaySchedulerDefersFramesBeyondCurrentVSyncWindow() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 4)
+        try buffer.insert("future", presentationTime: time(2_000, scale: 60_000))
+        let ordered = buffer.removeReady(through: time(2_000, scale: 60_000))
+
+        let selection = PlaybackDisplayScheduler().select(
+            from: ordered,
+            mediaClock: time(0, scale: 60_000)
+        )
+        XCTAssertNil(selection.selected)
+        XCTAssertEqual(selection.skippedDecodedFrameCount, 0)
+        XCTAssertEqual(selection.deferredFrames.map(\.payload), ["future"])
+    }
+
+    func testAutomaticRoutingUsesCustomCoreOnlyForEligibleProgressiveMP4() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .progressiveMP4),
+            PlaybackEngineRouteDecision(engine: .beixiaoguoPlaybackCore)
+        )
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .hls),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .hlsRequiresAVPlayer)
+        )
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .airPlayVideo),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .airPlayVideoRequiresAVPlayer)
+        )
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .unsupported),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .unsupportedContainer)
+        )
+    }
+
+    func testAVPlayerOnlyPolicyOverridesProgressiveMP4Routing() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .progressiveMP4, policy: .avPlayerOnly),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .userSelectedAVPlayer)
+        )
+    }
+
+    func testCustomEngineFailureFallsBackToAVPlayerWithReason() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(
+                contentType: .progressiveMP4,
+                failureReason: .customEngineInitializationFailed
+            ),
+            PlaybackEngineRouteDecision(
+                engine: .avPlayer,
+                fallbackReason: .customEngineInitializationFailed
+            )
+        )
+    }
+
+    func testCustomEngineEligibilityCanDeclineBeforeActivation() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .progressiveMP4, customEngineEligible: false),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .customEngineUnavailable)
+        )
+    }
+}

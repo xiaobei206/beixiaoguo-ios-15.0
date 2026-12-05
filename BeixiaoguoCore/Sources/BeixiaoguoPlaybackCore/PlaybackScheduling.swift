@@ -1,0 +1,213 @@
+import CoreMedia
+import Foundation
+
+/// Errors are deliberately back-pressure oriented: a full reorder queue must
+/// stop accepting decoded output rather than silently discard a frame.
+public enum PlaybackSchedulingError: Error, Equatable {
+    case invalidTimestamp
+    case capacityExceeded(limit: Int)
+}
+
+/// A bounded, stable presentation-time reorder queue.
+///
+/// VideoToolbox input must remain in decode/DTS order. Its asynchronous output
+/// is inserted here by PTS; callers release frames only after advancing a
+/// codec-informed safe watermark. This type never drops entries on overflow.
+public struct PlaybackPTSReorderBuffer<Payload> {
+    public struct Entry {
+        public let presentationTime: CMTime
+        public let sequence: UInt64
+        public let payload: Payload
+
+        fileprivate init(presentationTime: CMTime, sequence: UInt64, payload: Payload) {
+            self.presentationTime = presentationTime
+            self.sequence = sequence
+            self.payload = payload
+        }
+    }
+
+    public let capacity: Int
+    private var entries: [Entry] = []
+    private var nextSequence: UInt64 = 0
+
+    public init(capacity: Int = 8) {
+        self.capacity = max(1, capacity)
+    }
+
+    public var count: Int { entries.count }
+    public var isEmpty: Bool { entries.isEmpty }
+    public var isAtCapacity: Bool { entries.count >= capacity }
+
+    /// Inserts one decoded frame in ascending PTS order. Equal PTS values keep
+    /// their callback arrival order for deterministic behavior.
+    @discardableResult
+    public mutating func insert(_ payload: Payload, presentationTime: CMTime) throws -> Entry {
+        guard presentationTime.isNumeric else {
+            throw PlaybackSchedulingError.invalidTimestamp
+        }
+        guard entries.count < capacity else {
+            throw PlaybackSchedulingError.capacityExceeded(limit: capacity)
+        }
+
+        let entry = Entry(
+            presentationTime: presentationTime,
+            sequence: nextSequence,
+            payload: payload
+        )
+        nextSequence &+= 1
+
+        let index = entries.firstIndex { existing in
+            let comparison = CMTimeCompare(existing.presentationTime, presentationTime)
+            return comparison > 0 || (comparison == 0 && existing.sequence > entry.sequence)
+        } ?? entries.endIndex
+        entries.insert(entry, at: index)
+        return entry
+    }
+
+    /// Releases only frames at or below the caller-provided safe watermark.
+    /// The watermark must account for the codec's actual reorder depth and
+    /// in-flight decode state; the initial queue capacity is not that watermark.
+    public mutating func removeReady(through safeWatermark: CMTime) -> [Entry] {
+        guard safeWatermark.isNumeric else { return [] }
+        let readyCount = entries.prefix {
+            CMTimeCompare($0.presentationTime, safeWatermark) <= 0
+        }.count
+        guard readyCount > 0 else { return [] }
+
+        let ready = Array(entries.prefix(readyCount))
+        entries.removeFirst(readyCount)
+        return ready
+    }
+
+    public mutating func removeAll(keepingCapacity: Bool = true) {
+        entries.removeAll(keepingCapacity: keepingCapacity)
+    }
+}
+
+/// Result of choosing at most one already-decoded frame for the next display
+/// opportunity. Dropped entries are presentation frames only; this scheduler
+/// must never be used to discard compressed reference samples before decode.
+public struct PlaybackDisplaySelection<Payload> {
+    public let selected: PlaybackPTSReorderBuffer<Payload>.Entry?
+    public let skippedDecodedFrameCount: Int
+    public let deferredFrames: [PlaybackPTSReorderBuffer<Payload>.Entry]
+}
+
+/// Selects the latest frame due for the current display opportunity.
+///
+/// At 60 Hz, the horizon is one 1/60-second display interval after the shared
+/// media clock. Older due frames are skipped before enqueueing to the display
+/// layer; later frames remain queued. The scheduler does not claim that an
+/// enqueue is a physically presented frame.
+public struct PlaybackDisplayScheduler {
+    public let refreshRate: Int32
+
+    public init(refreshRate: Int32 = 60) {
+        self.refreshRate = min(240, max(1, refreshRate))
+    }
+
+    public func select<Payload>(
+        from presentationOrderedFrames: [PlaybackPTSReorderBuffer<Payload>.Entry],
+        mediaClock: CMTime
+    ) -> PlaybackDisplaySelection<Payload> {
+        guard mediaClock.isNumeric, !presentationOrderedFrames.isEmpty else {
+            return PlaybackDisplaySelection(
+                selected: nil,
+                skippedDecodedFrameCount: 0,
+                deferredFrames: presentationOrderedFrames
+            )
+        }
+
+        let interval = CMTime(value: 1, timescale: refreshRate)
+        let horizon = CMTimeAdd(mediaClock, interval)
+        guard let selectedIndex = presentationOrderedFrames.lastIndex(where: {
+            CMTimeCompare($0.presentationTime, horizon) <= 0
+        }) else {
+            return PlaybackDisplaySelection(
+                selected: nil,
+                skippedDecodedFrameCount: 0,
+                deferredFrames: presentationOrderedFrames
+            )
+        }
+
+        return PlaybackDisplaySelection(
+            selected: presentationOrderedFrames[selectedIndex],
+            skippedDecodedFrameCount: selectedIndex,
+            deferredFrames: Array(presentationOrderedFrames.dropFirst(selectedIndex + 1))
+        )
+    }
+}
+
+/// The automatic strategy is intentionally limited to progressive MP4.
+/// HLS, AirPlay video routing, unsupported containers and any custom-engine
+/// initialization failure remain on AVPlayer.
+public enum PlaybackEnginePolicy: String, Codable, CaseIterable {
+    case automatic
+    case avPlayerOnly
+}
+
+public enum PlaybackContentType: String, Codable {
+    case progressiveMP4
+    case hls
+    case airPlayVideo
+    case unsupported
+}
+
+public enum PlaybackEngineKind: String, Codable {
+    case beixiaoguoPlaybackCore
+    case avPlayer
+}
+
+public enum PlaybackFallbackReason: String, Codable {
+    case userSelectedAVPlayer
+    case hlsRequiresAVPlayer
+    case airPlayVideoRequiresAVPlayer
+    case unsupportedContainer
+    case customEngineUnavailable
+    case customEngineInitializationFailed
+    case unsupportedCodec
+    case unsupportedEncryption
+}
+
+public struct PlaybackEngineRouteDecision: Equatable {
+    public let engine: PlaybackEngineKind
+    public let fallbackReason: PlaybackFallbackReason?
+
+    public init(engine: PlaybackEngineKind, fallbackReason: PlaybackFallbackReason? = nil) {
+        self.engine = engine
+        self.fallbackReason = fallbackReason
+    }
+}
+
+public enum PlaybackEngineRouter {
+    public static func route(
+        contentType: PlaybackContentType,
+        policy: PlaybackEnginePolicy = .automatic,
+        customEngineEligible: Bool = true,
+        failureReason: PlaybackFallbackReason? = nil
+    ) -> PlaybackEngineRouteDecision {
+        guard policy == .automatic else {
+            return PlaybackEngineRouteDecision(
+                engine: .avPlayer,
+                fallbackReason: .userSelectedAVPlayer
+            )
+        }
+
+        switch contentType {
+        case .hls:
+            return PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .hlsRequiresAVPlayer)
+        case .airPlayVideo:
+            return PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .airPlayVideoRequiresAVPlayer)
+        case .unsupported:
+            return PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .unsupportedContainer)
+        case .progressiveMP4:
+            guard failureReason == nil, customEngineEligible else {
+                return PlaybackEngineRouteDecision(
+                    engine: .avPlayer,
+                    fallbackReason: failureReason ?? .customEngineUnavailable
+                )
+            }
+            return PlaybackEngineRouteDecision(engine: .beixiaoguoPlaybackCore)
+        }
+    }
+}

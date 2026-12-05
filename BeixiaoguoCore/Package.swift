@@ -4,15 +4,22 @@ import PackageDescription
 let package = Package(
     name: "BeixiaoguoCore",
     platforms: [.iOS(.v15), .macOS(.v13)],
-    products: [.library(name: "BeixiaoguoCore", targets: ["BeixiaoguoCore"])],
+    products: [
+        .library(name: "BeixiaoguoCore", targets: ["BeixiaoguoCore"]),
+        .library(name: "BeixiaoguoPlaybackCore", targets: ["BeixiaoguoPlaybackCore"])
+    ],
     dependencies: [
         .package(url: "https://github.com/xiaobei206/openhongguo.git", exact: "1.0.7")
     ],
     targets: [
         .target(name: "CENC"),
+        .target(name: "BeixiaoguoPlaybackCore"),
         .target(name: "BeixiaoguoCore", dependencies: [
             "CENC",
             .product(name: "Openhongguo", package: "openhongguo")
+        ]),
+        .testTarget(name: "BeixiaoguoPlaybackCoreTests", dependencies: [
+            "BeixiaoguoPlaybackCore"
         ]),
         .testTarget(name: "BeixiaoguoCoreTests", dependencies: [
             "BeixiaoguoCore",

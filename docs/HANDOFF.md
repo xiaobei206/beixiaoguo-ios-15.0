@@ -1,3 +1,12 @@
+## Product authorization override — 2026-12-05
+
+- The product manager explicitly authorized continuous M0–M7 implementation on `main`, waiving the prior human stop gates A/B/C and all between-stage manual confirmation pauses. This is the controlling execution instruction and supersedes earlier procedural blockers below.
+- The authorization permits implementation and a test-candidate Release before physical-device acceptance; it does **not** turn missing evidence into a pass. Do not claim Gate A field diagnostics, VideoToolbox hardware decode, 3×–5× A/V sync, Sample Buffer PiP, thermal/memory behavior, or iOS 15.6 / 16.1 device acceptance until measured on the actual devices.
+- Latest baseline before this implementation: main `0e7696276083ddca445cf2bac6e8a3f7ec8681fd`; formal latest Release `v1.0.41` / Build 41, with unsigned IPA published. The Release workflow is triggered only by a `main` push commit message containing `publish-release`.
+- Current app still plays through AVPlayer. Existing HLS, AirPlay, Range/CENC, RAM cache, PiP, progress, danmaku, episode paging and business paths must be preserved.
+- M0 foundation now adds a separate SwiftPM product/target `BeixiaoguoPlaybackCore`: a stable bounded PTS reorder buffer (overflow back-pressures rather than drops), a 60 Hz display-opportunity selector that discards only already-decoded frames before enqueue, and deterministic engine-routing rules. This is scheduling/routing infrastructure, **not yet a working custom playback engine**.
+- CI result for the implementation commit is pending until its exact GitHub Actions run completes. Only actual job conclusions may be reported.
+
 ## Architecture frozen — Beixiaoguo Playback Core (2026-12-06)
 
 - User approved and froze `docs/PLAYBACK-CORE-ARCHITECTURE.md`; the three implementation patches below are part of the frozen constraints. This freezes design only, not permission to start M0 source implementation.
