@@ -496,3 +496,38 @@ assert "model.recommendations.count - 6" not in discover, "Legacy multi-card pag
 assert "homeLoadFailed = true" in model and "homeLoadFailed = false" in model, "Failure state must be set and cleared."
 print("iOS 15 recommendation pagination regression checks passed.")
 PY
+
+
+# Guard tab-feed startup against SwiftUI view-task cancellation.
+python3 - <<'PY'
+from pathlib import Path
+
+model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+discover = Path("Beixiaoguo/Views/DiscoverView.swift").read_text()
+ranking = Path("Beixiaoguo/Views/RankingView.swift").read_text()
+new_releases = Path("Beixiaoguo/Views/NewReleasesView.swift").read_text()
+
+for marker in [
+    "private var homeRequestTask: Task<Void, Never>?",
+    "private var rankingRequestTask: Task<Void, Never>?",
+    "private var newReleasesRequestTask: Task<Void, Never>?",
+    "private var hotSearchRequestTask: Task<Void, Never>?",
+]:
+    assert marker in model, f"Missing AppModel-owned request task: {marker}"
+assert "Self.isRequestCancellation(error)" in model
+assert "NSURLErrorCancelled" in model and "error is CancellationError" in model
+assert "private(set) var homeError: String?" in model
+assert "private(set) var rankingError: String?" in model
+assert "private(set) var newReleasesError: String?" in model
+assert ".task { await model.loadHome() }" not in discover
+assert ".task { if model.rankingItems.isEmpty" not in ranking
+assert ".task { if model.newReleases.isEmpty" not in new_releases
+assert ".onAppear { Task { await model.loadHome() } }" in discover
+assert ".onAppear { Task { await model.loadRanking() } }" in ranking
+assert ".onAppear { Task { await model.loadNewReleases() } }" in new_releases
+assert ".refreshable" in discover and ".refreshable" in ranking and ".refreshable" in new_releases
+assert "model.lastError" not in discover + ranking + new_releases
+for name in ["homeRequestID", "rankingRequestID", "newReleasesRequestID", "hotSearchRequestID"]:
+    assert name in model, f"Missing request identity cleanup guard: {name}"
+print("iOS 15 feed startup/cancellation regression checks passed.")
+PY

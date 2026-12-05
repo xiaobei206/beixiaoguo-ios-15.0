@@ -129,7 +129,7 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="修复 iOS 15.6 推荐页滚动加载更多时可能白屏的问题：分页触发改为单一底部哨兵，每页海报去重后一次性追加；分页失败保留已加载内容并显示重试入口。保留 iOS 15.0 最低部署目标、Openhongguo SDK 精确锁定 1.0.7、现有播放器交互、RAM 预取、Range/CENC、HLS、PiP 与局域网电视接力。本次增加静态回归门禁及 CI 的模拟器构建、设备 Archive、SideStore IPA 结构和 SHA-256 验证。CI 通过仍不替代 iOS 15.6 / 16.1 真机分页滚动验收。"
+          NOTES="修复 iOS 15.6 / 16.1 启动时推荐、排行榜、新剧分栏误报 Swift.CancellationError 的问题：三个分栏与热搜首屏请求改由 AppModel 持有独立任务，脱离 SwiftUI 页面 .task 生命周期；过滤 CancellationError / URLError.cancelled，不将取消显示为业务错误；分栏错误状态隔离，并按请求 UUID 清理任务句柄。保留 v1.0.34 的推荐分页白屏修复、iOS 15.0 最低部署目标、Openhongguo SDK 1.0.7、播放器功能与缓存行为。新增静态回归检查；CI 和 iOS 15.6 / 16.1 真机冷启动验收均为发布门槛。"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."

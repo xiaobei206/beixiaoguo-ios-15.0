@@ -33,7 +33,7 @@ struct RankingView: View {
                     }
                 }
 
-                if let error = model.lastError {
+                if let error = model.rankingError {
                     InlineError(message: error).padding(.horizontal, 15)
                 }
 
@@ -79,7 +79,7 @@ struct RankingView: View {
         .background(AmbientBackground())
         .navigationTitle("排行榜").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadRanking(force: true) }
-        .task { if model.rankingItems.isEmpty { await model.loadRanking() } }
+        .onAppear { Task { await model.loadRanking() } }
     }
 }
 

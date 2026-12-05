@@ -20,7 +20,7 @@ struct DiscoverView: View {
                     }
                 }
                 .padding(.top, 8)
-                if let error = model.lastError { InlineError(message: error) }
+                if let error = model.homeError { InlineError(message: error) }
                 if !model.recommendations.isEmpty {
                     HStack {
                         Text("为你推荐").font(.headline)
@@ -92,6 +92,6 @@ struct DiscoverView: View {
         .background(AmbientBackground())
         .navigationTitle("推荐").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadHome(force: true) }
-        .task { await model.loadHome() }
+        .onAppear { Task { await model.loadHome() } }
     }
 }

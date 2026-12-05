@@ -8,6 +8,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var recommendationHasMore = true
     @Published public private(set) var isLoadingHome = false
     @Published public private(set) var homeLoadFailed = false
+    @Published public private(set) var homeError: String?
 
     @Published public private(set) var rankingItems: [RankItem] = []
     @Published public private(set) var rankingHasMore = true
@@ -15,12 +16,14 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var rankContentID = ""
     @Published public private(set) var rankBoardID = ""
     @Published public private(set) var isLoadingRanking = false
+    @Published public private(set) var rankingError: String?
 
     @Published public private(set) var newReleases: [NewRelease] = []
     @Published public private(set) var newDates: [String] = []
     @Published public private(set) var selectedNewDate = ""
     @Published public private(set) var newReleasesHasMore = true
     @Published public private(set) var isLoadingNewReleases = false
+    @Published public private(set) var newReleasesError: String?
 
     @Published public private(set) var hotSearch: HotSearch?
     @Published public private(set) var suggestions: [String] = []
@@ -44,6 +47,17 @@ public final class AppModel: ObservableObject {
     private var seenRankings = Set<String>()
     private var seenNewReleases = Set<String>()
     private var suggestionTask: Task<Void, Never>?
+
+    // AppModel owns feed requests so a SwiftUI tab disappearing cannot cancel
+    // the underlying first-page network operation.
+    private var homeRequestTask: Task<Void, Never>?
+    private var homeRequestID: UUID?
+    private var rankingRequestTask: Task<Void, Never>?
+    private var rankingRequestID: UUID?
+    private var newReleasesRequestTask: Task<Void, Never>?
+    private var newReleasesRequestID: UUID?
+    private var hotSearchRequestTask: Task<Void, Never>?
+    private var hotSearchRequestID: UUID?
 
     public init() {
         let store = LocalLibraryStore()
@@ -76,11 +90,17 @@ public final class AppModel: ObservableObject {
     // MARK: - 推荐
 
     public func loadHome(force: Bool = false) async {
+        if !force && !recommendations.isEmpty {
+            if hotSearch == nil { await loadHotSearch() }
+            return
+        }
         if force {
+            if let active = homeRequestTask { await active.value }
             recommendations = []
             recommendationCursor = ""
             recommendationHasMore = true
             homeLoadFailed = false
+            homeError = nil
             seenRecommendations.removeAll()
         }
         await loadMoreHome()
@@ -88,52 +108,97 @@ public final class AppModel: ObservableObject {
     }
 
     public func loadMoreHome() async {
-        guard !isLoadingHome, recommendationHasMore else { return }
+        if let active = homeRequestTask {
+            await active.value
+            return
+        }
+        guard recommendationHasMore else { return }
         guard let client else {
             homeLoadFailed = true
-            lastError = startupError ?? "SDK 尚未初始化"
+            homeError = startupError ?? "SDK 尚未初始化"
             return
         }
 
         isLoadingHome = true
         homeLoadFailed = false
+        homeError = nil
         let cursor = recommendationCursor
+        let requestID = UUID()
+        homeRequestID = requestID
         appendDiagnostic("推荐请求开始：\(cursor.isEmpty ? "首屏" : "下一页")")
-        defer { isLoadingHome = false }
 
-        do {
-            let page = try await client.discover(
-                DiscoverOptions(cursor: cursor.isEmpty ? nil : cursor)
-            )
-            let before = recommendations.count
-            var newItems: [SeriesSummary] = []
-            for item in page.items {
-                guard !item.id.isEmpty else { continue }
-                guard seenRecommendations.insert(item.id).inserted else { continue }
-                newItems.append(item)
+        let request = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.homeRequestID == requestID {
+                    self.homeRequestTask = nil
+                    self.homeRequestID = nil
+                    self.isLoadingHome = false
+                }
             }
-            // Publish one collection change per page rather than one per poster.
-            recommendations.append(contentsOf: newItems)
-            recommendationCursor = page.cursor
-            recommendationHasMore = page.hasMore && !page.cursor.isEmpty
-            homeLoadFailed = false
-            lastError = nil
-            appendDiagnostic("推荐成功：返回 \(page.items.count)，新增 \(recommendations.count - before)，累计 \(recommendations.count)，hasMore=\(recommendationHasMore)")
-        } catch {
-            homeLoadFailed = true
-            lastError = error.localizedDescription
-            appendDiagnostic("推荐失败：\(error.localizedDescription)")
+            do {
+                let page = try await client.discover(
+                    DiscoverOptions(cursor: cursor.isEmpty ? nil : cursor)
+                )
+                let before = self.recommendations.count
+                var newItems: [SeriesSummary] = []
+                for item in page.items {
+                    guard !item.id.isEmpty else { continue }
+                    guard self.seenRecommendations.insert(item.id).inserted else { continue }
+                    newItems.append(item)
+                }
+                self.recommendations.append(contentsOf: newItems)
+                self.recommendationCursor = page.cursor
+                self.recommendationHasMore = page.hasMore && !page.cursor.isEmpty
+                self.homeLoadFailed = false
+                self.homeError = nil
+                self.appendDiagnostic("推荐成功：返回 \(page.items.count)，新增 \(self.recommendations.count - before)，累计 \(self.recommendations.count)，hasMore=\(self.recommendationHasMore)")
+            } catch {
+                if Self.isRequestCancellation(error) {
+                    self.appendDiagnostic("推荐请求被取消；保留现有内容，不显示为业务错误")
+                    return
+                }
+                self.homeLoadFailed = true
+                self.homeError = error.localizedDescription
+                self.appendDiagnostic("推荐失败：\(error.localizedDescription)")
+            }
         }
+        homeRequestTask = request
+        await request.value
     }
 
     public func loadHotSearch() async {
-        guard hotSearch == nil, let client else { return }
-        do {
-            hotSearch = try await client.hotSearch()
-            appendDiagnostic("热搜成功：猜测词 \(hotSearch?.guesses.count ?? 0)，榜单 \(hotSearch?.boards.count ?? 0)")
-        } catch {
-            appendDiagnostic("热搜失败：\(error.localizedDescription)")
+        if hotSearch != nil { return }
+        if let active = hotSearchRequestTask {
+            await active.value
+            return
         }
+        guard let client else { return }
+
+        let requestID = UUID()
+        hotSearchRequestID = requestID
+        let request = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.hotSearchRequestID == requestID {
+                    self.hotSearchRequestTask = nil
+                    self.hotSearchRequestID = nil
+                }
+            }
+            do {
+                let result = try await client.hotSearch()
+                self.hotSearch = result
+                self.appendDiagnostic("热搜成功：猜测词 \(result.guesses.count)，榜单 \(result.boards.count)")
+            } catch {
+                if Self.isRequestCancellation(error) {
+                    self.appendDiagnostic("热搜请求被取消；等待后续进入时重试")
+                } else {
+                    self.appendDiagnostic("热搜失败：\(error.localizedDescription)")
+                }
+            }
+        }
+        hotSearchRequestTask = request
+        await request.value
     }
 
     // MARK: - 排行榜
@@ -149,132 +214,196 @@ public final class AppModel: ObservableObject {
     }
 
     public func selectRankContent(_ id: String) async {
+        if let active = rankingRequestTask { await active.value }
         guard id != rankContentID else { return }
         rankContentID = id
         rankBoardID = ""
         rankingItems = []
         rankingCursor = ""
         rankingHasMore = true
+        rankingError = nil
         seenRankings.removeAll()
         await loadMoreRanking()
     }
 
     public func selectRankBoard(_ id: String) async {
+        if let active = rankingRequestTask { await active.value }
         guard id != rankBoardID else { return }
         rankBoardID = id
         rankingItems = []
         rankingCursor = ""
         rankingHasMore = true
+        rankingError = nil
         seenRankings.removeAll()
         await loadMoreRanking()
     }
 
     public func loadRanking(force: Bool = false) async {
+        if !force && !rankingItems.isEmpty { return }
         if force {
+            if let active = rankingRequestTask { await active.value }
             rankingItems = []
             rankingCursor = ""
             rankingHasMore = true
+            rankingError = nil
             seenRankings.removeAll()
         }
         await loadMoreRanking()
     }
 
     public func loadMoreRanking() async {
-        guard !isLoadingRanking, rankingHasMore else { return }
+        if let active = rankingRequestTask {
+            await active.value
+            return
+        }
+        guard rankingHasMore else { return }
         guard let client else {
-            lastError = startupError ?? "SDK 尚未初始化"
+            rankingError = startupError ?? "SDK 尚未初始化"
             return
         }
 
         isLoadingRanking = true
+        rankingError = nil
         let cursor = rankingCursor
-        appendDiagnostic("排行榜请求开始：content=\(rankContentID)，board=\(rankBoardID)，\(cursor.isEmpty ? "首屏" : "下一页")")
-        defer { isLoadingRanking = false }
+        let contentID = rankContentID
+        let boardID = rankBoardID
+        let requestID = UUID()
+        rankingRequestID = requestID
+        appendDiagnostic("排行榜请求开始：content=\(contentID)，board=\(boardID)，\(cursor.isEmpty ? "首屏" : "下一页")")
 
-        do {
-            let page = try await client.shortRank(ShortRankQuery(
-                content: rankContentID.isEmpty ? nil : rankContentID,
-                board: rankBoardID.isEmpty ? nil : rankBoardID,
-                cursor: cursor.isEmpty ? nil : cursor
-            ))
+        let request = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.rankingRequestID == requestID {
+                    self.rankingRequestTask = nil
+                    self.rankingRequestID = nil
+                    self.isLoadingRanking = false
+                }
+            }
+            do {
+                let page = try await client.shortRank(ShortRankQuery(
+                    content: contentID.isEmpty ? nil : contentID,
+                    board: boardID.isEmpty ? nil : boardID,
+                    cursor: cursor.isEmpty ? nil : cursor
+                ))
+                if !page.contents.isEmpty { self.rankContents = page.contents }
+                if self.rankContentID.isEmpty {
+                    self.rankContentID = page.content.isEmpty
+                        ? (page.contents.first(where: { $0.selected })?.id ?? "")
+                        : page.content
+                }
+                if self.rankBoardID.isEmpty {
+                    let selected = page.contents.first(where: { $0.id == self.rankContentID })?
+                        .boards.first(where: { $0.selected })?.id ?? ""
+                    self.rankBoardID = page.board.isEmpty ? selected : page.board
+                }
 
-            if !page.contents.isEmpty { rankContents = page.contents }
-            if rankContentID.isEmpty {
-                rankContentID = page.content.isEmpty
-                    ? (page.contents.first(where: { $0.selected })?.id ?? "")
-                    : page.content
+                let before = self.rankingItems.count
+                var newItems: [RankItem] = []
+                for item in page.items {
+                    guard !item.seriesId.isEmpty else { continue }
+                    guard self.seenRankings.insert(item.seriesId).inserted else { continue }
+                    newItems.append(item)
+                }
+                self.rankingItems.append(contentsOf: newItems)
+                self.rankingCursor = page.cursor
+                self.rankingHasMore = page.hasMore && !page.cursor.isEmpty
+                self.rankingError = nil
+                self.appendDiagnostic("排行榜成功：返回 \(page.items.count)，新增 \(self.rankingItems.count - before)，累计 \(self.rankingItems.count)")
+            } catch {
+                if Self.isRequestCancellation(error) {
+                    self.appendDiagnostic("排行榜请求被取消；保留现有内容，不显示为业务错误")
+                    return
+                }
+                self.rankingError = error.localizedDescription
+                self.appendDiagnostic("排行榜失败：\(error.localizedDescription)")
             }
-            if rankBoardID.isEmpty {
-                let selected = page.contents
-                    .first(where: { $0.id == rankContentID })?
-                    .boards.first(where: { $0.selected })?.id ?? ""
-                rankBoardID = page.board.isEmpty ? selected : page.board
-            }
-
-            let before = rankingItems.count
-            for item in page.items where !item.seriesId.isEmpty && seenRankings.insert(item.seriesId).inserted {
-                rankingItems.append(item)
-            }
-            rankingCursor = page.cursor
-            rankingHasMore = page.hasMore && !page.cursor.isEmpty
-            lastError = nil
-            appendDiagnostic("排行榜成功：返回 \(page.items.count)，新增 \(rankingItems.count - before)，累计 \(rankingItems.count)")
-        } catch {
-            lastError = error.localizedDescription
-            appendDiagnostic("排行榜失败：\(error.localizedDescription)")
         }
+        rankingRequestTask = request
+        await request.value
     }
 
     // MARK: - 新剧日历
 
     public func selectNewDate(_ date: String) async {
+        if let active = newReleasesRequestTask { await active.value }
         guard date != selectedNewDate else { return }
         selectedNewDate = date
         await loadNewReleases(force: true)
     }
 
     public func loadNewReleases(force: Bool = false) async {
+        if !force && !newReleases.isEmpty { return }
         if force {
+            if let active = newReleasesRequestTask { await active.value }
             newReleases = []
             newReleasesCursor = ""
             newReleasesHasMore = true
+            newReleasesError = nil
             seenNewReleases.removeAll()
         }
         await loadMoreNewReleases()
     }
 
     public func loadMoreNewReleases() async {
-        guard !isLoadingNewReleases, newReleasesHasMore else { return }
+        if let active = newReleasesRequestTask {
+            await active.value
+            return
+        }
+        guard newReleasesHasMore else { return }
         guard let client else {
-            lastError = startupError ?? "SDK 尚未初始化"
+            newReleasesError = startupError ?? "SDK 尚未初始化"
             return
         }
 
         isLoadingNewReleases = true
+        newReleasesError = nil
         let cursor = newReleasesCursor
-        appendDiagnostic("新剧请求开始：date=\(selectedNewDate.isEmpty ? "服务端默认" : selectedNewDate)，\(cursor.isEmpty ? "首屏" : "下一页")")
-        defer { isLoadingNewReleases = false }
+        let date = selectedNewDate
+        let requestID = UUID()
+        newReleasesRequestID = requestID
+        appendDiagnostic("新剧请求开始：date=\(date.isEmpty ? "服务端默认" : date)，\(cursor.isEmpty ? "首屏" : "下一页")")
 
-        do {
-            let page = try await client.newReleases(NewReleaseQuery(
-                date: selectedNewDate.isEmpty ? nil : selectedNewDate,
-                cursor: cursor.isEmpty ? nil : cursor
-            ))
-            if !page.dates.isEmpty { newDates = page.dates }
-            if selectedNewDate.isEmpty, !page.date.isEmpty { selectedNewDate = page.date }
-
-            let before = newReleases.count
-            for item in page.items where !item.seriesId.isEmpty && seenNewReleases.insert(item.seriesId).inserted {
-                newReleases.append(item)
+        let request = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.newReleasesRequestID == requestID {
+                    self.newReleasesRequestTask = nil
+                    self.newReleasesRequestID = nil
+                    self.isLoadingNewReleases = false
+                }
             }
-            newReleasesCursor = page.cursor
-            newReleasesHasMore = page.hasMore && !page.cursor.isEmpty
-            lastError = nil
-            appendDiagnostic("新剧成功：返回 \(page.items.count)，新增 \(newReleases.count - before)，累计 \(newReleases.count)，日期数 \(newDates.count)")
-        } catch {
-            lastError = error.localizedDescription
-            appendDiagnostic("新剧失败：\(error.localizedDescription)")
+            do {
+                let page = try await client.newReleases(NewReleaseQuery(
+                    date: date.isEmpty ? nil : date,
+                    cursor: cursor.isEmpty ? nil : cursor
+                ))
+                if !page.dates.isEmpty { self.newDates = page.dates }
+                if self.selectedNewDate.isEmpty, !page.date.isEmpty { self.selectedNewDate = page.date }
+
+                let before = self.newReleases.count
+                var newItems: [NewRelease] = []
+                for item in page.items {
+                    guard !item.seriesId.isEmpty else { continue }
+                    guard self.seenNewReleases.insert(item.seriesId).inserted else { continue }
+                    newItems.append(item)
+                }
+                self.newReleases.append(contentsOf: newItems)
+                self.newReleasesCursor = page.cursor
+                self.newReleasesHasMore = page.hasMore && !page.cursor.isEmpty
+                self.newReleasesError = nil
+                self.appendDiagnostic("新剧成功：返回 \(page.items.count)，新增 \(self.newReleases.count - before)，累计 \(self.newReleases.count)，日期数 \(self.newDates.count)")
+            } catch {
+                if Self.isRequestCancellation(error) {
+                    self.appendDiagnostic("新剧请求被取消；保留现有内容，不显示为业务错误")
+                    return
+                }
+                self.newReleasesError = error.localizedDescription
+                self.appendDiagnostic("新剧失败：\(error.localizedDescription)")
+            }
         }
+        newReleasesRequestTask = request
+        await request.value
     }
 
     // MARK: - 搜索
@@ -450,6 +579,12 @@ public final class AppModel: ObservableObject {
             "最近事件：",
             diagnostics.suffix(80).joined(separator: "\n")
         ].joined(separator: "\n")
+    }
+
+    private static func isRequestCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let value = error as NSError
+        return value.domain == NSURLErrorDomain && value.code == NSURLErrorCancelled
     }
 
     public func appendDiagnostic(_ message: String) {

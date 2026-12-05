@@ -1,8 +1,10 @@
-## Current release — v1.0.34 / Build 34
+## Current release — v1.0.35 / Build 35
 
 - Current release/build identity: v1.0.34 / Build 34; minimum iOS 15.0.
 - Home pagination: a single bottom sentinel triggers the next page, the grid uses stable series IDs, and each fetched page is appended in one collection update rather than one published mutation per poster.
 - A failed next-page request keeps already visible posters and exposes an explicit footer retry. Keep these protections; do not restore per-card onAppear pagination.
+- Home, Ranking and New Releases first-page requests are AppModel-owned unstructured tasks, independent of a SwiftUI tab's .task lifecycle. Keep per-tab error properties separate, suppress CancellationError / NSURLErrorCancelled as non-business events, and clear each request handle only when its UUID still owns the slot.
+- Initial loads are kicked off by .onAppear-created unstructured Tasks; refreshable remains on the persistent ScrollView. Do not reintroduce view-lifetime-bound .task calls for feed requests.
 - GitHub Actions must pass the Core tests, iOS 15 static regression checks, simulator build, device Archive and IPA packaging. The iOS 15.6 / 16.1 real-device scroll test remains an acceptance requirement.
 - Preserve the two-tap flow after chrome auto-hides: first short canvas tap reveals controls; a second tap with controls visible pauses. Do not change the first tap into an immediate pause.
 - Playback state has no central pause button. Paused state shows a 54 pt rounded vector play triangle with an 88 pt hit target; tapping it resumes playback and immediately hides chrome.

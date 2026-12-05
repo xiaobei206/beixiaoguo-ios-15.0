@@ -29,7 +29,7 @@ struct NewReleasesView: View {
                         .padding(.horizontal, 15)
                     }
                 }
-                if let error = model.lastError { InlineError(message: error).padding(.horizontal, 15) }
+                if let error = model.newReleasesError { InlineError(message: error).padding(.horizontal, 15) }
                 if model.newReleases.isEmpty && !model.isLoadingNewReleases {
                     EmptyState(title: "这一天暂无新剧", detail: "可以切换日期看看").padding(.horizontal, 15)
                 } else {
@@ -65,7 +65,7 @@ struct NewReleasesView: View {
         .background(AmbientBackground())
         .navigationTitle("新剧").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadNewReleases(force: true) }
-        .task { if model.newReleases.isEmpty { await model.loadNewReleases() } }
+        .onAppear { Task { await model.loadNewReleases() } }
     }
 
     private func dateLabel(_ key: String) -> String {
