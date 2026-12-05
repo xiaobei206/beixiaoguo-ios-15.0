@@ -553,6 +553,56 @@ grep -Fq 'customEngineEligible: false' BeixiaoguoCore/Sources/BeixiaoguoCore/Pla
   exit 1
 }
 
+# M0 compressed-sample demux, VideoToolbox decode and shared sample-buffer clock.
+grep -Fq 'AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/AVAssetReaderMP4Demuxer.swift || {
+  echo "M0 demuxer must preserve compressed samples with nil outputSettings."
+  exit 1
+}
+grep -Fq 'CMSampleBufferGetDecodeTimeStamp' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/AVAssetReaderMP4Demuxer.swift || {
+  echo "M0 demuxer must preserve DTS."
+  exit 1
+}
+grep -Fq 'kCMSampleAttachmentKey_NotSync' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/AVAssetReaderMP4Demuxer.swift || {
+  echo "M0 demuxer must preserve sync-sample metadata."
+  exit 1
+}
+grep -Fq 'VTDecompressionSessionCreate' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift || {
+  echo "Missing VideoToolbox decompression session."
+  exit 1
+}
+grep -Fq 'kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift || {
+  echo "Custom decode must require hardware acceleration by default."
+  exit 1
+}
+grep -Fq 'kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift || {
+  echo "Custom decode must record the real hardware-decoder property."
+  exit 1
+}
+grep -Fq 'AVSampleBufferAudioRenderer' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
+  echo "Missing Sample Buffer audio renderer."
+  exit 1
+}
+grep -Fq 'AVSampleBufferRenderSynchronizer' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
+  echo "Missing shared Sample Buffer synchronizer."
+  exit 1
+}
+grep -Fq 'AVSampleBufferDisplayLayer' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
+  echo "The video output must remain AVSampleBufferDisplayLayer."
+  exit 1
+}
+grep -Fq 'sampleBufferRenderer.enqueue' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
+  echo "iOS 17+ Sample Buffer renderer path is missing."
+  exit 1
+}
+grep -Fq 'displayLayer.enqueue' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
+  echo "iOS 15/16 Sample Buffer display-layer path is missing."
+  exit 1
+}
+if grep -Eqi 'libmpv|mpv\.xcframework' BeixiaoguoCore/Package.swift; then
+  echo "Heavy third-party playback engines are prohibited."
+  exit 1
+fi
+
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
 
 

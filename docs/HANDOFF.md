@@ -1,3 +1,12 @@
+## M0 media pipeline foundation — 2026-12-05
+
+- Added `AVAssetReaderMP4Demuxer` prototype for local progressive MP4. It uses `AVAssetReaderTrackOutput(outputSettings: nil)` and preserves per-sample DTS, PTS, duration, sync-sample flag and format description. This proves the local-file compressed-sample route only; it is **not** yet the StreamLoader RAM-only/CENC/HTTP Range path.
+- Added `VideoToolboxDecoder` for H.264 / HEVC. It requires hardware decode by default and queries `kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder`; a successful session creation alone is not counted as hardware decode. Compressed samples are submitted unchanged in caller-supplied decode/DTS order. Callback outputs carry PTS and decoder generation.
+- Added `SampleBufferPlaybackClock` and `SampleBufferVideoRenderer` using `AVSampleBufferAudioRenderer`, `AVSampleBufferRenderSynchronizer` and `AVSampleBufferDisplayLayer`, with iOS 17+/macOS 14+ renderer and iOS 15/16 display-layer enqueue adapters.
+- These are M0 building blocks only. Decoder callback-to-reorder/display scheduling, audio mux/timestamps, Sample Buffer PiP, interruption/background reconstruction and main-app engine activation remain unfinished until subsequent commits and CI validation.
+- CI Run #206 for commit `03e4fb5fe2b99bd656b608bca891340e415299f0` failed at the newly added static check because the first attempt to add the persisted `PlaybackLabConfig.enginePolicy` field was omitted from the commit. The guard correctly blocked tests/build. This follow-up adds the missing model field and migration; the previous failed run remains recorded as failed.
+- The next CI run must validate Swift/API compilation of these new files. No version bump, IPA, or Release is claimed from this change.
+
 ## Playback Core implementation update — 2026-12-05
 
 - Follow-up implementation now persists `PlaybackEnginePolicy` inside `PlaybackLabConfig` (legacy settings migrate to `automatic`) and surfaces `自动（MP4 优先自研核）` / `仅使用 AVPlayer` in Playback Lab.
