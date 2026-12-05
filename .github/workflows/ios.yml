@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          iOS 15.6 高倍速播放专项优化：离场帧 AVPlayerItemVideoOutput 改为手指识别竖向切集后临时挂载 NV12 输出，截图后立即移除，不再常驻 BGRA 输出；选定倍速高于 2× 时取消邻集 AVAssetImageGenerator 首帧解码，降回 2× 后自动恢复。保留单一 AVPlayer、PiP、AirPlay、弹幕及现有 iOS 15 启播路径。诊断增加 AVPlayer 实际 rate、累计丢帧和等待原因。最低部署目标 iOS 15.0；CI 通过仍需 iOS 15.6 真机 3×/4×/5×验收。
+          v1.0.40 诊断版：默认播放行为及按系统隔离的管线不变。StreamLoader 每秒汇总 Range 请求、requestedOffset 访问模式和内存 prefix/CDN 实际供数比例；readyToPlay 记录视频轨道元数据与 AVPlayer 能力/等待设置。播放实验室新增默认关闭、不持久化的 iOS 15 起播方式与音频算法对照开关。不额外挂载 AVPlayerItemVideoOutput；Range 跳跃仅是访问模式线索，不直接证明 I-frame-only 解码。最低部署目标 iOS 15.0；CI 通过仍需 iOS 15.6 / 16.1 真机验收.
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

@@ -1,4 +1,16 @@
-## Current release candidate — v1.0.39 / Build 39
+## Current release candidate — v1.0.40 / Build 40
+
+- Purpose: gather 3× playback-stutter evidence on iOS 15.6 without changing default playback behavior.
+- Defaults remain unchanged: iOS 15 keeps the v1.0.39 playImmediately startup path, temporary NV12 swipe-capture output, and high-rate neighbor-preview deferral. iOS 16+ keeps the v1.0.37 permanent BGRA output and existing preview behavior.
+- Active MP4 StreamLoader emits one-second Range windows with request count/bytes, requestedOffset continuity/gap/backtrack counts, up to six sample ranges per second, actual in-memory prefix/CDN delivery bytes, and prefix hit ratio. HLS has no StreamLoader Range body telemetry.
+- At readyToPlay, one-time metadata records the codec FourCC where available, nominal frame rate, estimated data rate, resolution, audioTimePitchAlgorithm, canPlayFastForward, automaticallyWaitsToMinimizeStalling, and buffer prediction flags.
+- Copied diagnostics add the live AVPlayer snapshot, target/actual rates, timeControlStatus, waiting reason, buffer flags, continuous buffer-ahead estimate, active episode RAM cache completeness (nil means UNKNOWN, not zero), optional accessLog fields, and the latest 180 in-memory playback telemetry events.
+- Never add an AVPlayerItemVideoOutput for diagnosis. Existing output creation sites remain exactly two: the iOS 15 gesture-only output and the iOS 16+ permanent BGRA path.
+- Two Playback Lab experiments are opt-in, non-persistent, and reset when the app restarts: iOS 15 new-item startup (playImmediately default vs direct rate setting) and audio pitch (item default / spectral / varispeed). iOS 16+ does not apply the experiments. Startup experiment affects new-item startup only; audio pitch changes the current iOS 15 item immediately.
+- Range access patterns are heuristic evidence only. Discontinuous requests do not prove I-frame-only decode, and continuous requests do not alone prove a decoder/render root cause.
+- Required automation: ./scripts/check-ios15.sh, deterministic swift test --package-path BeixiaoguoCore, SDK smoke test, simulator Release build, device Archive, SideStore IPA packaging and artifact upload. Physical iPhone 13 Pro Max iOS 15.6 / 16.1 tests remain required; CI is not device acceptance.
+
+## Historical release — v1.0.39 / Build 39 (baseline)
 
 - Focus: correct the cross-version scope of v1.0.38 while retaining its iOS 15 high-rate mitigation.
 - iOS 15.x: attach the bi-planar NV12 AVPlayerItemVideoOutput only after vertical gesture intent; remove it after capture/cancellation/item replacement/dismissal. Defer speculative AVAssetImageGenerator neighbor-frame decoding while selected speed is above 2×.

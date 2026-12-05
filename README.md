@@ -1,3 +1,13 @@
+## v1.0.40 · 3× 卡顿诊断与默认关闭的对照实验（iOS 15.0+）
+
+- 诊断版默认不改变播放行为：iOS 15 仍使用既有 playImmediately 起播方式、临时 NV12 输出与高倍速暂停邻集预览策略；iOS 16+ 仍使用 v1.0.37 常驻 BGRA 输出和原邻集预览策略。
+- StreamLoader 每秒汇总 Range 请求数、请求字节量、requestedOffset 近连续/前跳/回退重叠计数、有限 offset 样本，以及由内存 prefix 和 CDN 实际提供的字节与 prefix 命中比例。
+- readyToPlay 时记录一次视频编码 FourCC（H.264 / HEVC）、nominalFrameRate、estimatedDataRate、分辨率、audioTimePitchAlgorithm、canPlayFastForward 与 automaticallyWaitsToMinimizeStalling。
+- 诊断报告加入目标/实际倍速、timeControlStatus、等待原因、缓冲状态、当前播放点的连续缓冲余量、当前集真实缓存完整度、可用时的 accessLog 字段及最近 180 条进程内播放事件。
+- 诊断绝不额外挂载 AVPlayerItemVideoOutput，不改变 Range 供数、渲染管线或默认倍速启动。Range 跳跃只是访问模式线索，不单凭它断言 AVFoundation 已进入 I-frame-only 模式。
+- 播放实验室提供两个默认关闭、不持久化的 iOS 15.x 实验项：新剧集起播方式（playImmediately / 标准 rate）和音频变速算法（系统默认 / spectral / varispeed）。重启应用即恢复默认；iOS 16+ 不应用这些实验。起播实验只影响新剧集启动，音频算法切换即时作用于当前集。
+- CI 通过不替代 iPhone 13 Pro Max iOS 15.6 / 16.1 真机验收；本版本用于缩小原因范围，不承诺仅凭诊断日志必定直接定位根因。
+
 ## v1.0.39 · 按系统版本隔离高倍速播放优化（iOS 15.0+）
 
 - 修正 v1.0.38 将视频帧输出和邻集预览降载策略无条件应用到所有 iOS 版本的问题。
