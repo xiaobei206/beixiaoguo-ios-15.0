@@ -129,7 +129,10 @@ jobs:
         run: |
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="统一加固推荐、排行榜、新剧三个主列表的 iOS 15 布局与分页：外层使用普通 VStack、海报网格保留 LazyVGrid；分页由单一倒数第 4 张卡片触发；共享 56pt 固定高度 Footer 提供加载、失败重试与到底状态；SeriesCard 封面先锁定 0.72 宽高比再通过 overlay 加载，避免原图尺寸参与网格测量。下拉刷新改为请求成功后替换旧数据，失败时保留已有列表；排行榜和新剧分页失败可单独重试；新剧日期格式化器改为静态复用。保留 v1.0.35 的 AppModel 独立请求任务、取消异常过滤与分栏错误隔离，最低部署目标仍为 iOS 15.0。CI 验证通过仍不替代 iOS 15.6 / 16.1 真机连续分页验收。
+          NOTES="$(cat <<'NOTES_EOF'
+          统一加固推荐、排行榜、新剧三个主列表的 iOS 15 布局与分页：外层使用普通 VStack、海报网格保留 LazyVGrid；分页由单一倒数第 4 张卡片触发；共享 56pt 固定高度 Footer 提供加载、失败重试与到底状态；SeriesCard 封面先锁定 0.72 宽高比再通过 overlay 加载，避免原图尺寸参与网格测量。下拉刷新改为请求成功后替换旧数据，失败时保留已有列表；排行榜和新剧分页失败可单独重试；新剧日期格式化器改为静态复用。保留 v1.0.35 的 AppModel 独立请求任务、取消异常过滤与分栏错误隔离，最低部署目标仍为 iOS 15.0。CI 验证通过仍不替代 iOS 15.6 / 16.1 真机连续分页验收。
+          NOTES_EOF
+          )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
