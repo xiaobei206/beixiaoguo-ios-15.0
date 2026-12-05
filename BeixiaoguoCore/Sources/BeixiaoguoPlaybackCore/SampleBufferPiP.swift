@@ -129,6 +129,6 @@ public final class SampleBufferPiPSession {
     /// Call after seek/play/pause changes so the system refreshes the delegate's
     /// paused state and playable time range from the shared media clock.
     public func invalidatePlaybackState() {
-        contentSource.invalidatePlaybackState()
+        controller.invalidatePlaybackState()
     }
 }

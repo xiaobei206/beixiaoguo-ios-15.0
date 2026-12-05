@@ -1,3 +1,8 @@
+## PiP API ownership correction — 2026-12-05
+
+- Run #209 (commit `7e7df9b312ba6f0d32ddc0fdb0455845d92eddba`) passed the iOS 15 static guard and SDK dependency validation, then failed Swift compilation: `invalidatePlaybackState()` is an `AVPictureInPictureController` method, not a `ContentSource` method. `SampleBufferPiPSession` now calls `controller.invalidatePlaybackState()`, and the static guard checks the correct owner.
+- The previous Run #209 remains a failed run. New Actions must validate the corrected API.
+
 ## Static PiP guard correction — 2026-12-05
 
 - Run #208 on commit `0e6d0936101966f09faacbd164dd3ee2308be6e4` was blocked by a static guard that searched for a synthetic single-line Swift method signature while the valid protocol implementation is formatted over multiple lines. The guard now checks the actual `skipByInterval skipInterval` parameter label. `SampleBufferPiP.swift` also imports AVFoundation explicitly for `AVSampleBufferDisplayLayer`.

@@ -615,7 +615,7 @@ grep -Fq 'skipByInterval skipInterval' BeixiaoguoCore/Sources/BeixiaoguoPlayback
   echo "Sample Buffer PiP must route skip commands through the shared seek callback."
   exit 1
 }
-grep -Fq 'contentSource.invalidatePlaybackState()' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+grep -Fq 'controller.invalidatePlaybackState()' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
   echo "Sample Buffer PiP state must be invalidated after time/rate changes."
   exit 1
 }
