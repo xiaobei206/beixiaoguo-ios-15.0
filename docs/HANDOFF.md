@@ -1,6 +1,6 @@
 ## Current release — v1.0.35 / Build 35
 
-- Current release/build identity: v1.0.34 / Build 34; minimum iOS 15.0.
+- Current release/build identity: v1.0.35 / Build 35; minimum iOS 15.0.
 - Home pagination: a single bottom sentinel triggers the next page, the grid uses stable series IDs, and each fetched page is appended in one collection update rather than one published mutation per poster.
 - A failed next-page request keeps already visible posters and exposes an explicit footer retry. Keep these protections; do not restore per-card onAppear pagination.
 - Home, Ranking and New Releases first-page requests are AppModel-owned unstructured tasks, independent of a SwiftUI tab's .task lifecycle. Keep per-tab error properties separate, suppress CancellationError / NSURLErrorCancelled as non-business events, and clear each request handle only when its UUID still owns the slot.
