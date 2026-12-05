@@ -1,3 +1,15 @@
+## Beixiaoguo Playback Core — design proposal (pending user approval)
+
+- Architecture proposal: independent Swift package + independent M0 demo app; no libmpv; MP4 custom engine only; HLS / AirPlay remain on AVPlayer.
+- Rendering / PiP: AVSampleBufferDisplayLayer + AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer:playbackDelegate:), minimum iOS 15.0. Implement all Sample Buffer PiP delegate behavior. Keep an OS-specific renderer adapter because legacy display-layer enqueue methods are deprecated from iOS 17 onward.
+- Video: VideoToolbox hardware decode; submit compressed access units in decode/DTS order with all reference dependencies intact; collect output callbacks by PTS and reorder before display. Only drop stale decoded frames at the post-decode display scheduler. Seek from the preceding legal sync / recovery point, decode forward, and suppress pre-target output.
+- Demux: M0 first uses AVAssetReaderTrackOutput(outputSettings: nil), which returns stored-format samples in decode order without decoding. Define a demuxer interface; only implement an ISO-BMFF parser if M0 proves AVAssetReader cannot meet required seek / CENC / Range needs.
+- Audio: AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer, explicit timeDomain default and spectral A/B; AVAudioEngine + AVAudioUnitTimePitch remains a fallback review, not the primary design.
+- Main App future: PlaybackEngine abstraction with AVPlayerEngine and CustomMP4Engine; decouple DanmakuDrawingView from its current AVSynchronizedLayer(playerItem:) to MediaClock before custom engine integration.
+- M0 directory, DTS/PTS, B-frame reorder, keyframe seek, PiP, audio synchronization and device acceptance are specified in docs/PLAYBACK-CORE-ARCHITECTURE.md.
+- Gate A first: finish formal Build 41 publication and collect the missing actual rate / media-time / buffering samples on iOS 15.6. Gate B: do not write M0 or main App code until the user confirms this proposal. Gate C: no main App integration until M0 passes real-device 1×–5× / PiP / A/V sync / thermal acceptance.
+- This commit is documentation only; no source code or playback behavior changes.
+
 ## Build identity correction — v1.0.40 / Build 40
 
 - 2026-12-06 review of Actions Run #199: iOS 15 static checks, Core tests, anonymous SDK smoke test, simulator Release build and device Archive all passed. IPA packaging failed because `.release-version` was `1.0.40` while `project.yml` still embedded marketing/build versions `1.0.39` / `39`; the packaging step therefore produced a v1.0.39 IPA and could not find the expected v1.0.40 asset.

@@ -1,0 +1,317 @@
+# Beixiaoguo Playback Core — 架构设计提案
+
+状态：**待产品确认；当前仅为设计文档，不代表开始实现。**
+
+目标设备基线：iPhone 13 Pro Max / iOS 15.6；最低部署目标 iOS 15.0。
+项目策略：独立 Swift Package + 独立 M0 验证 App；主 App 继续使用现有播放器，直到 M0 通过真机验收。
+
+## 0. 决策摘要
+
+| 领域 | 提案决策 | 边界 |
+|---|---|---|
+| 内核形态 | 自有 BeixiaoguoPlaybackCore | 不引入 libmpv，不引入第三方 C++ 播放内核 |
+| 第一阶段格式 | progressive MP4 | HLS 暂时继续使用 AVPlayer |
+| 视频解码 | VideoToolbox VTDecompressionSession | 优先强制硬件解码并验证实际硬件状态 |
+| 上屏与 PiP | AVSampleBufferDisplayLayer | 保留系统原生 Sample Buffer PiP；它是输出层，不是解码器 |
+| 播放时钟 | AVSampleBufferRenderSynchronizer | rate/timebase 由自有内核控制 |
+| 音频 | AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer | 默认 timeDomain 保音调；M0 对照 spectral |
+| MP4 解封装 | M0 先用 AVAssetReaderTrackOutput 的压缩样本输出 | 先验证解码/时钟/渲染；是否自写 ISO-BMFF parser 由实测决定 |
+| 主 App 集成 | AVPlayerEngine + CustomMP4Engine 双引擎 | 先不替换 PlayerManager，不改现有 HLS/AirPlay |
+| 弹幕 | 从 AVSynchronizedLayer / AVPlayerItem 解耦到 MediaClock | 不让弹幕知道底层引擎类型 |
+
+不以“代码已经能播放”为完成标准。M0 必须在目标 iOS 15.6 真机验证 1× 至 5×、音画同步、Sample Buffer PiP、热量与内存后才允许进入主 App。
+
+## 1. 为什么选这条路线
+
+现有贝小果已经拥有 SDK、CENC 解密、MP4 Range 资源加载、RAM 缓存和自定义 UI；当前真正交给 AVPlayer 的部分包括解码时序、播放时钟、缓冲调度和画面呈现。
+
+新内核的边界是接管 MP4 的媒体时间轴、解码提交、解码输出调度、音频呈现和视频呈现，不重写 SDK、身份系统、业务页面或现有 HLS 路径。
+
+AVSampleBufferDisplayLayer 可以与 AVPictureInPictureController.ContentSource 配合使用；这个 ContentSource 和 AVPictureInPictureSampleBufferPlaybackDelegate 从 iOS 15 开始提供。Sample Buffer PiP 不会自动管理 AVPlayer 状态，播放/暂停、可播放时间范围、跳转和 PiP UI 状态必须由内核实现。参见 Apple Developer Documentation 的 ContentSource、PlaybackDelegate 与 WWDC21 What's new in AVKit。
+
+AVSampleBufferDisplayLayer 仍作为 PiP 和显示层的固定载体。iOS 17 起苹果弃用了它的部分旧式 enqueue / readiness API，并提供 sampleBufferRenderer。实现时必须封装 RendererAdapter：iOS 15/16 走兼容路径，较新系统在可用时走新接口；不能为了新 API 放弃 iOS 15.0。
+
+## 2. 视频路径与帧调度
+
+    MP4 文件 / 解密后的字节源
+        ↓
+    MP4Demuxer
+        ↓  压缩 Access Unit，保持 DTS / 文件解码顺序
+    VTDecompressionSession
+        ↓  CVPixelBuffer + 输出 PTS
+    PTS 重排队列
+        ↓
+    Display Scheduler（读取共享 MediaClock）
+        ↓  只允许在解码之后丢弃过期显示帧
+    CMSampleBuffer（已解码图像）
+        ↓
+    AVSampleBufferDisplayLayer
+        ↓
+    系统屏幕 / 系统 PiP
+
+### 2.1 关键原则
+
+1. **解码输入按 DTS / 文件解码顺序提交，不得按 PTS 对压缩包排序。** B 帧的解码顺序与显示顺序不同，VideoToolbox 需要完整的参考帧依赖链。
+2. 默认把每一个压缩 Access Unit 都交给 VideoToolbox。M0 不尝试在解码前跳过任何 B 帧；以后只有在解析出编码标准明确标记为 non-reference、且有专项测试时，才讨论跳过明确无参考依赖的帧。
+3. VideoToolbox 输出回调不保证按显示顺序到达。回调取得的 presentationTimeStamp 是排序依据，不能把回调抵达顺序当作播放顺序。
+4. 只在解码完成后的显示调度层丢弃过期帧。30fps 素材在 60Hz 屏幕上，即使 3× 需要 90 个源帧/墙钟秒，屏幕也最多显示约 60 个不同帧；5× 对应 150 个源帧/秒的解码工作，显示端仍按屏幕刷新率选帧。显示端少于源帧数是正常取舍，不能以牺牲参考帧解码正确性换取。
+5. 使用 CMTime / 原始 timescale 表达时间戳；禁止在 demux、seek 和同步核心路径中先转换为 Double 秒再累计，以免长时间播放及变速时引入舍入漂移。
+
+### 2.2 M0 的 MP4 解封装方案
+
+M0 先采用 AVFoundation 的 AVAssetReader + AVAssetReaderTrackOutput，视频和音频 TrackOutput 均设置 outputSettings = nil。Apple 文档说明，nil 会返回媒体在文件中的原始存储格式、跳过解码，并按 decode order 交付 Sample。这样可以把压缩视频 Sample 直接交给 VideoToolbox，而不是让 AVAssetReader 先帮我们解码成像素。
+
+这仍然是系统提供的 demux 实现，并非宣称已写出自有 ISO-BMFF parser。为保持后续替换能力，先定义 MP4Demuxer 协议和 sample/timing/index 模型；M0 通过真实短剧样本验证 Reader 能否保留所需压缩格式、DTS/PTS、同步样本标记和 seek 行为。
+
+若 Reader 在目标文件、CENC 解密资源或 seek 场景下不能提供所需信息，再实现独立 ISO-BMFF Demuxer。第一版自写 parser 的范围限定为当前服务实际提供的 progressive MP4，不以“支持整个 MP4 标准”为目标。
+
+### 2.3 DTS / PTS 与 B 帧
+
+MP4 的基础 sample table 处理要求如下：
+
+- mdhd.timescale：所有 track 时间转换的原始时基。
+- stts：每个 sample 的 decode duration，累加得到 DTS。
+- ctts：composition offset；version 0 为无符号偏移，version 1 为有符号偏移。PTS = DTS + composition offset。
+- stss：同步样本索引；若存在则用它定位 seek 随机访问点。不存在 stss 时按 ISO-BMFF 语义处理为所有 sample 均为同步样本，但必须用测试文件验证。
+- stsc + stsz / stz2 + stco / co64：sample 到 chunk、sample size 与文件偏移的映射。
+- elst：媒体时间与影片呈现时间的 edit list 映射，处理空 edit 和 mediaTime 起点。
+- fragmented MP4 如纳入后续支持，再解析 moof / traf / tfhd / tfdt / trun；trun 的 composition offset 需要按版本解释正负值。
+
+M0 不手写以上 box parser；AVAssetReader 必须在实验中暴露正确 timing info。M1 若改成自有 parser，以上列表作为最小 parser 范围与单元测试清单。
+
+VideoToolbox 输入必须保留 Sample 的 PTS、DTS、duration、format description 和同步/依赖附件。VT 输出 callback 给出输出 PTS / duration；回调可能异步、乱序，必须进入按 PTS 排序的 reorder queue。M0 可先采用 GOP 级批次验证：收集一个随机访问点至下一个随机访问点的压缩样本，完整提交解码并等待回调完成，再按输出 PTS 排序释放。这样先保证正确性。稳定后再根据 H.264 / HEVC SPS 的最大重排深度建立流式安全 watermark，避免 GOP 级等待造成过高启动延迟。
+
+### 2.4 Seek 与关键帧回溯
+
+Seek 目标是 presentation time，不是 DTS，也不是文件 byte offset。
+
+处理流程：
+
+1. 将用户目标时间映射到 track media time，按 CMTime 精度定位目标 PTS 所属 sample。
+2. 找出目标 sample 在 decode order 中的位置。
+3. 向前回溯到最近一个合法随机访问点：普通闭合 GOP 优先使用 IDR / sync sample；HEVC CRA 或带 recovery/roll 信息的样本必须处理其 recovery semantics，不能把任意标记为 sync 的样本都假定为立即可显示的 IDR。
+4. 从该随机访问点开始，按 DTS / sample decode order 提交所有必要参考样本。
+5. VideoToolbox 输出仍按 PTS 重排；所有 PTS 早于 seek 目标的图像只用于重建参考/重排状态，不上屏。
+6. 第一个 PTS 达到目标的输出帧作为新画面的起点。旧 decoder generation 的迟到回调必须丢弃。
+7. Seek 前先暂停共享时钟、清空 display/audio 队列、刷新或重建 decoder 状态，再从新目标建立 preroll；只有音视频都达到启动门槛后才按选定倍速恢复。
+
+M0 先在含 B 帧的真实 MP4 上验证 Reader 的 seek 起点是否确实包含前置同步样本。如果 Reader 的压缩输出不能可靠完成这件事，M0 的 fallback 是用小型 sample index 读取层解析 stss / sample offsets，再提供精确 byte/sample 起点；不得通过“从目标秒直接开始解码”绕开参考帧依赖。
+
+## 3. VideoToolbox 与上屏策略
+
+- 创建 VTDecompressionSession 时要求硬件解码；会话创建后读取 UsingHardwareAcceleratedVideoDecoder 等状态确认真实使用情况。仅“API 创建成功”不等于硬件解码已启用。
+- M0 首先覆盖实际样本中的 H.264 8-bit 与 HEVC 8-bit SDR；HDR、10-bit、旋转元数据、色彩空间、宽色域与异常 sample description 另立测试矩阵，不在第一轮隐式承诺。
+- VT 输出优先使用设备适合的 bi-planar YUV PixelBuffer；保留并正确传播色彩附件，不要无理由先转 BGRA。
+- 将 VT 输出 CVPixelBuffer 封装为带正确 PTS / duration 的 CMSampleBuffer，再交给 AVSampleBufferDisplayLayer。不得把压缩 sample 再送给 Layer 让它二次解码，否则无法验证自有 VT 解码路径。
+- Display Scheduler 只管理已经解码的帧。若某帧 PTS 已落后于当前媒体时钟且错过显示窗口，可以跳过其 enqueue；不得因此删掉前面的压缩参考帧。
+- 所有队列有明确上限：压缩样本队列、VT in-flight frames、已解码 PTS 重排队列和 display queue 都必须有 back-pressure 与 drop policy，避免 5× 时无界增长。
+
+### 3.1 显示帧率的测量边界
+
+必须分别报告：
+
+- compressed samples submitted to VT / second；
+- decoded output frames / second；
+- selected frames submitted to display / second；
+- decoder backlog、render queue depth、过期帧数；
+- renderer 提供系统性能指标时的 dropped frames / accumulated display delay。
+
+AVSampleBufferVideoRenderer 在较新系统提供 loadVideoPerformanceMetrics，可得到系统丢帧与累计显示延迟；iOS 15.6 的 AVSampleBufferDisplayLayer 旧接口没有同等完整的公开 per-frame presented callback/指标。M0 在 iOS 15.6 必须把应用内 decode/enqueue 统计与实机上屏验证分开报告：可以用外部高帧率摄像记录显示节奏，不能把 decoded FPS 或 enqueue FPS 写成实际显示 FPS。
+
+## 4. 音频与统一播放时钟
+
+### 4.1 最终主选型
+
+**AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer。**
+
+理由：
+
+- AudioRenderer 可接收压缩或未压缩音频 Sample。
+- 将 AudioRenderer 加入 RenderSynchronizer 后，Synchronizer 默认使用音频 Renderer 的 clock 作为 timebase。
+- 视频 DisplayLayer 的 controlTimebase 指向同一 synchronizer.timebase，音频和视频因此共享媒体时间基准。
+- 变速只由同步器 rate/timebase 控制；不再各自维护一份视频时钟和 AudioEngine 时钟。
+
+M0 的音频算法明确设置为 AVAudioTimePitchAlgorithm.timeDomain，不能依赖系统默认值。苹果将 timeDomain 定位为适合语音的中等计算量算法，支持 1/32 到 32 的 rate；spectral 是更高音质、也更耗计算量的算法，同样覆盖 1/32 到 32。varispeed 会随 rate 改变音高，不作为默认保音调方案。
+
+### 4.2 M0 音频试验
+
+- 主路径：压缩音频 Sample → AVSampleBufferAudioRenderer → shared RenderSynchronizer。
+- 以对白短剧为目标先测 timeDomain；同一设备、同一文件、相同速率下再测 spectral，比较音质、CPU、延迟与热量。
+- 0.5× / 1× / 2× / 3× / 4× / 5×均要验证音高稳定、无持续爆音、无长时间静音。
+- 设置 audioTimePitchAlgorithm 必须在时钟启动前完成。Apple 文档提示，timebase 非零时修改该属性可能让 rate 短暂变成 0；不允许把算法在播放中反复切换当成正式控制方案。
+- 监听 AVSampleBufferAudioRendererWasFlushedAutomaticallyNotification。速率变化可能令音频队列被自动 flush；收到后从 synchronizer 当前媒体时间重建足够的音频 preroll，再继续播放。
+- Seek / pause / rate change 必须在同一串行化播放队列协调：暂停时钟、flush 对应队列、重新排队、校验 PTS 连续，再恢复时钟。
+- AVAudioEngine + AVAudioUnitTimePitch 保留为备用研究路线。只有当 SampleBufferAudioRenderer 在 iOS 15.6 实机不能满足 0.5×–5×音质、静音/蓝牙路由或延迟要求时，才单独评审它；不能未经验证引入第二套主时钟。
+
+## 5. Sample Buffer 原生 PiP
+
+- MP4 Custom Engine 使用 AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer:playbackDelegate:)。
+- 实现 AVPictureInPictureSampleBufferPlaybackDelegate：setPlaying、timeRangeForPlayback、isPlaybackPaused、skipByInterval、didTransitionToRenderSize，以及适当的后台音频播放策略。
+- PiP 的 Play 命令恢复当前用户选定 rate，不得强制回到 1×；Pause 只把共享 synchronizer rate 设为 0，不丢失 baseSpeed。
+- Skip 命令调用统一 seek coordinator；完成回调必须在 seek 处理后返回。
+- M0 验收 PiP 启动/退出、系统播放暂停、前后跳转、回到 App、进入后台持续播放和音频会话恢复。不能只以 PiP 窗口出现作为通过。
+- HLS / AirPlay 仍使用 AVPlayer 自己的 PiP / 路由能力，不把 Sample Buffer PiP 强行复用到 AVPlayer backend。
+
+## 6. 主 App 双引擎与弹幕解耦
+
+### 6.1 PlaybackEngine
+
+主 App 后续抽出统一 PlaybackEngine 协议，至少包括：
+
+- currentTime / duration / selectedRate / actualRate / isPlaying / buffering state；
+- play / pause / seek / selectRate；
+- engine event stream、error 与 diagnostic snapshot；
+- video surface / PiP ownership；
+- MediaClock 接口（当前媒体时间、速率、暂停、seek generation 和时间观察）。
+
+实现：
+
+- AVPlayerEngine：包装目前 PlayerManager / AVPlayer，负责 HLS、AirPlay 以及暂不支持的 MP4；
+- CustomMP4Engine：包装 BeixiaoguoPlaybackCore，负责本地 progressive MP4。
+
+路由规则：
+
+1. HLS → AVPlayerEngine。
+2. AirPlay 外部播放已选中或切换到 AirPlay → AVPlayerEngine；若原本 CustomMP4Engine 正在播放，先记住媒体时间，再切换引擎并恢复到同一位置。
+3. 本地 progressive MP4 → 通过显式 feature flag 选择 CustomMP4Engine；M0 通过后才允许开启。
+4. Codec / sample description / CENC / seek / decoder 初始化不受支持或自研引擎失败 → 回退 AVPlayerEngine，并保留原媒体位置与诊断原因。
+5. 用户界面只依赖 PlaybackEngine，不直接访问 AVPlayerItem、VTDecompressionSession 或 SampleBuffer Renderer。
+
+### 6.2 弹幕
+
+已检查现有 PlayerScreen：DanmakuDrawingView 通过 AVSynchronizedLayer(playerItem:) 绑定当前 AVPlayerItem。这是必须拆开的耦合点。
+
+改造原则：
+
+- 弹幕数据、时间偏移和轨道排布不依赖 AVPlayer。
+- 弹幕动画订阅 MediaClock，不再自行查询 AVPlayer.currentTime，也不要求每个引擎都伪造 AVPlayerItem。
+- seek / 切集 generation 变化时重建弹幕游标；pause、rate change 与播放恢复沿用同一媒体时间。
+- 在主 App 双引擎接入前先完成 MediaClock 抽象和弹幕渲染迁移；M0 演示 App 可以暂不实现弹幕。
+
+## 7. M0 最小验证原型
+
+### 7.1 目标
+
+独立运行，不修改或链接主 App 的 PlayerManager，不改现有正式播放路径。
+
+输入一份从真实短剧获取、已解密的本地 MP4 文件，跑通：
+
+MP4 demux → VideoToolbox hardware decode → PTS reorder / display scheduler → AVSampleBufferDisplayLayer → Sample Buffer PiP；同时接入 AVSampleBufferAudioRenderer、统一时钟、音画同步和诊断面板。
+
+M0 测的是引擎可行性，不是全量业务播放器；不接 SDK 登录、推荐、收藏、弹幕、AirPlay 或主 App UI。
+
+### 7.2 目录结构
+
+    PlaybackCore/
+      Package.swift
+      Sources/BeixiaoguoPlaybackCore/
+        Engine/
+          PlaybackEngine.swift
+          PlaybackClock.swift
+        Demux/
+          MP4Demuxer.swift
+          AVAssetReaderMP4Demuxer.swift
+          SampleTiming.swift
+          SeekPlan.swift
+        Decode/
+          VideoToolboxDecoder.swift
+          FormatDescription.swift
+          DecodedFrame.swift
+        Schedule/
+          PTSReorderQueue.swift
+          DisplayScheduler.swift
+          PlaybackRateController.swift
+        Audio/
+          SampleBufferAudioOutput.swift
+          AudioPitchProfile.swift
+        Render/
+          SampleBufferVideoOutput.swift
+          RendererAdapter.swift
+        PiP/
+          SampleBufferPiPController.swift
+        Diagnostics/
+          PlaybackMetrics.swift
+      Tests/BeixiaoguoPlaybackCoreTests/
+        TimingTests.swift
+        DTSAndPTSTests.swift
+        SeekToSyncSampleTests.swift
+        ReorderQueueTests.swift
+        RateControllerTests.swift
+      experiments/PlaybackCoreM0/
+        project.yml
+        README.md
+        Sources/
+          PlaybackCoreM0App.swift
+          M0PlayerView.swift
+          M0PlaybackCoordinator.swift
+          LocalMediaPicker.swift
+          M0DiagnosticsView.swift
+        Fixtures/
+          README.md
+      scripts/
+        check-playback-core-m0.sh
+
+真实 MP4 不提交到 Git。M0 App 从“文件”导入后复制到自身沙盒，并显示文件 hash、codec、分辨率、fps、音频格式和 B-frame / sync sample 信息。测试文件只用于本地验收，不放进 Release 资产。
+
+### 7.3 M0 执行顺序
+
+- M0-a：AVAssetReaderTrackOutput nil outputSettings，证明可拿到压缩 H.264 / HEVC Sample，并确认 PTS、DTS、duration、format description 和 sync 标记。
+- M0-b：创建 VTDecompressionSession，要求硬件解码，记录 UsingHardwareAcceleratedVideoDecoder；完成 B-frame 输入、异步输出与 PTS 重排。
+- M0-c：将解码 PixelBuffer 封装成 image SampleBuffer，接入 AVSampleBufferDisplayLayer 和共享 CMTimebase。
+- M0-d：接入 AVSampleBufferAudioRenderer / timeDomain / spectral A-B 测试，完成统一 rate、pause、seek、audio flush / repreroll。
+- M0-e：加入 Sample Buffer PiP Delegate，验证系统控制与后台播放。
+- M0-f：加入帧率、解码延迟、丢帧、队列深度、A/V drift、CPU、内存和 thermalState 统计。
+
+每个子阶段先有本地单测与模拟器构建；但 M0 最终 Go / No-Go 只由 iOS 15.6 真机决定。
+
+## 8. M0 真机验收标准
+
+目标设备：用户确认的 iPhone 13 Pro Max / iOS 15.6 (19G71)。最低部署仍是 iOS 15.0；M0 通过后再加 iOS 16.1 回归。
+
+测试素材：至少一份真实 HEVC 1080p30、含 B 帧和音轨的已解密短剧 MP4；另准备 H.264 对照文件。素材需包含可测量音画同步的周期性声画标记或等效同步测试片段。
+
+每档 0.5×、1×、2×、3×、4×、5×连续播放至少 90 秒；5×另做 5 分钟持续压力测试。
+
+必须全部满足：
+
+1. 确认硬件解码属性为 true；如果目标设备对样本不能启用硬件解码，M0 不通过，不能把 CPU fallback 当成硬件内核验收。
+2. 目标速率与 synchronizer 实际 timebase rate 一致；启动后稳定播放时，媒体时钟推进与目标倍速误差不超过 2%。
+3. 30fps 源素材在 5×时需要持续解码约 150 个源帧/墙钟秒；显示层按设备 60Hz/120Hz 刷新上限挑帧。解码队列不能持续增长，不能通过解码前丢参考帧伪造“播放流畅”。
+4. 没有绿屏、花屏、长时间静止画面、非预期黑帧或 decoder corruption。显示节奏以实机测量为准；iOS 15.6 不把 decode FPS 冒充 actual display FPS。
+5. 音画同步误差目标不超过 80ms；切速、seek、暂停恢复后不得持续漂移或明显爆音/静音。
+6. Sample Buffer 原生 PiP 能正常启动、退出、暂停/恢复、前后跳转；进入后台至少持续验证 60 秒。
+7. 5× 5 分钟压力测试不出现持续 thermalState serious 或 critical；报告 Instruments CPU / Energy、内存峰值、VT in-flight 峰值、重排队列深度和 display queue 深度。队列必须有硬上限，不能随播放时间增长。
+8. 至少完成三轮冷启动测试及一次连续切换速率测试。每轮都保存机器可读诊断报告，包含文件 hash、设备/系统、编解码信息、硬件解码状态、目标/实际 rate、decoded/submitted FPS、掉帧/延迟、A/V drift、thermal 和内存。
+
+若 5×硬件解码吞吐无法持续达到输入帧率×5，或音频/画面/热量任一项失败，M0 不得接入主 App。先定位瓶颈，再决定是否调整目标能力或重做设计；不能用放宽指标掩盖失败。
+
+## 9. 前置条件、实施闸门与当前状态
+
+### Gate A — 收口现有 AVPlayer 诊断
+
+Build 40 的真实日志已证明素材是 HEVC 1922×1080 / 30fps / 约 1.18Mbps，且 readyToPlay 初期 buffer empty、likelyToKeepUp=false；但在切换 3×后的实际 AVPlayer.rate、媒体时钟推进和连续缓冲余量样本缺失。
+
+Build 41 已增加独立墙钟 PLAYBACK_SAMPLE 采样代码，当前 CI Run #201 尚未完成。必须先正式发布 Build 41，并在 iOS 15.6 真机采集 3×持续播放数据，至少覆盖稳定播放、卡顿时和恢复后三种状态。该诊断不改变主 App 的默认播放策略。
+
+### Gate B — M0 设计确认
+
+本文件提交仅代表把技术提案固定到仓库。用户明确确认方案前，不创建 PlaybackCore 源代码、不创建 M0 App 源代码、不修改 PlayerScreen / PlayerManager 的播放行为。
+
+用户确认后才开始 M0；M0 独立目录、独立测试、独立构建，不影响主 App Release。
+
+### Gate C — M0 验收与主 App 集成
+
+只有 iOS 15.6 真机全部通过第 8 节标准，才开始主 App 的 PlaybackEngine 抽象、MediaClock / Danmaku 解耦和 CustomMP4Engine 集成。第一阶段仅灰度 MP4，HLS / AirPlay 继续走 AVPlayer；具备 feature flag、诊断、失败回退与位置恢复。
+
+## 10. 参考资料
+
+- AVAssetReaderTrackOutput outputSettings： https://developer.apple.com/documentation/avfoundation/avassetreadertrackoutput/outputsettings
+- VTDecompressionOutputCallback： https://developer.apple.com/documentation/videotoolbox/vtdecompressionoutputcallback
+- AVSampleBufferDisplayLayer： https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer
+- AVSampleBufferRenderSynchronizer： https://developer.apple.com/documentation/avfoundation/avsamplebufferrendersynchronizer
+- AVSampleBufferAudioRenderer： https://developer.apple.com/documentation/avfoundation/avsamplebufferaudiorenderer
+- Time Pitch Algorithm Settings： https://developer.apple.com/documentation/avfoundation/time-pitch-algorithm-settings
+- AVPictureInPictureController.ContentSource： https://developer.apple.com/documentation/avkit/avpictureinpicturecontroller/contentsource-swift.class
+- AVPictureInPictureSampleBufferPlaybackDelegate： https://developer.apple.com/documentation/avkit/avpictureinpicturesamplebufferplaybackdelegate
+- AVSampleBufferVideoRenderer / AVVideoPerformanceMetrics： https://developer.apple.com/documentation/avfoundation/avsamplebuffervideorenderer
+- WWDC21 What's new in AVKit： https://developer.apple.com/videos/play/wwdc2021/10290/
