@@ -339,19 +339,41 @@ grep -Fq 'observeReadyForDisplay()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Episode transitions must observe AVPlayerLayer first-frame readiness."
   exit 1
 }
+grep -Fq 'private func clearCommittedIncomingFrameIfReady()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Incoming cover must be released only for the committed target item."
+  exit 1
+}
+grep -Fq 'if !isEpisodeTransitioning && !waitingForCommittedFrame' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku must stay hidden while the committed transition is active."
+  exit 1
+}
 
 python3 - <<'PY'
 from pathlib import Path
 
-source = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
-start = source.index("private func moveEpisode(next:")
-end = source.index("private func scheduleDoubleSpeedHold()", start)
-transition = source[start:end]
-outgoing = transition.index("swipeOffset = next ? -height : height")
-incoming = transition.index("swipeOffset = next ? height : -height")
-assert outgoing < incoming, "Incoming episode must enter from the side opposite the swipe."
-assert "transaction.disablesAnimations = true" in transition, "Incoming edge placement must not animate across the screen."
-assert incoming < transition.index("isVideoFrameReady"), "Incoming episode must be staged before the first-frame entrance animation."
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+start = screen.index("private func moveEpisode(")
+end = screen.index("private func scheduleDoubleSpeedHold()", start)
+transition = screen[start:end]
+
+assert "player.captureCurrentVideoFrame()" in transition, "Outgoing video must be snapshotted before the item changes."
+assert "outgoingTransitionFrame = outgoingSnapshot" in transition, "Outgoing snapshot must occupy the old slot."
+assert "incomingTransitionFrame = incomingPreview" in transition, "Incoming preview must cover the new slot."
+assert "committedTargetEpisodeID = targetEpisode.id" in transition, "Committed target identity must be recorded."
+assert "player.playEpisode(at: targetIndex)" in transition, "Playback must start immediately in parallel with the slide."
+assert "Task.sleep(nanoseconds: 110_000_000)" not in transition, "The old 110 ms pre-transition sleep must stay removed."
+assert "timeControlStatus == .playing" in screen, "Ready fallback must handle same-layer item replacement on iOS 15/16."
+assert "Date().addingTimeInterval(0.6)" in transition, "A ready target must not leave the incoming cover stuck."
+assert "episodePreviewSurface(" in screen, "Adjacent slots need image and poster fallbacks."
+assert "if !isEpisodeTransitioning && !waitingForCommittedFrame" in screen, "Old danmaku must stay hidden during and after commit."
+assert "atTopBoundary" in screen and "atBottomBoundary" in screen and "dy * 0.30" in screen, "Episode edges need rubber-band resistance."
+assert "hitTopBoundary || hitBottomBoundary" in screen, "First/last episode drags must return without a commit."
+assert "func episodePreviewWindowIndices" in manager, "Preview memory must be bounded to the three-episode window."
+assert "CGSize(width: 540, height: 960)" in manager, "Preview extraction must be capped at 540 x 960."
+assert "copyPixelBuffer(" in manager and "createCGImage(" in manager, "Outgoing frame capture must downscale before CGImage creation."
+assert "testPreviewWindowContainsOnlyImmediateNeighbors" in tests, "Missing preview-window regression tests."
 PY
 grep -Fq 'mediaPrefetchEnabled' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
   echo "Resource prewarm and media-body RAM prefetch must have independent configuration."

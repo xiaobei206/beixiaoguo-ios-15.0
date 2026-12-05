@@ -36,6 +36,13 @@ struct PlayerScreen: View {
     @State private var controlsVisible = true
     @State private var hideChromeAfterEpisodeChange = false
     @State private var isEpisodeTransitioning = false
+    @State private var transitionDirection = 0 // +1 next enters from below; -1 previous enters from above
+    @State private var outgoingTransitionFrame: CGImage?
+    @State private var incomingTransitionFrame: CGImage?
+    @State private var outgoingEpisodeNumber: Int?
+    @State private var incomingEpisodeNumber: Int?
+    @State private var committedTargetEpisodeID: String?
+    @State private var waitingForCommittedFrame = false
     @State private var isVideoFrameReady = false
     @State private var playerVideoRect = CGRect.zero
     @State private var episodeTransitionGeneration = 0
@@ -194,6 +201,7 @@ struct PlayerScreen: View {
         }
         .onChange(of: player.isPlaying) { playing in
             if playing {
+                clearCommittedIncomingFrameIfReady()
                 // A paused-state play tap hides chrome immediately. Do not let
                 // this observer re-show it; real episode transitions still auto-hide.
                 if controlsVisible || hideChromeAfterEpisodeChange {
@@ -216,7 +224,11 @@ struct PlayerScreen: View {
             }
         }
         .onChange(of: player.isLoading) { loading in
-            if loading { isVideoFrameReady = false }
+            if loading {
+                isVideoFrameReady = false
+            } else {
+                clearCommittedIncomingFrameIfReady()
+            }
         }
         .onChange(of: player.currentEpisode?.id) { newEpisodeID in
             if let newEpisodeID {
@@ -231,6 +243,7 @@ struct PlayerScreen: View {
             autoHideTask?.cancel()
             // This path also handles autoplay/selection where isPlaying changed first.
             if player.isPlaying { scheduleAutoHide() }
+            clearCommittedIncomingFrameIfReady()
         }
         .onChange(of: player.position) { position in
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
@@ -301,11 +314,51 @@ struct PlayerScreen: View {
         let portraitDanmakuTop = topInset + 88
         let portraitDanmakuBandHeight: CGFloat = 96
 
+        let liveVideoOffsetY: CGFloat = isEpisodeTransitioning
+            ? CGFloat(transitionDirection) * size.height + swipeOffset
+            : swipeOffset
+
         return ZStack {
+            // Neighboring still and current video follow the finger in lockstep.
+            if !isEpisodeTransitioning && swipeOffset > 0 && player.currentIndex > 0 {
+                episodePreviewSurface(
+                    cgImage: player.previousEpisodePreview,
+                    episodeNumber: player.currentEpisodes[player.currentIndex - 1].number,
+                    size: size
+                )
+                .offset(y: -size.height + swipeOffset)
+                .allowsHitTesting(false)
+            }
+
+            if !isEpisodeTransitioning &&
+               swipeOffset < 0 &&
+               player.currentIndex + 1 < player.currentEpisodes.count {
+                episodePreviewSurface(
+                    cgImage: player.nextEpisodePreview,
+                    episodeNumber: player.currentEpisodes[player.currentIndex + 1].number,
+                    size: size
+                )
+                .offset(y: size.height + swipeOffset)
+                .allowsHitTesting(false)
+            }
+
+            // One stable representable: move its slot without rebuilding the
+            // AVPlayerLayer, PiP attachment or the synchronized danmaku player.
             PlayerLayerSurface(
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
-                onReadyForDisplay: { ready in isVideoFrameReady = ready },
+                onReadyForDisplay: { ready in
+                    if waitingForCommittedFrame {
+                        if ready,
+                           committedTargetEpisodeID == player.currentEpisode?.id,
+                           !player.isLoading {
+                            isVideoFrameReady = true
+                            clearCommittedIncomingFrameIfReady()
+                        }
+                    } else {
+                        isVideoFrameReady = ready
+                    }
+                },
                 onVideoRectChange: { rect in
                     guard rect.width > 1, rect.height > 1 else { return }
                     if abs(playerVideoRect.minX - rect.minX) > 1 ||
@@ -316,21 +369,46 @@ struct PlayerScreen: View {
                     }
                 }
             )
-                .frame(width: size.width, height: size.height)
-                .position(x: size.width / 2, y: size.height / 2)
-                .offset(y: swipeOffset)
+            .frame(width: size.width, height: size.height)
+            .position(x: size.width / 2, y: size.height / 2)
+            .offset(y: liveVideoOffsetY)
 
-            if playerVideoRect.width > 1, playerVideoRect.height > 1 {
+            // Incoming first-frame or poster cover moves in with the live layer.
+            if waitingForCommittedFrame, let targetNumber = incomingEpisodeNumber {
+                episodePreviewSurface(
+                    cgImage: incomingTransitionFrame,
+                    episodeNumber: targetNumber,
+                    size: size
+                )
+                .offset(y: liveVideoOffsetY)
+                .allowsHitTesting(false)
+                .zIndex(2)
+            }
+
+            // Keep a still of the old episode in its departing slot.
+            if isEpisodeTransitioning, let oldNumber = outgoingEpisodeNumber {
+                episodePreviewSurface(
+                    cgImage: outgoingTransitionFrame,
+                    episodeNumber: oldNumber,
+                    size: size
+                )
+                .offset(y: swipeOffset)
+                .allowsHitTesting(false)
+                .zIndex(3)
+            }
+
+            // Danmaku follows the current frame during a finger drag. It is
+            // hidden as soon as the transition commits, avoiding old comments
+            // being painted over the incoming episode.
+            if !isEpisodeTransitioning && !waitingForCommittedFrame &&
+               playerVideoRect.width > 1 && playerVideoRect.height > 1 {
                 if isLandscape {
-                    // Landscape: comments stay inside the upper part of the visible video image.
                     DanmakuOverlay(player: player)
                         .frame(width: playerVideoRect.width, height: playerVideoRect.height)
                         .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
                 } else if playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
-                    // Portrait: place comments immediately above the real video image.
-                    // If the source fills the screen vertically, do not paint comments over it.
                     DanmakuOverlay(player: player)
                         .frame(width: playerVideoRect.width, height: portraitDanmakuBandHeight)
                         .position(
@@ -341,7 +419,6 @@ struct PlayerScreen: View {
                         .allowsHitTesting(false)
                 }
             }
-
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(
@@ -359,7 +436,7 @@ struct PlayerScreen: View {
                 .onChange(of: isVideoTouchActive) { touching in
                     if !touching { cancelInterruptedVideoGesture() }
                 }
-                .allowsHitTesting(!dualLocked && !player.isLoading)
+                .allowsHitTesting(!dualLocked && !player.isLoading && !isEpisodeTransitioning)
 
             if let target = seekGestureTarget ?? (isScrubbing ? scrubPosition : nil) {
                 seekGesturePreview(target: target, start: seekGestureStart)
@@ -368,7 +445,8 @@ struct PlayerScreen: View {
                     .zIndex(3)
             }
 
-            if player.isLoading || (player.currentEpisode != nil && !isVideoFrameReady) {
+            if !isEpisodeTransitioning && !waitingForCommittedFrame &&
+               (player.isLoading || (player.currentEpisode != nil && !isVideoFrameReady)) {
                 Color.black
                     .frame(width: size.width, height: size.height)
                     .overlay {
@@ -383,6 +461,15 @@ struct PlayerScreen: View {
                     .zIndex(3)
             }
 
+            if waitingForCommittedFrame && !isEpisodeTransitioning && player.isLoading {
+                ProgressView()
+                    .tint(.white)
+                    .padding(11)
+                    .background(Color.black.opacity(0.45), in: Circle())
+                    .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(false)
+                    .zIndex(3)
+            }
             if gestureMode == .holding {
                 doubleSpeedHoldOverlay(
                     size: size,
@@ -1678,7 +1765,9 @@ struct PlayerScreen: View {
 
         switch gestureMode {
         case .vertical:
-            swipeOffset = dy
+            let atTopBoundary = dy > 0 && player.currentIndex == 0
+            let atBottomBoundary = dy < 0 && player.currentIndex + 1 >= player.currentEpisodes.count
+            swipeOffset = (atTopBoundary || atBottomBoundary) ? dy * 0.30 : dy
         case .brightness:
             let brightness = min(1, max(0, gestureStartBrightness + dx / max(1, size.width)))
             UIScreen.main.brightness = brightness
@@ -1742,13 +1831,28 @@ struct PlayerScreen: View {
             // Touch-down cancels the prior timer; restart it after every completed tap.
             scheduleAutoHide()
         case .vertical:
-            let threshold = max(size.height / 6, CGFloat(60))
-            if dy < -threshold || predictedY < -threshold {
-                moveEpisode(next: true, height: size.height)
-            } else if dy > threshold || predictedY > threshold {
-                moveEpisode(next: false, height: size.height)
+            let atFirstEpisode = player.currentIndex == 0
+            let atLastEpisode = player.currentIndex + 1 >= player.currentEpisodes.count
+            let hitTopBoundary = atFirstEpisode && (dy > 0 || predictedY > 0)
+            let hitBottomBoundary = atLastEpisode && (dy < 0 || predictedY < 0)
+            if hitTopBoundary || hitBottomBoundary {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    swipeOffset = 0
+                }
+                scheduleAutoHide()
+                break
+            }
+
+            let distanceThreshold = max(size.height * 0.22, CGFloat(72))
+            let flickThreshold = max(size.height * 0.35, CGFloat(140))
+            let goNext = dy < -distanceThreshold || (dy < -20 && predictedY < -flickThreshold)
+            let goPrevious = dy > distanceThreshold || (dy > 20 && predictedY > flickThreshold)
+            if goNext {
+                moveEpisode(next: true, height: size.height, predictedEndTranslation: predictedY)
+            } else if goPrevious {
+                moveEpisode(next: false, height: size.height, predictedEndTranslation: predictedY)
             } else {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                     swipeOffset = 0
                 }
                 scheduleAutoHide()
@@ -1783,63 +1887,180 @@ struct PlayerScreen: View {
         _ = dx
     }
 
-    private func moveEpisode(next: Bool, height: CGFloat) {
+    private func episodePreviewSurface(
+        cgImage: CGImage?,
+        episodeNumber: Int,
+        size: CGSize
+    ) -> some View {
+        ZStack {
+            Color.black
+            if let cgImage {
+                Image(uiImage: UIImage(cgImage: cgImage))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size.width, height: size.height)
+            } else {
+                if let coverURL = URL(string: player.currentSeriesCoverURL),
+                   !player.currentSeriesCoverURL.isEmpty {
+                    AsyncImage(url: coverURL) { phase in
+                        if let image = phase.image {
+                            image.resizable()
+                                .scaledToFill()
+                                .blur(radius: 16)
+                                .overlay(Color.black.opacity(0.58))
+                        } else {
+                            Color.black
+                        }
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                }
+
+                VStack(spacing: 8) {
+                    Text("第\(episodeNumber)集")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.92))
+                    Text(player.currentTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.64))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+
+    private func clearCommittedIncomingFrameIfReady() {
+        guard waitingForCommittedFrame,
+              let targetID = committedTargetEpisodeID,
+              player.currentEpisode?.id == targetID,
+              !player.isLoading else { return }
+
+        guard isVideoFrameReady || player.avPlayer.timeControlStatus == .playing else { return }
+        isVideoFrameReady = true
+        waitingForCommittedFrame = false
+        incomingTransitionFrame = nil
+        incomingEpisodeNumber = nil
+        committedTargetEpisodeID = nil
+    }
+
+    private func moveEpisode(
+        next: Bool,
+        height: CGFloat,
+        predictedEndTranslation: CGFloat
+    ) {
         guard !isEpisodeTransitioning else { return }
-        let targetIndex = next ? player.currentIndex + 1 : player.currentIndex - 1
+        let sourceIndex = player.currentIndex
+        let targetIndex = next ? sourceIndex + 1 : sourceIndex - 1
         guard player.currentEpisodes.indices.contains(targetIndex) else {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { swipeOffset = 0 }
-            flashMessage(next ? "已经是最后一集" : "已经是第一集")
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { swipeOffset = 0 }
+            scheduleAutoHide()
             return
         }
 
-        isEpisodeTransitioning = true
+        let targetEpisode = player.currentEpisodes[targetIndex]
         episodeTransitionGeneration += 1
         let transition = episodeTransitionGeneration
-        let oldEpisodeID = player.currentEpisode?.id
+        let outgoingSnapshot = player.captureCurrentVideoFrame() ?? player.currentEpisodePreview
+        let incomingPreview = next ? player.nextEpisodePreview : player.previousEpisodePreview
+        player.retainEpisodePreview(outgoingSnapshot, at: sourceIndex)
+
         hideChromeAfterEpisodeChange = true
         autoHideTask?.cancel()
-        withAnimation(.easeIn(duration: 0.11)) {
+
+        var stageTransaction = Transaction()
+        stageTransaction.disablesAnimations = true
+        withTransaction(stageTransaction) {
+            outgoingTransitionFrame = outgoingSnapshot
+            incomingTransitionFrame = incomingPreview
+            outgoingEpisodeNumber = player.currentEpisode?.number ?? targetEpisode.number
+            incomingEpisodeNumber = targetEpisode.number
+            committedTargetEpisodeID = targetEpisode.id
+            waitingForCommittedFrame = true
+            transitionDirection = next ? 1 : -1
+            isEpisodeTransitioning = true
+            isVideoFrameReady = false
+        }
+
+        // Start resolving/reusing the target item now, in parallel with its slide.
+        player.playEpisode(at: targetIndex)
+
+        let remainingRatio = max(
+            CGFloat(0),
+            min(CGFloat(1), (height - abs(swipeOffset)) / max(height, CGFloat(1)))
+        )
+        let momentum = min(
+            CGFloat(1),
+            abs(predictedEndTranslation - swipeOffset) / max(height, CGFloat(1))
+        )
+        let distanceDuration = 0.12 + Double(remainingRatio) * 0.10
+        let momentumDuration = 0.22 - Double(momentum) * 0.12
+        let slideDuration = max(0.10, min(0.22, min(distanceDuration, momentumDuration)))
+
+        withAnimation(.easeOut(duration: slideDuration)) {
             swipeOffset = next ? -height : height
         }
 
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 110_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(slideDuration * 1_000_000_000))
             guard transition == episodeTransitionGeneration else { return }
-            player.playEpisode(at: targetIndex)
 
-            let deadline = Date().addingTimeInterval(18)
-            var sawLoading = false
-            var didPositionIncomingEpisode = false
-            while Date() < deadline {
-                guard transition == episodeTransitionGeneration else { return }
-                if player.isLoading { sawLoading = true }
-
-                // The outgoing item has already left in the swipe direction.
-                // Stage the incoming item at the opposite edge before its first
-                // visible frame can enter, without animating across the screen.
-                if !didPositionIncomingEpisode, player.currentEpisode?.id != oldEpisodeID {
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        swipeOffset = next ? height : -height
-                    }
-                    didPositionIncomingEpisode = true
-                    sawLoading = true
-                }
-
-                if sawLoading && !player.isLoading &&
-                    player.currentEpisode?.id != oldEpisodeID && isVideoFrameReady { break }
-                if player.errorMessage != nil { break }
-                try? await Task.sleep(nanoseconds: 16_000_000)
+            var settleTransaction = Transaction()
+            settleTransaction.disablesAnimations = true
+            withTransaction(settleTransaction) {
+                isEpisodeTransitioning = false
+                transitionDirection = 0
+                swipeOffset = 0
+                outgoingTransitionFrame = nil
+                outgoingEpisodeNumber = nil
             }
 
-            guard transition == episodeTransitionGeneration else { return }
-            withAnimation(.easeOut(duration: 0.18)) { swipeOffset = 0 }
-            isEpisodeTransitioning = false
             controlsVisible = true
             if player.isPlaying {
                 hideChromeAfterEpisodeChange = false
                 scheduleAutoHide(after: 0.5)
+            }
+
+            // Require the exact target identity and load completion. KVO may not
+            // produce a fresh ready edge after same-layer replacement on iOS 15/16.
+            let loadDeadline = Date().addingTimeInterval(18)
+            while Date() < loadDeadline {
+                guard transition == episodeTransitionGeneration else { return }
+                if player.currentEpisode?.id == targetEpisode.id && !player.isLoading {
+                    let frameDeadline = Date().addingTimeInterval(0.6)
+                    while waitingForCommittedFrame && Date() < frameDeadline {
+                        clearCommittedIncomingFrameIfReady()
+                        if !waitingForCommittedFrame { break }
+                        try? await Task.sleep(nanoseconds: 16_000_000)
+                    }
+                    if waitingForCommittedFrame,
+                       player.currentEpisode?.id == targetEpisode.id,
+                       !player.isLoading {
+                        isVideoFrameReady = true
+                        waitingForCommittedFrame = false
+                        incomingTransitionFrame = nil
+                        incomingEpisodeNumber = nil
+                        committedTargetEpisodeID = nil
+                    }
+                    break
+                }
+                if player.errorMessage != nil {
+                    waitingForCommittedFrame = false
+                    incomingTransitionFrame = nil
+                    incomingEpisodeNumber = nil
+                    committedTargetEpisodeID = nil
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+
+            if waitingForCommittedFrame && transition == episodeTransitionGeneration {
+                waitingForCommittedFrame = false
+                incomingTransitionFrame = nil
+                incomingEpisodeNumber = nil
+                committedTargetEpisodeID = nil
             }
         }
     }

@@ -1,5 +1,8 @@
 import AVFoundation
 import Combine
+import CoreGraphics
+import CoreImage
+import CoreVideo
 import Foundation
 import Openhongguo
 
@@ -30,6 +33,10 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var currentSeriesCoverURL = ""
     @Published public private(set) var currentSeriesSubtitle = ""
     @Published public private(set) var currentIndex = 0
+    /// Decoded, low-resolution previews for the immediate episode window only.
+    @Published public private(set) var previousEpisodePreview: CGImage?
+    @Published public private(set) var currentEpisodePreview: CGImage?
+    @Published public private(set) var nextEpisodePreview: CGImage?
     @Published public private(set) var availableDefinitions: [String] = []
     @Published public private(set) var currentDefinition = ""
     @Published public private(set) var completionMessage: String?
@@ -82,6 +89,12 @@ public final class PlayerManager: ObservableObject {
     private var prefetchedResults: [Int: PlaybackResult] = [:]
     private var prefetchedStreamURLs: [Int: String] = [:]
     private var prefetchedAssets: [Int: AVURLAsset] = [:]
+    private var currentVideoOutput: AVPlayerItemVideoOutput?
+    private var prefetchedPreviews: [Int: CGImage] = [:]
+    private var previewGenerators: [Int: AVAssetImageGenerator] = [:]
+    private var warmedPreviewAssets: [Int: AVURLAsset] = [:]
+    private var previewExtractionAllowedGeneration: Int?
+    private static let previewCIContext = CIContext(options: [.useSoftwareRenderer: false])
     private var labConfig = PlaybackLabConfig.preset(.balanced)
     private var lastProgressWriteSecond: Double = -Double.infinity
 
@@ -174,6 +187,60 @@ public final class PlayerManager: ObservableObject {
         guard episodeList.indices.contains(index) else { return }
         let resume = currentEpisode?.id == episodeList[index].id ? position : 0
         Task { await loadEpisode(at: index, resumeAt: resume) }
+    }
+
+    /// Capture the currently displayed frame for the outgoing transition slot.
+    /// Reduce the pixel buffer before CGImage creation to cap transient memory.
+    public func captureCurrentVideoFrame() -> CGImage? {
+        guard let output = currentVideoOutput,
+              let item = avPlayer.currentItem else {
+            return currentEpisodePreview
+        }
+        let itemTime = avPlayer.currentTime()
+        guard itemTime.isValid, itemTime.seconds.isFinite,
+              let pixelBuffer = output.copyPixelBuffer(
+                forItemTime: itemTime,
+                itemTimeForDisplay: nil
+              ) else {
+            return currentEpisodePreview
+        }
+
+        var image = CIImage(cvPixelBuffer: pixelBuffer)
+        if let transform = item.asset.tracks(withMediaType: .video).first?.preferredTransform {
+            image = image.transformed(by: transform)
+        }
+        return Self.makePreviewImage(from: image) ?? currentEpisodePreview
+    }
+
+    /// Keep an outgoing snapshot when no decoded first-frame image exists yet.
+    public func retainEpisodePreview(_ image: CGImage?, at index: Int) {
+        guard let image, episodeList.indices.contains(index) else { return }
+        if prefetchedPreviews[index] == nil {
+            prefetchedPreviews[index] = image
+        }
+        pruneEpisodePreviews()
+    }
+
+    /// Pure window calculation used by preview pruning and regression tests.
+    static func episodePreviewWindowIndices(currentIndex: Int, episodeCount: Int) -> [Int] {
+        guard episodeCount > 0, currentIndex >= 0, currentIndex < episodeCount else { return [] }
+        return Array(max(0, currentIndex - 1)..<min(episodeCount, currentIndex + 2))
+    }
+
+    private static func makePreviewImage(from image: CIImage) -> CGImage? {
+        let extent = image.extent.standardized
+        guard extent.width.isFinite, extent.height.isFinite,
+              extent.width > 0, extent.height > 0 else { return nil }
+
+        let normalized = image.transformed(
+            by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
+        )
+        let scale = min(
+            CGFloat(1),
+            min(CGFloat(540) / extent.width, CGFloat(960) / extent.height)
+        )
+        let scaled = normalized.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return previewCIContext.createCGImage(scaled, from: scaled.extent.integral)
     }
 
     public func changeQuality(to definition: String) {
@@ -335,6 +402,10 @@ public final class PlayerManager: ObservableObject {
         activeLoader?.cancelPreload()
         danmakuTask?.cancel()
         releaseAllPrefetches(clearActive: true)
+        currentVideoOutput = nil
+        previousEpisodePreview = nil
+        currentEpisodePreview = nil
+        nextEpisodePreview = nil
         clearObservers()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
@@ -379,6 +450,7 @@ public final class PlayerManager: ObservableObject {
 
         generation += 1
         let requestGeneration = generation
+        cancelPreviewGenerationWork()
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
         avPlayer.pause()
@@ -462,6 +534,13 @@ public final class PlayerManager: ObservableObject {
                 item = AVPlayerItem(asset: asset)
             }
 
+            // The single AVPlayerItemVideoOutput follows the one live AVPlayerItem.
+            let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            item.add(videoOutput)
+            currentVideoOutput = videoOutput
+
             clearObservers()
 
             // Park the outgoing episode inside the sliding window instead of discarding it,
@@ -512,6 +591,7 @@ public final class PlayerManager: ObservableObject {
 
             currentIndex = index
             currentEpisode = episode
+            pruneEpisodePreviews()
             currentStreamIsHLS = stream.hls
             currentTitle = series.title
             currentDefinition = stream.definition.isEmpty ? "自动" : stream.definition
@@ -994,6 +1074,7 @@ public final class PlayerManager: ObservableObject {
                     switch activeResult {
                     case .success(let progress):
                         self.activeCacheProgress = progress
+                        self.warmAssetMetadata(for: self.currentIndex, loader: loader)
                         self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
                     case .failure(let error):
                         if !(error is CancellationError) {
@@ -1017,6 +1098,10 @@ public final class PlayerManager: ObservableObject {
                     ? "当前集 RAM 正文缓存已更新"
                     : "资源预热与正文预取均已关闭"
             }
+
+            // Start low-resolution preview decoding only after this run's media
+            // byte-prefetch work has completed, avoiding competition for bandwidth.
+            self.allowPreviewExtraction(for: requestGeneration)
         }
     }
 
@@ -1025,9 +1110,104 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func warmAssetMetadata(for index: Int, loader: StreamLoader) {
-        let asset = prefetchedAssets[index] ?? loader.makeAsset()
-        prefetchedAssets[index] = asset
-        asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"], completionHandler: nil)
+        guard episodeList.indices.contains(index) else { return }
+        let asset: AVURLAsset
+        if index == currentIndex {
+            asset = currentAsset ?? prefetchedAssets[index] ?? loader.makeAsset()
+        } else {
+            asset = prefetchedAssets[index] ?? loader.makeAsset()
+            prefetchedAssets[index] = asset
+        }
+        let requestGeneration = generation
+        asset.loadValuesAsynchronously(forKeys: ["playable", "tracks", "duration"]) { [weak self, weak asset] in
+            guard let asset else { return }
+            Task { @MainActor [weak self, weak asset] in
+                guard let self, let asset,
+                      requestGeneration == self.generation,
+                      self.episodeList.indices.contains(index),
+                      abs(index - self.currentIndex) <= 1 else { return }
+                self.warmedPreviewAssets[index] = asset
+                if self.previewExtractionAllowedGeneration == requestGeneration {
+                    self.extractFirstFramePreview(for: index, asset: asset, generation: requestGeneration)
+                }
+            }
+        }
+    }
+
+    private func allowPreviewExtraction(for requestGeneration: Int) {
+        guard requestGeneration == generation else { return }
+        previewExtractionAllowedGeneration = requestGeneration
+        let indices = Self.episodePreviewWindowIndices(
+            currentIndex: currentIndex,
+            episodeCount: episodeList.count
+        )
+        for index in indices {
+            if let asset = warmedPreviewAssets[index] {
+                extractFirstFramePreview(for: index, asset: asset, generation: requestGeneration)
+            }
+        }
+    }
+
+    private func extractFirstFramePreview(for index: Int, asset: AVURLAsset, generation requestGeneration: Int) {
+        guard requestGeneration == generation,
+              episodeList.indices.contains(index),
+              abs(index - currentIndex) <= 1,
+              prefetchedPreviews[index] == nil,
+              previewGenerators[index] == nil else { return }
+
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 540, height: 960)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.3, preferredTimescale: 600)
+        previewGenerators[index] = generator
+
+        generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: .zero)]) { [weak self] _, cgImage, _, result, _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.previewGenerators[index] === generator else { return }
+                self.previewGenerators.removeValue(forKey: index)
+                guard requestGeneration == self.generation,
+                      self.episodeList.indices.contains(index),
+                      abs(index - self.currentIndex) <= 1,
+                      result == .succeeded,
+                      let cgImage else { return }
+                self.prefetchedPreviews[index] = cgImage
+                self.syncNeighborPreviews()
+            }
+        }
+    }
+
+    private func cancelPreviewGenerationWork() {
+        for generator in previewGenerators.values { generator.cancelAllCGImageGeneration() }
+        previewGenerators.removeAll()
+        warmedPreviewAssets.removeAll()
+        previewExtractionAllowedGeneration = nil
+    }
+
+    private func pruneEpisodePreviews() {
+        let keep = Set(Self.episodePreviewWindowIndices(
+            currentIndex: currentIndex,
+            episodeCount: episodeList.count
+        ))
+        for index in Array(prefetchedPreviews.keys) where !keep.contains(index) {
+            prefetchedPreviews.removeValue(forKey: index)
+        }
+        for index in Array(previewGenerators.keys) where !keep.contains(index) {
+            previewGenerators.removeValue(forKey: index)?.cancelAllCGImageGeneration()
+        }
+        for index in Array(warmedPreviewAssets.keys) where !keep.contains(index) {
+            warmedPreviewAssets.removeValue(forKey: index)
+        }
+        syncNeighborPreviews()
+    }
+
+    private func syncNeighborPreviews() {
+        previousEpisodePreview = currentIndex > 0 ? prefetchedPreviews[currentIndex - 1] : nil
+        currentEpisodePreview = prefetchedPreviews[currentIndex]
+        nextEpisodePreview = currentIndex + 1 < episodeList.count
+            ? prefetchedPreviews[currentIndex + 1]
+            : nil
     }
 
     private func totalCachedBytes(excludingUpcomingNumber excludedNumber: Int? = nil) -> Int64 {
@@ -1092,6 +1272,7 @@ public final class PlayerManager: ObservableObject {
         prewarmEpisodes = prewarmEpisodes.filter { upcomingNumbers.contains($0) }.sorted()
         prewarmCacheProgress = prewarmCacheProgress.filter { upcomingNumbers.contains($0.key) }
 
+        pruneEpisodePreviews()
         refreshPrewarmedByteCount()
     }
 
@@ -1122,6 +1303,11 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func releaseAllPrefetches(clearActive: Bool) {
+        cancelPreviewGenerationWork()
+        let currentPreview = clearActive ? nil : prefetchedPreviews[currentIndex]
+        prefetchedPreviews.removeAll()
+        if let currentPreview { prefetchedPreviews[currentIndex] = currentPreview }
+        syncNeighborPreviews()
         for asset in prefetchedAssets.values { asset.cancelLoading() }
         prefetchedAssets.removeAll()
         for loader in prefetchLoaders.values { loader.invalidate() }

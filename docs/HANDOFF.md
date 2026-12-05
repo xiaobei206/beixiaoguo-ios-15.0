@@ -6,6 +6,15 @@
 - HLS still receives resource preparation only; HLS segment-body prefetch is not implemented and must not be reported as RAM body cache.
 - Playback diagnostics expose actual retained bytes and episode-window state. Validate Core tests, iOS 15 static checks, simulator build, device Archive, and physical iOS 15.6 / 16.1 playback before publishing a formal release.
 
+## Unreleased — coupled vertical episode paging
+
+- Vertical paging is gesture-coupled: the current live AVPlayerLayer follows the finger while the immediately previous/next full-screen slot moves in lockstep. An uncommitted drag springs back without changing the AVPlayer item or pausing playback.
+- A committed swipe snapshots the outgoing frame, stages the same single PlayerLayerSurface in the incoming slot, and calls playEpisode immediately in parallel with the remaining slide. The old 110 ms pre-transition sleep is removed.
+- First-frame previews are decoded only after the corresponding MP4 byte/resource prefetch finishes; at most currentIndex - 1, currentIndex and currentIndex + 1 are retained at 540 × 960 maximum. HLS or unavailable previews use a darkened series-cover / episode-number fallback.
+- AVPlayerItemVideoOutput snapshots are reduced before CGImage creation and fall back to the cached preview. PiP, AirPlay and danmaku retain the existing single AVPlayer; danmaku is hidden during the committed transition.
+- Incoming-cover release is gated by exact target episode ID and isLoading=false. Because AVPlayerLayer.isReadyForDisplay may not produce a fresh KVO edge after same-layer item replacement on iOS 15/16, playing state plus a 600 ms ready-item fallback prevents a permanently stuck cover.
+- Static guards and Core tests cover the three-episode preview window, gesture-coupled transition, boundary resistance and incoming-cover lifecycle. Physical iOS 15.6 / 16.1 verification remains required before a formal release.
+
 ## Current release — v1.0.36 / Build 36
 
 - Current release/build identity: v1.0.36 / Build 36; minimum iOS 15.0.

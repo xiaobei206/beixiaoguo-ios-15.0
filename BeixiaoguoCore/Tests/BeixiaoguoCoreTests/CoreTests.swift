@@ -88,6 +88,33 @@ final class PlaybackLabConfigTests: XCTestCase {
     }
 }
 
+final class PlayerManagerPreviewWindowTests: XCTestCase {
+    func testPreviewWindowContainsOnlyImmediateNeighbors() async {
+        await MainActor.run {
+            XCTAssertEqual(
+                PlayerManager.episodePreviewWindowIndices(currentIndex: 0, episodeCount: 5),
+                [0, 1]
+            )
+            XCTAssertEqual(
+                PlayerManager.episodePreviewWindowIndices(currentIndex: 2, episodeCount: 5),
+                [1, 2, 3]
+            )
+            XCTAssertEqual(
+                PlayerManager.episodePreviewWindowIndices(currentIndex: 4, episodeCount: 5),
+                [3, 4]
+            )
+            XCTAssertEqual(
+                PlayerManager.episodePreviewWindowIndices(currentIndex: -1, episodeCount: 5),
+                []
+            )
+            XCTAssertEqual(
+                PlayerManager.episodePreviewWindowIndices(currentIndex: 0, episodeCount: 0),
+                []
+            )
+        }
+    }
+}
+
 final class AnonymousSDKSmokeTests: XCTestCase {
     func testAnonymousDiscoveryAgainstRealServiceWhenEnabled() async throws {
         guard ProcessInfo.processInfo.environment["OPENHONGGUO_ONLINE_TESTS"] == "1" else {
