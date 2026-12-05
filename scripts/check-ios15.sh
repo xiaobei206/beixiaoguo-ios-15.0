@@ -3,6 +3,20 @@ set -eu
 cd "$(dirname "$0")/.."
 
 grep -q 'iOS: "15.0"' project.yml || { echo "project.yml must target iOS 15.0"; exit 1; }
+
+# Keep the packaged bundle identity aligned with the release tag before expensive builds.
+RELEASE_VERSION="$(tr -d '[:space:]' < .release-version)"
+MARKETING_VERSION="$(sed -n 's/^[[:space:]]*MARKETING_VERSION: "\([^"]*\)"/\1/p' project.yml | head -n 1)"
+BUILD_VERSION="$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION: "\([^"]*\)"/\1/p' project.yml | head -n 1)"
+EXPECTED_BUILD_VERSION="${RELEASE_VERSION##*.}"
+[ "$MARKETING_VERSION" = "$RELEASE_VERSION" ] || {
+  echo "project.yml MARKETING_VERSION ($MARKETING_VERSION) must match .release-version ($RELEASE_VERSION)."
+  exit 1
+}
+[ "$BUILD_VERSION" = "$EXPECTED_BUILD_VERSION" ] || {
+  echo "project.yml CURRENT_PROJECT_VERSION ($BUILD_VERSION) must match release build number ($EXPECTED_BUILD_VERSION)."
+  exit 1
+}
 grep -q 'IPHONEOS_DEPLOYMENT_TARGET: "15.0"' project.yml || { echo "missing explicit iOS 15.0 deployment target"; exit 1; }
 grep -q '.iOS(.v15)' BeixiaoguoCore/Package.swift || { echo "Core package must support iOS 15"; exit 1; }
 grep -q 'exact: "1.0.7"' BeixiaoguoCore/Package.swift || { echo "SDK must be pinned to exact 1.0.7"; exit 1; }

@@ -1,3 +1,9 @@
+## Build identity correction — v1.0.40 / Build 40
+
+- 2026-12-06 review of Actions Run #199: iOS 15 static checks, Core tests, anonymous SDK smoke test, simulator Release build and device Archive all passed. IPA packaging failed because `.release-version` was `1.0.40` while `project.yml` still embedded marketing/build versions `1.0.39` / `39`; the packaging step therefore produced a v1.0.39 IPA and could not find the expected v1.0.40 asset.
+- `project.yml` is now aligned to `1.0.40` / `40`. The iOS 15 static gate also checks release/marketing/build identity before the expensive build steps.
+- The corrected CI run and formal Release publication remain pending until the new push workflow completes. No physical iOS 15.6 / 16.1 playback acceptance is implied.
+
 ## Current release candidate — v1.0.40 / Build 40
 
 - Purpose: gather 3× playback-stutter evidence on iOS 15.6 without changing default playback behavior.
