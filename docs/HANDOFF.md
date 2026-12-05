@@ -4,6 +4,17 @@
 - `project.yml` is now aligned to `1.0.40` / `40`. The iOS 15 static gate also checks release/marketing/build identity before the expensive build steps.
 - The corrected CI run and formal Release publication remain pending until the new push workflow completes. No physical iOS 15.6 / 16.1 playback acceptance is implied.
 
+## Current release candidate — v1.0.41 / Build 41
+
+- Scope: add passive iOS 15+ high-rate playback telemetry in response to the 2026-12-05 iOS 15.6 / Build 40 field report. Do not change decode, buffering, audio pitch, startup, Range loading, or rendering defaults.
+- At selected rates >=2×, a one-second wall-clock DispatchSourceTimer samples the active AVPlayer item independently of periodic media-time callbacks. This intentionally continues while AVPlayer is waiting/buffering.
+- Each `PLAYBACK_SAMPLE path=high_rate` records selected target rate, actual AVPlayer.rate, media-time advancement per wall second, timeControlStatus, waiting reason, contiguous buffer-ahead, playback-likely-to-keep-up / empty / full flags, optional accessLog dropped-frame / stall / observed-bitrate values, and audioTimePitchAlgorithm.
+- `PLAYBACK_RATE_CHANGE_RESULT` records the actual rate and timeControlStatus immediately after applying a menu rate.
+- Field evidence so far: video was HEVC 1080p/30fps, estimated 1.18Mbps; readyToPlay initially reported empty buffer and not-likely-to-keep-up. Rate changes 1→2→3 were logged, but no actual post-change rate or time-progress samples existed. The final copied snapshot had no current item, so actualRate=0 is not a playback-time measurement.
+- Range telemetry showed overlapping ~25MB AVFoundation requested ranges. requestedBytes is the sum of requested intervals, not network bytes. StreamLoader currently creates an independent CDN task per outstanding range; overlap is a performance hypothesis, not yet a proven cause.
+- Do not add an AVPlayerItemVideoOutput for diagnostics. Keep iOS 15 temporary NV12 and iOS 16+ BGRA behavior unchanged.
+- Run #200 validated the v1.0.40 bundle-version correction and formal Release publication. CI for v1.0.41 must pass static guards, Core tests, SDK smoke test, simulator Release build, device Archive, IPA packaging, and artifact upload. Physical-device playback acceptance remains distinct from CI.
+
 ## Current release candidate — v1.0.40 / Build 40
 
 - Purpose: gather 3× playback-stutter evidence on iOS 15.6 without changing default playback behavior.

@@ -204,6 +204,13 @@ public final class PlayerManager: ObservableObject {
     private weak var audioPitchExperimentItem: AVPlayerItem?
     private var audioPitchBaselineAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
 
+    // A wall-clock sampler is independent of AVPlayer's media-time observer, so it
+    // continues to capture buffering/waiting while high-rate playback is stalled.
+    private var highRateDiagnosticTimer: DispatchSourceTimer?
+    private weak var highRateSampleItem: AVPlayerItem?
+    private var highRateSampleWallTime: TimeInterval?
+    private var highRateSampleMediaTime: Double?
+
     init(client: OpenhongguoClient?) {
         self.client = client
         effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
@@ -403,6 +410,11 @@ public final class PlayerManager: ObservableObject {
         holdStartedFromLock = false
         doubleSpeedState = .off
         applyEffectiveSpeed(rate)
+        recordPlaybackTelemetry(
+            "PLAYBACK_RATE_CHANGE_RESULT targetSpeed=\(rate) actualRate=\(avPlayer.rate) " +
+            "timeControlStatus=\(String(describing: avPlayer.timeControlStatus)) " +
+            "waitingReason=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")"
+        )
     }
 
     /// Start temporary 2x and remember whether this hold started from a lock.
@@ -445,6 +457,11 @@ public final class PlayerManager: ObservableObject {
 
     private func applyEffectiveSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
+        if abs(speed - rate) > 0.001 {
+            highRateSampleItem = nil
+            highRateSampleWallTime = nil
+            highRateSampleMediaTime = nil
+        }
         speed = rate
 #if os(iOS)
         if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
@@ -455,6 +472,88 @@ public final class PlayerManager: ObservableObject {
             avPlayer.rate = rate
         }
         updatePreviewExtractionForSpeed()
+        updateHighRateDiagnosticTimer(for: rate)
+    }
+
+    private func updateHighRateDiagnosticTimer(for rate: Float) {
+        guard rate >= 2.0 else {
+            stopHighRateDiagnosticTimer()
+            return
+        }
+        guard highRateDiagnosticTimer == nil else { return }
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1, repeating: .seconds(1), leeway: .milliseconds(150))
+        timer.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.recordHighRatePlaybackSample()
+            }
+        }
+        highRateDiagnosticTimer = timer
+        timer.resume()
+    }
+
+    private func stopHighRateDiagnosticTimer() {
+        highRateDiagnosticTimer?.setEventHandler {}
+        highRateDiagnosticTimer?.cancel()
+        highRateDiagnosticTimer = nil
+        highRateSampleItem = nil
+        highRateSampleWallTime = nil
+        highRateSampleMediaTime = nil
+    }
+
+    private func recordHighRatePlaybackSample() {
+        guard speed >= 2.0, let item = avPlayer.currentItem else { return }
+        let wallTime = ProcessInfo.processInfo.systemUptime
+        let currentTime = avPlayer.currentTime().seconds
+        let mediaTime = currentTime.isFinite ? currentTime : position
+
+        if highRateSampleItem !== item {
+            highRateSampleItem = item
+            highRateSampleWallTime = nil
+            highRateSampleMediaTime = nil
+        }
+
+        var wallDeltaText = "FIRST"
+        var mediaDeltaText = "FIRST"
+        var observedRateText = "UNKNOWN(first-sample)"
+        if let previousWall = highRateSampleWallTime,
+           let previousMedia = highRateSampleMediaTime,
+           wallTime > previousWall {
+            let wallDelta = wallTime - previousWall
+            let mediaDelta = mediaTime - previousMedia
+            wallDeltaText = String(format: "%.2f", wallDelta)
+            mediaDeltaText = String(format: "%.2f", mediaDelta)
+            if mediaDelta >= -0.25 {
+                observedRateText = String(format: "%.2fx", mediaDelta / wallDelta)
+            } else {
+                observedRateText = "RESET(seek-or-item-time-jump)"
+            }
+        }
+        highRateSampleWallTime = wallTime
+        highRateSampleMediaTime = mediaTime
+
+        let ready = item.status == .readyToPlay
+        let likelyToKeepUp = ready ? String(item.isPlaybackLikelyToKeepUp) : "UNKNOWN(not-ready)"
+        let bufferEmpty = ready ? String(item.isPlaybackBufferEmpty) : "UNKNOWN(not-ready)"
+        let bufferFull = ready ? String(item.isPlaybackBufferFull) : "UNKNOWN(not-ready)"
+        let bufferAhead = currentBufferAheadSeconds.map { String(format: "%.2f", $0) } ?? "UNKNOWN"
+        let access = item.accessLog()?.events.last
+        let droppedFrames = access.map { String($0.numberOfDroppedVideoFrames) } ?? "UNKNOWN"
+        let stalls = access.map { String($0.numberOfStalls) } ?? "UNKNOWN"
+        let observedBitrate = access.map { String(Int($0.observedBitrate)) } ?? "UNKNOWN"
+
+        recordPlaybackTelemetry(
+            "PLAYBACK_SAMPLE path=high_rate position=\(String(format: "%.2f", mediaTime)) " +
+            "targetRate=\(speed) actualRate=\(avPlayer.rate) observedMediaRate=\(observedRateText) " +
+            "wallDelta=\(wallDeltaText) mediaDelta=\(mediaDeltaText) " +
+            "timeControlStatus=\(String(describing: avPlayer.timeControlStatus)) " +
+            "waitingReason=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil") " +
+            "bufferAhead=\(bufferAhead) likelyToKeepUp=\(likelyToKeepUp) " +
+            "bufferEmpty=\(bufferEmpty) bufferFull=\(bufferFull) " +
+            "droppedVideoFrames=\(droppedFrames) stalls=\(stalls) observedBitrate=\(observedBitrate) " +
+            "audioTimePitchAlgorithm=\(item.audioTimePitchAlgorithm)"
+        )
     }
 
     public func chooseDanmaku(_ enabled: Bool) {
@@ -544,6 +643,7 @@ public final class PlayerManager: ObservableObject {
         currentEpisodePreview = nil
         nextEpisodePreview = nil
         clearObservers()
+        stopHighRateDiagnosticTimer()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
         // The permanent iOS 16+ output belonged to the detached item; release our reference.

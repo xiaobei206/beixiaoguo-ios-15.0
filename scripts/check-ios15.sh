@@ -662,6 +662,11 @@ assert "avPlayer.playImmediately(atRate: speed)" in resume, "Default iOS 15 star
 assert 'path == "resume_new_item" && startupExperimentMode == .standardRate' in resume, "Startup experiment must be opt-in and new-item-only."
 assert "avPlayer.rate = speed" in resume, "Missing opt-in standard-rate experiment."
 assert "audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault" in manager, "Audio experiment must default to system behaviour."
+
+assert "PLAYBACK_SAMPLE path=high_rate" in manager, "Missing wall-clock high-rate playback sampling."
+assert "DispatchSource.makeTimerSource(queue: .main)" in manager, "High-rate sampling must use a wall-clock timer, not only media-time callbacks."
+assert "observedMediaRate=" in manager and "bufferAhead=" in manager, "High-rate sampling must expose media-time progress and buffer depth."
+assert "PLAYBACK_RATE_CHANGE_RESULT" in manager, "Playback rate changes must record actual AVPlayer state after application."
 print("OS-specific high-rate playback and diagnostic regression checks passed.")
 PY
 
