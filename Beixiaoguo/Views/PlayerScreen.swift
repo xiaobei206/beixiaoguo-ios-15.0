@@ -1352,6 +1352,12 @@ struct PlayerScreen: View {
                             isOn: $diagnosticsVisible
                         )
 
+                        menuRow("复制诊断信息", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = player.completePlaybackDiagnosticReport
+                            showMoreMenu = false
+                            flashMessage("播放诊断信息已复制")
+                        }
+
                         menuToggleRow(
                             "弹幕",
                             systemImage: "captions.bubble",
@@ -1633,6 +1639,8 @@ struct PlayerScreen: View {
             Text("播放诊断信息")
                 .font(.system(size: 11, weight: .bold))
             Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.avPlayer.rate))")
+            Text("当前引擎：\(player.playbackEngineDiagnostic)")
+            Text("自研解码/渲染指标：尚未激活；未知值不按 0 处理")
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
             Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.avPlayer.rate)))×")

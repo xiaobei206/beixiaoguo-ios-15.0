@@ -86,7 +86,7 @@ final class PlaybackSchedulingTests: XCTestCase {
 
     func testAutomaticRoutingUsesCustomCoreOnlyForEligibleProgressiveMP4() {
         XCTAssertEqual(
-            PlaybackEngineRouter.route(contentType: .progressiveMP4),
+            PlaybackEngineRouter.route(contentType: .progressiveMP4, customEngineEligible: true),
             PlaybackEngineRouteDecision(engine: .beixiaoguoPlaybackCore)
         )
         XCTAssertEqual(
@@ -100,6 +100,13 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(
             PlaybackEngineRouter.route(contentType: .unsupported),
             PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .unsupportedContainer)
+        )
+    }
+
+    func testAutomaticPolicyDefaultsToAVPlayerUntilCustomEngineIsReady() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(contentType: .progressiveMP4),
+            PlaybackEngineRouteDecision(engine: .avPlayer, fallbackReason: .customEngineUnavailable)
         )
     }
 

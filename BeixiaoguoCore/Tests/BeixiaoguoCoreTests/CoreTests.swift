@@ -478,4 +478,16 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
             XCTFail("Expected non-zero chunk to reject HTTP 200 whole-file fallback")
         }
     }
+
+    func testPlaybackLabEnginePolicyRoundTripsAndLegacySettingsDefaultToAutomatic() throws {
+        let configured = PlaybackLabConfig(enginePolicy: .avPlayerOnly)
+        let data = try JSONEncoder().encode(configured)
+        let restored = try JSONDecoder().decode(PlaybackLabConfig.self, from: data)
+        XCTAssertEqual(restored.enginePolicy, .avPlayerOnly)
+
+        let legacy = Data(#"{"profile":"balanced"}"#.utf8)
+        let migrated = try JSONDecoder().decode(PlaybackLabConfig.self, from: legacy)
+        XCTAssertEqual(migrated.enginePolicy, .automatic)
+    }
+
 }

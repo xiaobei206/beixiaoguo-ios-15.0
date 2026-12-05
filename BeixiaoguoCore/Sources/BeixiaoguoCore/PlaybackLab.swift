@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+@_exported import BeixiaoguoPlaybackCore
 
 public enum PlaybackLabPreset: String, Codable, CaseIterable, Identifiable {
     case balanced

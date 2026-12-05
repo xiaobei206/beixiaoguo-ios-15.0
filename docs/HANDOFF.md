@@ -1,3 +1,12 @@
+## Playback Core implementation update — 2026-12-05
+
+- Follow-up implementation now persists `PlaybackEnginePolicy` inside `PlaybackLabConfig` (legacy settings migrate to `automatic`) and surfaces `自动（MP4 优先自研核）` / `仅使用 AVPlayer` in Playback Lab.
+- The More menu now copies a full playback diagnostic report. The live overlay/report exposes the actual route decision and fallback reason; codec, VT hardware, custom decode FPS, true displayed FPS and A/V sync are explicitly UNKNOWN until a real custom engine is active. Do not substitute zero or AVPlayer access-log values for self-engine metrics.
+- Safety rule: `PlaybackEngineRouter` defaults `customEngineEligible=false`; PlayerManager currently passes false, so automatic MP4 remains on AVPlayer until CustomMP4Engine is implemented and activated. HLS/AirPlay/unsupported media retain AVPlayer paths.
+- Core package links the standalone Playback Core product; Codable round-trip and legacy migration are covered by Core tests. Static CI now guards the target, persistent setting, diagnostic copy, and safe fallback.
+- Initial foundation commit `6f8d9546b6126d63978733dec50e9d4ef8659e71` Actions Run #205: iOS 15 static check, SDK resolution/checksum, deterministic Core tests (including new Playback Core tests) and live anonymous SDK smoke test passed; simulator Release build was still running at the time of this update. Archive/IPA/package/Release are not yet claimed complete.
+- No new app version or Release was created in this follow-up because the self-owned decode/audio/render/PiP engine is not complete.
+
 ## Product authorization override — 2026-12-05
 
 - The product manager explicitly authorized continuous M0–M7 implementation on `main`, waiving the prior human stop gates A/B/C and all between-stage manual confirmation pauses. This is the controlling execution instruction and supersedes earlier procedural blockers below.

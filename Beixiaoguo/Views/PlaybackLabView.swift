@@ -43,6 +43,17 @@ struct PlaybackLabView: View {
 
                 VStack(alignment: .leading, spacing: 15) {
                     Text("Geek 参数").font(.headline).foregroundColor(gold)
+                    Picker("播放引擎策略", selection: Binding(
+                        get: { draft.enginePolicy },
+                        set: { draft.enginePolicy = $0; draft.profile = .custom }
+                    )) {
+                        Text("自动（MP4 优先自研核）").tag(PlaybackEnginePolicy.automatic)
+                        Text("仅使用 AVPlayer").tag(PlaybackEnginePolicy.avPlayerOnly)
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
+                    .tint(gold)
+                    Text("自动模式会对受支持的 progressive MP4 优先选择自研核心；HLS、AirPlay 和异常媒体回退 AVPlayer。当前自研解码链尚未激活，正式播放仍安全使用 AVPlayer；选择会持久保存，核心完成接入后生效。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     Toggle("自动准备后续剧集资源", isOn: Binding(
                         get: { draft.prewarmEnabled },
                         set: { draft.prewarmEnabled = $0; draft.profile = .custom }
@@ -81,6 +92,7 @@ struct PlaybackLabView: View {
                 VStack(alignment: .leading, spacing: 11) {
                     Text("实时运行状态").font(.headline).foregroundColor(gold)
                     statusRow("当前方案", activeConfig.profile.title)
+                    statusRow("播放引擎策略", activeConfig.enginePolicy == .automatic ? "自动（MP4 自研优先策略）" : "仅使用 AVPlayer")
                     statusRow("参数应用状态", hasUnappliedChanges ? "有修改尚未应用" : "已应用")
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
                     statusRow("RAM 缓存预算", "\(activeConfig.ramLimitMiB) MiB")

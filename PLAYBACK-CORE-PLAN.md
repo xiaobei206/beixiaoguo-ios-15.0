@@ -13,7 +13,8 @@
 ## 当前状态
 
 - 当前正式 App 仍由现有 AVPlayer 播放；未有证据表明自研解码链已经接管播放。
-- 独立 SwiftPM product/target `BeixiaoguoPlaybackCore` 已建立第一批纯调度/路由基础：PTS 有界稳定重排缓冲、60Hz 显示机会选择、双引擎选择规则；自动化测试已加入，当前提交 CI 结果须以 Actions 实际状态为准。
+- 独立 SwiftPM product/target `BeixiaoguoPlaybackCore` 已建立第一批纯调度/路由基础：PTS 有界稳定重排缓冲、60Hz 显示机会选择、双引擎选择规则；初始 M0 提交的模块测试、原 Core 测试与真实匿名 SDK smoke test 已在 Actions Run #205 通过，模拟器构建尚在进行（以最新 Actions 为准）。
+- 播放实验室已加入持久化“自动（MP4 自研优先策略）/仅使用 AVPlayer”偏好；播放器诊断现可复制完整报告并显示实际路由原因。因自研解码引擎尚未注册，自动 MP4 目前仍明确回退 AVPlayer，未知的硬解/FPS/同步数值保持 UNKNOWN。
 - VideoToolbox、AVAssetReader/ISO-BMFF、Sample Buffer 音频时钟、Sample Buffer PiP、StreamLoader RAM-only 接入、MediaClock 弹幕改造、播放器/实验室完整 UI 接入尚未完成。
 - 不引入 libmpv 或其他重型第三方播放内核；不推倒重写主 App。
 - progressive MP4 为自研核心目标；HLS、AirPlay 视频直投、异常封装/解码失败必须保留 AVPlayer 兜底。
@@ -35,6 +36,6 @@
 
 ## 每轮启动
 
-读取本文件、`docs/HANDOFF.md`、`docs/PLAYBACK-CORE-ARCHITECTURE.md)，检查 main、最近提交、正式 Release、Actions 运行和 jobs；从实际仓库状态继续。直接在 main 原子提交；失败时调查修复并重新触发 CI。
+读取本文件、`docs/HANDOFF.md`、`docs/PLAYBACK-CORE-ARCHITECTURE.md`，检查 main、最近提交、正式 Release、Actions 运行和 jobs；从实际仓库状态继续。直接在 main 原子提交；失败时调查修复并重新触发 CI。
 
-**当前工作状态：M0 的确定性调度/路由基础已提交；继续实施真正的解封装、硬解、音频/渲染/PiP 与主 App 集成，不得把该基础模块描述为完整播放引擎。**
+**当前工作状态：M0 的确定性调度/路由基础与持久化引擎 A/B 偏好、诊断复制入口已提交；继续实施真正的解封装、硬解、音频/渲染/PiP 与主 App 集成。当前仍未形成可接管播放的 CustomMP4Engine，不得将基础模块描述为完整播放引擎。**

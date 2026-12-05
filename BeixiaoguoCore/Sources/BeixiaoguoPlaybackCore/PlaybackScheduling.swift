@@ -141,7 +141,7 @@ public struct PlaybackDisplayScheduler {
 /// The automatic strategy is intentionally limited to progressive MP4.
 /// HLS, AirPlay video routing, unsupported containers and any custom-engine
 /// initialization failure remain on AVPlayer.
-public enum PlaybackEnginePolicy: String, Codable, CaseIterable {
+public enum PlaybackEnginePolicy: String, Codable, CaseIterable, Hashable {
     case automatic
     case avPlayerOnly
 }
@@ -183,7 +183,7 @@ public enum PlaybackEngineRouter {
     public static func route(
         contentType: PlaybackContentType,
         policy: PlaybackEnginePolicy = .automatic,
-        customEngineEligible: Bool = true,
+        customEngineEligible: Bool = false,
         failureReason: PlaybackFallbackReason? = nil
     ) -> PlaybackEngineRouteDecision {
         guard policy == .automatic else {

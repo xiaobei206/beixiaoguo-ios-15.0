@@ -511,6 +511,48 @@ assert 'isCheckingForUpdates ? "正在检测更新…" : "检测更新"' in pane
 assert 'isCheckingForUpdates ? "正在检查更新…" : "检查更新"' not in panel
 PY
 
+# Playback Core foundation and the user's persistent engine A/B preference.
+grep -Fq '.library(name: "BeixiaoguoPlaybackCore", targets: ["BeixiaoguoPlaybackCore"])' BeixiaoguoCore/Package.swift || {
+  echo "The independent BeixiaoguoPlaybackCore product must remain available."
+  exit 1
+}
+grep -Fq '.target(name: "BeixiaoguoPlaybackCore")' BeixiaoguoCore/Package.swift || {
+  echo "The independent BeixiaoguoPlaybackCore target is missing."
+  exit 1
+}
+grep -Fq '"BeixiaoguoPlaybackCore",' BeixiaoguoCore/Package.swift || {
+  echo "BeixiaoguoCore must link the Playback Core module."
+  exit 1
+}
+grep -Fq 'PlaybackPTSReorderBuffer' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackScheduling.swift || {
+  echo "Missing bounded PTS reorder buffer."
+  exit 1
+}
+grep -Fq 'PlaybackDisplayScheduler' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackScheduling.swift || {
+  echo "Missing post-decode display scheduler."
+  exit 1
+}
+grep -Fq 'enginePolicy' BeixiaoguoCore/Sources/BeixiaoguoCore/PlaybackLab.swift || {
+  echo "Playback Lab engine policy must be persisted in Codable settings."
+  exit 1
+}
+grep -Fq 'testPlaybackLabEnginePolicyRoundTripsAndLegacySettingsDefaultToAutomatic' BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift || {
+  echo "Missing Playback Lab policy migration and persistence test."
+  exit 1
+}
+grep -Fq 'Text("仅使用 AVPlayer")' Beixiaoguo/Views/PlaybackLabView.swift || {
+  echo "Playback Lab must expose the AVPlayer-only A/B strategy."
+  exit 1
+}
+grep -Fq 'player.completePlaybackDiagnosticReport' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Player More menu must provide a complete copyable diagnostic report."
+  exit 1
+}
+grep -Fq 'customEngineEligible: false' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Until the CustomMP4Engine is actually registered, routing must safely fall back to AVPlayer."
+  exit 1
+}
+
 echo "Static iOS 15.0 compatibility and UI regression checks passed."
 
 

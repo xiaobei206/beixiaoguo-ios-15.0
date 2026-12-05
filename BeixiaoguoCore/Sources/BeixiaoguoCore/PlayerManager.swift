@@ -5,6 +5,7 @@ import CoreImage
 import CoreVideo
 import Foundation
 import Openhongguo
+import BeixiaoguoPlaybackCore
 
 public enum PlayerDoubleSpeedState: Equatable {
     case off
@@ -97,6 +98,33 @@ public final class PlayerManager: ObservableObject {
     public var onDiagnostic: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }
 
+    /// Active engine and fallback state are reported from the route decision.
+    /// Until a real CustomMP4Engine is registered, automatic MP4 safely stays on AVPlayer.
+    public var playbackEngineDiagnostic: String {
+        let contentType: PlaybackContentType
+        if currentStreamIsHLS == true {
+            contentType = .hls
+        } else if currentStreamIsHLS == false {
+            contentType = .progressiveMP4
+        } else {
+            contentType = .unsupported
+        }
+        let decision = PlaybackEngineRouter.route(
+            contentType: contentType,
+            policy: labConfig.enginePolicy,
+            customEngineEligible: false
+        )
+        let active = decision.engine == .beixiaoguoPlaybackCore
+            ? "BeixiaoguoPlaybackCore"
+            : "AVPlayer"
+        let fallback = decision.fallbackReason?.rawValue ?? "none"
+        return "policy=\(labConfig.enginePolicy.rawValue), active=\(active), fallbackReason=\(fallback)"
+    }
+
+    public var completePlaybackDiagnosticReport: String {
+        (playbackDiagnosticSnapshot() + [playbackTelemetryReport]).joined(separator: "\n")
+    }
+
     public var currentBufferAheadSeconds: Double? {
         guard let item = avPlayer.currentItem else { return nil }
         let seconds = avPlayer.currentTime().seconds
@@ -149,6 +177,10 @@ public final class PlayerManager: ObservableObject {
         let stream = currentStreamIsHLS.map { $0 ? "HLS" : "Range/MP4" } ?? "UNKNOWN"
         var snapshot = [
             "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(item.map { String(describing: $0.status) } ?? "no-item")",
+            "playbackEngine=\(playbackEngineDiagnostic)",
+            "customCodec=UNKNOWN(not-active), resolution=UNKNOWN(not-active), sourceFPS=UNKNOWN(not-active), VT_hardwareDecode=UNKNOWN(not-active)",
+            "customDecodeFPS=UNKNOWN(not-active), actualDisplayFPS=UNKNOWN(not-measured), droppedDecodedDisplayFrames=UNKNOWN(not-active), AV_sync_offset_ms=UNKNOWN(not-active)",
+            "mediaBodyDiskWrites=0(intentional RAM-only policy; verify via device instrumentation)",
             "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, actualRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
             "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
             "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",
