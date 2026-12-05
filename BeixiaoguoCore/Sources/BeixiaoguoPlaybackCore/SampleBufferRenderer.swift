@@ -38,8 +38,8 @@ public final class SampleBufferPlaybackClock {
         audioRenderer.enqueue(sampleBuffer)
     }
 
-    public func flushAudio(from time: CMTime) {
-        audioRenderer.flush(fromSourceTime: time)
+    public func flushAudio(from time: CMTime) async {
+        await audioRenderer.flush(fromSourceTime: time)
     }
 }
 

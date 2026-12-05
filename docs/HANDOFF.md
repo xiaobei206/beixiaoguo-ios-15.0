@@ -1,3 +1,6 @@
+## CI compile correction — 2026-12-05
+
+- Run #207 (commit `ee952c58063c627719719437d03edff516e3e2aa`) reached the deterministic Swift test build and failed on one concurrency annotation: `AVSampleBufferAudioRenderer.flush(fromSourceTime:)` is async. `SampleBufferPlaybackClock.flushAudio(from:)` now exposes async and awaits the framework operation. No test/build pass is claimed for Run #207.
 ## Sample Buffer PiP delegate adapter — 2026-12-05
 
 - Added `SampleBufferPiPSession` / `SampleBufferPiPDelegate` using `AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer:playbackDelegate:)` and all required Sample Buffer delegate callbacks: setPlaying, playable time range, paused state, render-size change and skip-by-interval completion. The session strongly retains its delegate because ContentSource keeps the playback delegate weakly.
