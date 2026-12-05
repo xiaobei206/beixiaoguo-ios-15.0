@@ -611,7 +611,7 @@ grep -Fq 'AVPictureInPictureSampleBufferPlaybackDelegate' BeixiaoguoCore/Sources
   echo "Missing the complete system Sample Buffer PiP delegate."
   exit 1
 }
-grep -Fq 'pictureInPictureController(_:skipByInterval:completion:)' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
+grep -Fq 'skipByInterval skipInterval' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferPiP.swift || {
   echo "Sample Buffer PiP must route skip commands through the shared seek callback."
   exit 1
 }

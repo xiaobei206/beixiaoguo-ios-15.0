@@ -1,3 +1,8 @@
+## Static PiP guard correction — 2026-12-05
+
+- Run #208 on commit `0e6d0936101966f09faacbd164dd3ee2308be6e4` was blocked by a static guard that searched for a synthetic single-line Swift method signature while the valid protocol implementation is formatted over multiple lines. The guard now checks the actual `skipByInterval skipInterval` parameter label. `SampleBufferPiP.swift` also imports AVFoundation explicitly for `AVSampleBufferDisplayLayer`.
+- Run #208 is not a successful build/test. The async audio-flush correction is present in the subsequent main commit; the next run must verify both source compilation and PiP method signatures.
+
 ## CI compile correction — 2026-12-05
 
 - Run #207 (commit `ee952c58063c627719719437d03edff516e3e2aa`) reached the deterministic Swift test build and failed on one concurrency annotation: `AVSampleBufferAudioRenderer.flush(fromSourceTime:)` is async. `SampleBufferPlaybackClock.flushAudio(from:)` now exposes async and awaits the framework operation. No test/build pass is claimed for Run #207.
