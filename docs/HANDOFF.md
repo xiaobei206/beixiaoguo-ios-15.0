@@ -1,12 +1,18 @@
 # iOS 15 player development handoff
 
-## Current release correction — v1.0.31
+## Current release correction — v1.0.32
+
+- Release/build target: 1.0.32 / Build 32; minimum iOS 15.0.
+- Narrow the More panel to a maximum width of 248 pt (from 296 pt) while preserving existing row heights, text sizes, panel alignment, content-height calculation and feature behavior.
+- Enable the native ScrollView indicator only when the active page's calculated content height exceeds the available viewport height; pages that fit remain visually clean.
+- Static CI guards cover the 248 pt width and overflow-only indicator condition. Real iOS 15.6 / 16.1 physical-device verification of narrow text rows and landscape overflow remains required.
+
+## v1.0.31 historical release notes
 
 - Release/build target: 1.0.31 / Build 31; minimum iOS 15.0.
-- The player More panel is sized from the current page's real row count, with a firm maximum based on remaining screen space. It no longer reserves a 76%-of-screen scroll viewport for short pages, eliminating the empty lower area on portrait screens.
-- Width and row metrics are more compact; the speed, quality and sleep subpages grow only to their own content and scroll only when the content exceeds the available height.
-- The action is labelled “检测更新” (“check for updates”), matching behavior without changing the GitHub release lookup.
-- Static CI guards enforce intrinsic content-height calculation, capped overflow scrolling, compact row metrics and the update label. Real iOS 15.6 / 16.1 device verification remains required.
+- The player More panel was sized from the current page's real row count, with a firm maximum based on remaining screen space, removing the empty lower area on short portrait pages.
+- Menu width and row metrics were compacted; the action was renamed “检测更新” without changing the GitHub release lookup.
+- Static CI guards enforce content-height calculation, capped overflow scrolling, compact row metrics and the update label. Real iOS 15.6 / 16.1 device verification remains required.
 
 ## v1.0.30 historical release notes
 

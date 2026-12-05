@@ -418,10 +418,12 @@ assert "0.76" not in overlay and ".frame(maxHeight:" not in overlay
 assert "private var moreMenuContentHeight: CGFloat" in s
 assert ".frame(height: visibleBodyHeight)" in panel
 assert ".frame(height: fixedHeaderHeight + visibleBodyHeight)" in panel
-assert "ScrollView(.vertical, showsIndicators: false)" in panel
+assert ".frame(width: min(CGFloat(248), size.width - horizontalInset * 2))" in overlay
+assert "ScrollView(.vertical, showsIndicators: moreMenuContentHeight > visibleBodyHeight)" in panel
+assert "showsIndicators: false" not in panel
 assert "moreMenuSectionGap * 2" in panel
-assert '.frame(height: moreMenuRowHeight)' in row
-assert '.frame(height: moreMenuChoiceRowHeight)' in choice
+assert ".frame(height: moreMenuRowHeight)" in row
+assert ".frame(height: moreMenuChoiceRowHeight)" in choice
 assert '.frame(height: moreMenuRowHeight)' in toggle
 assert 'isCheckingForUpdates ? "正在检测更新…" : "检测更新"' in panel
 assert 'isCheckingForUpdates ? "正在检查更新…" : "检查更新"' not in panel

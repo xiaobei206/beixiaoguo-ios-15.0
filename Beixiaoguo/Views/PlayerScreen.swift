@@ -1076,7 +1076,7 @@ struct PlayerScreen: View {
                 .onTapGesture { showMoreMenu = false }
 
             moreMenuPanel(maxHeight: maxPanelHeight)
-                .frame(width: min(CGFloat(296), size.width - horizontalInset * 2))
+                .frame(width: min(CGFloat(248), size.width - horizontalInset * 2))
                 .background(Color(red: 0.09, green: 0.095, blue: 0.11))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
@@ -1158,7 +1158,7 @@ struct PlayerScreen: View {
                 .overlay(Color.white.opacity(0.08))
                 .frame(height: 1)
 
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical, showsIndicators: moreMenuContentHeight > visibleBodyHeight) {
                 VStack(spacing: 0) {
                     switch morePage {
                     case .main:
