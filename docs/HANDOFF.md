@@ -1,3 +1,9 @@
+## Follow-up static guard alignment — 2026-12-06
+
+- Run #213 (47589518902, commit 940735c) passed the earlier danmaku guard after restoring the named 12% ratio, but the static script then failed because it still required the removed iOS 17-only Require hardware key.
+- Updated the VideoToolbox regression guard to assert the new contract: Enable appears only inside an iOS 17 availability branch; iOS 15–16 use a nil decoder specification; VTIsHardwareDecodeSupported(codec) supplies codec capability; the runtime property remains queried only behind iOS 17 availability; and the Require key is absent. This is not a relaxed guard; it checks the deployment-safe policy requested for this branch.
+- Run #213 remains failed at the static step. This follow-up commit must be validated by its own Actions run before claiming the branch green.
+
 ## iOS 15 VideoToolbox and danmaku guard repair — 2026-12-06
 
 - CI Run #212 (47561993642, commit 746a6f3) stopped in the static iOS 15 check because the danmaku implementation had inlined its 12% vertical ratio while the regression guard still required the named ratio constant. The renderer now keeps the 0.12 ratio constant and scales placement with bounds.height * danmakuStartRatio; the layout constraint and existing static guard remain intact.

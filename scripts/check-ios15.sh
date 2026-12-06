@@ -570,14 +570,29 @@ grep -Fq 'VTDecompressionSessionCreate' BeixiaoguoCore/Sources/BeixiaoguoPlaybac
   echo "Missing VideoToolbox decompression session."
   exit 1
 }
-grep -Fq 'kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift || {
-  echo "Custom decode must require hardware acceleration by default."
-  exit 1
-}
-grep -Fq 'kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift || {
-  echo "Custom decode must record the real hardware-decoder property."
-  exit 1
-}
+python3 - <<'PY'
+from pathlib import Path
+
+decoder = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift").read_text()
+availability = "if #available(iOS 17.0, *) {"
+enable_key = "kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder"
+runtime_key = "kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder"
+assert "VTDecompressionSessionCreate" in decoder, "Missing VideoToolbox decompression session."
+assert "VTIsHardwareDecodeSupported(codec)" in decoder, "Hardware codec capability must be reported using the public API."
+assert enable_key in decoder, "iOS 17+ must opportunistically request hardware acceleration."
+enable_position = decoder.index(enable_key)
+enable_guard = decoder.rfind(availability, 0, enable_position)
+assert enable_guard >= 0, "The iOS 17+ Enable key must be availability guarded."
+assert "decoderSpecification = nil" in decoder, "iOS 15–16 must use the system-default decoder specification."
+assert decoder.index("decoderSpecification = nil") > enable_position, "The iOS 15–16 nil branch must follow the iOS 17+ request."
+assert runtime_key in decoder, "The iOS 17+ runtime hardware property must remain observable."
+runtime_position = decoder.index(runtime_key)
+runtime_guard = decoder.rfind(availability, 0, runtime_position)
+assert runtime_guard >= 0, "The runtime hardware property must be availability guarded."
+assert "kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder" not in decoder, "Do not force hardware decoder creation."
+assert "系统默认硬解（codec 支持：" in decoder, "iOS 15–16 diagnostics must distinguish codec capability from runtime proof."
+print("VideoToolbox iOS 15/16 default and iOS 17+ opportunistic hardware guards passed.")
+PY
 grep -Fq 'AVSampleBufferAudioRenderer' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift || {
   echo "Missing Sample Buffer audio renderer."
   exit 1
