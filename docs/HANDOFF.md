@@ -1,3 +1,12 @@
+## v1.0.48 / Build 48 — HE-AAC v1/v2 CoreAudio negotiation
+
+- Base: v1.0.47 `ff07569e023b2bd87159ffe28a7b0b0e2b755989`; retain all v1.0.47 1× startup, seek, readiness-race and zero-rate watchdog fixes.
+- iPhone 13 Pro Max / iOS 16.1 diagnostic showed `AudioSpecificConfig [EB 8A 08 00]` rejected as AOT 29, causing CustomMP4 engine initialization to fail and AVPlayer fallback. The same report shows cumulative AVPlayer droppedVideoFrames increasing to 55 during 3× playback; this is observed telemetry, not an exact rendered FPS measurement.
+- Parse explicit AOT 5 (HE-AAC v1) and AOT 29 (HE-AAC v2): track core sample rate/channel configuration separately from SBR/PS output rate/channels and read the nested core AOT. Core decoding remains AAC-LC (AOT 2); PCE, unknown object types/extensions and unsupported core codecs remain fail-closed.
+- Parse AOT 2 post-GASpecificConfig `0x2B7` SBR and optional `0x548` PS sync extensions. For SBR/PS, use `AudioFormatInfo` + `kAudioFormatProperty_FormatList` with the complete MP4 ES_Descriptor cookie to obtain CoreAudio's ASBD; validate AAC format ID, output rate, channels and frames-per-packet. Reject noErr with zeroed or mismatched ASBD.
+- Keep `CMAudioFormatDescription` magicCookie as the complete `esds` descriptor hierarchy after removing only the 4-byte FullBox version/flags prefix. Do not replace it with raw ASC. Keep sample-table PTS/duration authoritative rather than recalculating from output sample rate.
+- Added tests for AOT 5, the device's AOT 29 ASC, implicit SBR/PS sync extensions, CoreAudio format-list resolution, full ES_Descriptor retention and HE-AAC v2 AudioConverter cookie acceptance. CI/Archive do not prove real iPhone speaker output or long-run A/V sync; verify the affected episode at 1× and 3× on iOS 16.1.
+
 ## v1.0.47 / Build 47 — AAC, first-frame seek timing, readiness race and rate-independent watchdog
 
 - Keep the published v1.0.46 immutable. This v1.0.47 candidate combines the original AAC/VBR hardening with the new iPhone 13 Pro Max / iOS 16.1 P0 fixes.
