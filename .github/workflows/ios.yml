@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          v1.0.43（Build 43）：加固 CustomMP4Engine 的 AAC 双路预缓冲与 Flush 串行化、seek/stop 全量 Flush、按倍速计算有界音频预灌；增加区分压缩样本提交与 VideoToolbox callback drain 的 EOS 门禁、最后一帧 enqueue/AAC 提交/共享时钟片尾判定、generation+episode 防重复自动连播及片尾冻结。补齐 App 后台/前台、AVAudioSession interruption/route change 和 renderer Flush 后的视频解码器/AAC generation 重建，失败回退 AVPlayer。解析 tkhd 旋转矩阵，自研引擎只接管 0°；非零旋转 fail closed；自研 AAC 默认明确 .timeDomain。仅符合条件的 clear progressive MP4 可由 CustomMP4Engine 接管；受保护/CENC、HLS、DASH、fragmented MP4、未知封装/编码均保留 AVPlayer 回退。最低部署 iOS 15.0。CI 成功不代表 iPhone 13 Pro Max / iOS 15.6、16.1 真机验收，3×/5×、长时间后台、原生 PiP 切集与恢复、真实音画同步及音调听感仍待设备验证。
+          v1.0.44（Build 44）：允许 StreamLoader 内存解密并归一化的 progressive CENC MP4 进入 CustomMP4Engine.open，由真实 sample-table demuxer 决定是否可接管；不支持的保护 scheme、残留加密 sample entry、codec、box 或 sample table 继续 fail closed 回退 AVPlayer。新增 CENC 解密输出到 Demuxer 的集成回归测试。弹幕渲染改用 CADisplayLink + CALayer，基于 (media anchor, host anchor, rate) 平滑推进；仅在倍速/暂停/seek 或漂移超过 80ms 时重锚，并禁用隐式 Core Animation。最低部署 iOS 15.0。CI 通过不代表红果真实资源已在真机成功解码，也不代表 1×/2×/3× 弹幕已完成真机 60fps 验收；需要在 iPhone 13 Pro Max / iOS 16.1 复测。
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
