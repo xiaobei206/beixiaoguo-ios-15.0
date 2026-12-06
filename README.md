@@ -7,6 +7,14 @@
 - 新增 AOT 5、AOT 29、隐式 SBR/PS 同步扩展、CoreAudio 格式和完整 ES_Descriptor cookie 的回归测试。自动化测试和 CI 不代表已经通过 iPhone 13 Pro Max / iOS 16.1 真机声音、音画同步或 3× 长播验收，仍需使用报告中的 HE-AAC 分集实测。
 
 
+## v1.0.47 · AAC、首帧调度、起播兜底与 PiP 加固（Build 47 · iOS 15.0+）
+
+- AAC magic cookie 使用完整 MP4 `esds` ES_Descriptor；VBR AAC access unit 显式附带 `AudioStreamPacketDescription`，由 `AudioConverter` 和 packet-description 单测验证。
+- 起播 AAC priming 与运行期队列窗口分离，暂停态背压可释放启动门槛；历史进度 seek 对齐实际目标视频帧 PTS，并允许首个安全帧越过当前 VSync 小窗口入队。
+- 修复 SampleBuffer layer ready 异步竞态，首次首帧入队可以解除黑屏遮罩；引擎 start 和续播 seek 成功后才向 UI 暴露 layer。
+- 时钟为 0 或非零时，非用户暂停/非 seek 状态 3 秒未推进 50ms 均会触发 AVPlayer 安全回退，并输出起播诊断。
+- CI 不代替 iPhone 13 Pro Max / iOS 16.1 和 iOS 15.6 真机验收 1×、0:00、3×/5×、声音、seek、弹幕与 PiP。
+
 ## v1.0.46 · Sample Buffer 起播死锁防护、AAC 时间戳与弹幕刷新修复（Build 46 · iOS 15.0+）
 
 - 明确关闭 Sample Buffer synchronizer 的延迟起速启发式；共享时钟起播后监控音频 Renderer 失败状态，并在媒体时钟持续 2.5 秒没有有效推进时携带渲染器/时钟诊断安全回退 AVPlayer。显示刷新长时间中断后会重新建立 watchdog 基线，避免控制中心、短暂失活或 PiP 转场造成误回退。
