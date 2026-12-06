@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          v1.0.42（Build 42）：完善 progressive MP4 自研播放核心的主 App 集成代码、VideoToolbox / SampleBuffer 渲染、AAC 共享时钟与 seek 重建，并改进 iOS 15 renderer 就绪状态、显示几何及活动引擎高倍速诊断。AVPlayer 仍是正式播放安全基线；HLS、受保护/不支持媒体和自研引擎初始化/解码/渲染失败保留 AVPlayer 回退。最低部署 iOS 15.0。CI 成功不代表 iPhone 13 Pro Max / iOS 15.6、16.1 真机验收，实际视频/音频、seek、倍速、同步、弹幕、后台、AirPlay、PiP 与压力测试仍待完成。
+          v1.0.43（Build 43）：加固 CustomMP4Engine 的 AAC 双路预缓冲与 Flush 串行化、seek/stop 全量 Flush、按倍速计算有界音频预灌；增加区分压缩样本提交与 VideoToolbox callback drain 的 EOS 门禁、最后一帧 enqueue/AAC 提交/共享时钟片尾判定、generation+episode 防重复自动连播及片尾冻结。补齐 App 后台/前台、AVAudioSession interruption/route change 和 renderer Flush 后的视频解码器/AAC generation 重建，失败回退 AVPlayer。解析 tkhd 旋转矩阵，自研引擎只接管 0°；非零旋转 fail closed；自研 AAC 默认明确 .timeDomain。仅符合条件的 clear progressive MP4 可由 CustomMP4Engine 接管；受保护/CENC、HLS、DASH、fragmented MP4、未知封装/编码均保留 AVPlayer 回退。最低部署 iOS 15.0。CI 成功不代表 iPhone 13 Pro Max / iOS 15.6、16.1 真机验收，3×/5×、长时间后台、原生 PiP 切集与恢复、真实音画同步及音调听感仍待设备验证。
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

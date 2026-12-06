@@ -1,3 +1,13 @@
+## v1.0.43 · AAC 双路预缓冲、EOS 与播放器生命周期加固（Build 43 · iOS 15.0+）
+
+- **AAC 与共享时钟：**将音频 enqueue、全量 Flush、部分 Flush、系统自动 Flush 恢复串行化；seek/stop/rebuild 使用全量 Flush，重复停止复用同一完成任务，降低旧音频跨 generation 和重复 Flush 清掉新队列的风险。首次起播在暂停共享时钟下进行有限 AAC 预灌，按 340 ms 墙钟目标和当前 0.5×–5× 倍速换算媒体 lead；视频首帧已 enqueue、AAC 达到预灌门槛后才启动共享时钟。
+- **EOS 与自动连播：**分别等待压缩视频样本提交结束、VideoToolbox 异步 callback drain、解码帧队列清空、最后一帧成功 enqueue、AAC 样本提交结束，以及共享媒体时钟到达视频 presentation end；只有播放时钟仍在前进时才发出一次 EOS。generation 和 episode ID 防止旧分集误切集；片尾冻结时间并通过统一 nextEpisode 路径处理进度与最后一集完成提示。修正 seek 落在最后一个样本持续区间内时最后一帧被过滤的问题。
+- **后台与 Renderer 恢复：**非 PiP 的自研引擎在 App 进入后台时保留播放意图并暂停共享时钟，回前台按原状态恢复；iOS 音频中断遵循系统 shouldResume，移除耳机/输出设备时暂停且不自动外放。Renderer 需要 Flush 或失败时，尝试停止旧 VideoToolbox generation、Flush renderer、重建视频解码器和 AAC 游标并重新预热共享时钟；重建失败回退 AVPlayer。
+- **旋转与音调：**解析 MP4 tkhd 旋转矩阵；自研视频输出仅接管 0°，90°/180°/270° 和未知变换 fail closed 到 AVPlayer。自研 AAC 的正式保音调默认明确为 .timeDomain；.spectral 与 .varispeed 仅为显式实验。
+- **安全回退范围：**仅符合条件的 clear progressive MP4 可由 CustomMP4Engine 接管。受保护/CENC progressive MP4 仍走现有 StreamLoader/CENC + AVPlayer 路径；HLS、DASH、fragmented MP4、未知封装/编码、非零旋转及自研引擎初始化/解码/渲染失败均保留 AVPlayer 回退。没有移除 protected-stream 资格限制。
+- **验收边界：**CI 的测试、Simulator、Device Archive 与 SideStore IPA 校验不等于真机实播。iPhone 13 Pro Max / iOS 15.6、16.1 上的连续音画同步、3×/5×长播、后台 60 秒、PiP 切集/连续 seek/回到 App、真实渲染故障恢复与听感仍需设备验收；本 Release 不宣称这些已通过。
+
+
 ## v1.0.42 · 自研 progressive MP4 集成与播放诊断更新（iOS 15.0+）
 
 - 完善主 App 双引擎集成代码与播放核心：覆盖受支持的 progressive MP4 的 VideoToolbox / SampleBuffer 输出路径、AAC 与共享时钟管线、seek 重建及 renderer 生命周期处理。

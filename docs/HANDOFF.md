@@ -1,3 +1,12 @@
+## v1.0.43 / Build 43 — release promotion
+
+- Release metadata is synchronized to `1.0.43` / Build `43` in `.release-version`, `project.yml`, README and the publish workflow Release Notes.
+- The commit message for the promotion is intentionally `publish-release` gated. The formal tag/release is not considered published until the `publish-release` job succeeds and GitHub shows tag `v1.0.43` at the exact promotion SHA with the IPA, Archive, Simulator, INSTALL, RELEASE-NOTES and SHA256SUMS assets.
+- Do not reuse any v1.0.42 or earlier workflow Artifact as a v1.0.43 asset. Only the artifact uploaded by the successful workflow run for this release commit is valid.
+- Scope: eligible clear progressive MP4 only for CustomMP4Engine; protected/CENC, HLS, DASH, fragmented/unknown formats and unsupported track transforms remain on AVPlayer. Native SampleBuffer PiP is integrated but 3×/5×, 60-second background, PiP switching, continuous seek and hardware fallback remain unverified on user devices.
+- P1-2 startup resource reordering, P1-3 sample-index-carrying VideoToolbox callbacks and P1-6 asynchronous decoder lifecycle redesign remain v1.0.44 work.
+- Initial repository inspection found `AGENTS.md` and `docs/GPT_HANDOFF_PROMPT.md` return 404 on main; they were not claimed as read.
+
 ## P1-5 rotation fixture compiler correction
 
 - Run #263 (`47637431212`, commit `aa156bb1e3cac97baf6ac72ee4842ab377269486`) failed during Swift compilation because the new synthetic tkhd test fixture used one large `Data` concatenation expression that exceeded Swift's type-checker complexity limit.
