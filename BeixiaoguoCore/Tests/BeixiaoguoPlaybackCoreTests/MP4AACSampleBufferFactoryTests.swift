@@ -59,10 +59,7 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
             CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
             sample().presentationTime
         ), 0)
-        XCTAssertEqual(CMTimeCompare(
-            CMSampleBufferGetDecodeTimeStamp(sampleBuffer),
-            sample().decodeTime
-        ), 0)
+        XCTAssertFalse(CMSampleBufferGetDecodeTimeStamp(sampleBuffer).isValid)
         XCTAssertEqual(CMTimeCompare(
             CMSampleBufferGetDuration(sampleBuffer),
             sample().duration
@@ -88,6 +85,23 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         XCTAssertEqual(streamDescription.mSampleRate, 44_100)
         XCTAssertEqual(streamDescription.mChannelsPerFrame, 2)
         XCTAssertEqual(streamDescription.mFramesPerPacket, 1_024)
+    }
+
+    func testAcceptsBoundedZeroPaddingAtEndOfAudioSpecificConfig() throws {
+        let factory = try MP4AACSampleBufferFactory(
+            sampleDescription: description([0x12, 0x10, 0x00])
+        )
+        XCTAssertEqual(factory.audioSpecificConfig.audioObjectType, 2)
+        XCTAssertEqual(factory.audioSpecificConfig.sampleRate, 44_100)
+        XCTAssertEqual(factory.audioSpecificConfig.channelCount, 2)
+    }
+
+    func testAACConfigurationErrorsIncludeAudioSpecificConfigHex() {
+        XCTAssertThrowsError(
+            try MP4AACSampleBufferFactory(sampleDescription: description([0xFF]))
+        ) { error in
+            XCTAssertTrue(error.localizedDescription.contains("FF"))
+        }
     }
 
     func testParsesAACLC960SampleFramesFromGASpecificConfig() throws {

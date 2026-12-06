@@ -88,7 +88,7 @@ public final class MP4AACAudioPlaybackPipeline {
     private let demuxer: MP4SampleTableDemuxer
     private let sampleFactory: MP4AACSampleBufferFactory
     private var maximumLead: CMTime
-    private let initialBufferWallClockSeconds: Double = 0.34
+    private let initialBufferWallClockSeconds: Double = 0.5
     private let initialMediaTime: CMTime
     private let lock = NSLock()
 
@@ -328,6 +328,10 @@ public final class MP4AACAudioPlaybackPipeline {
     private func waitUntilAudioClockCanAccept(_ presentationTime: CMTime) async -> Bool {
         while !Task.isCancelled {
             guard !pipelineIsStopped() else { return false }
+            if let rendererFailure = playbackClock.audioRendererFailure {
+                fail(rendererFailure)
+                return false
+            }
 
             let mediaTime = playbackClock.mediaClock.currentTime
             lock.lock()
@@ -368,6 +372,10 @@ public final class MP4AACAudioPlaybackPipeline {
     private func enqueueWithBackpressure(_ sampleBuffer: CMSampleBuffer) async -> Bool {
         while !Task.isCancelled {
             guard !pipelineIsStopped() else { return false }
+            if let rendererFailure = playbackClock.audioRendererFailure {
+                fail(rendererFailure)
+                return false
+            }
 
             if playbackClock.enqueueAudio(sampleBuffer) {
                 return true

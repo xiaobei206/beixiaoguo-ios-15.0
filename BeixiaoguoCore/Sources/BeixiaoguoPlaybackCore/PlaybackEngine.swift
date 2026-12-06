@@ -31,6 +31,8 @@ public enum CustomMP4EngineError: Error, Equatable, LocalizedError {
     case emptyVideoTrack
     case alreadyStarted
     case stopped
+    case audioRendererFailed(String)
+    case playbackClockStalled(String)
 
     public var errorDescription: String? {
         switch self {
@@ -42,6 +44,10 @@ public enum CustomMP4EngineError: Error, Equatable, LocalizedError {
             return "A CustomMP4Engine instance can only be started once."
         case .stopped:
             return "The CustomMP4Engine instance has been stopped."
+        case let .audioRendererFailed(detail):
+            return "The CustomMP4Engine AAC renderer entered failed status: \(detail)"
+        case let .playbackClockStalled(detail):
+            return "The CustomMP4Engine media clock did not advance after startup: \(detail)"
         }
     }
 }
@@ -151,6 +157,10 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var latestEnqueuedVideoFrame: DecodedVideoFrame? { videoPipeline.latestEnqueuedFrame }
     public var audioRendererStatusDescription: String { playbackClock.audioRendererStatusDescription }
     public var audioRendererErrorDescription: String? { playbackClock.audioRendererErrorDescription }
+    public var displayLayerStatusDescription: String {
+        String(describing: videoPipeline.videoRenderer.displayLayer.status)
+    }
+    public var synchronizerTimeSeconds: Double { playbackClock.synchronizerTimeSeconds }
 
     private let lock = NSLock()
     private var started = false
@@ -160,6 +170,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var audioRecoveryGeneration = 0
     private var requestedRate: Float = 1.0
     private var endOfStreamGate = PlaybackEndOfStreamGate()
+    private var clockProgressBaselineHostTime: TimeInterval?
+    private var clockProgressBaselineMediaTime: Double?
+    private var previousClockCheckHostTime: TimeInterval?
 
     /// Host should keep AVPlayer active and restore it from the current episode
     /// and position when this callback fires.
@@ -455,10 +468,86 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
     @discardableResult
     public func displayTick() throws -> PlaybackVideoOutputTick {
+        if let audioFailure = playbackClock.audioRendererFailure {
+            handleFailure(audioFailure)
+            throw audioFailure
+        }
+
         let tick = try videoPipeline.displayTick()
+        if let audioFailure = playbackClock.audioRendererFailure {
+            handleFailure(audioFailure)
+            throw audioFailure
+        }
+
         startPlaybackClockIfReady(videoPipeline)
+        if let audioFailure = playbackClock.audioRendererFailure {
+            handleFailure(audioFailure)
+            throw audioFailure
+        }
+        if let stallFailure = playbackClockStallErrorIfNeeded() {
+            handleFailure(stallFailure)
+            throw stallFailure
+        }
         reportPlaybackEndIfReady()
         return tick
+    }
+
+    /// A non-zero renderer rate does not prove that the shared media timebase advances.
+    /// Long display-link gaps reset the baseline to avoid false positives during
+    /// app inactivity, Control Center presentation and PiP transitions.
+    private func playbackClockStallErrorIfNeeded() -> Error? {
+        let now = ProcessInfo.processInfo.systemUptime
+        let mediaSeconds = mediaClock.currentTime.seconds
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard !stopped, !userPaused, !seeking, playbackClock.rate > 0 else {
+            clockProgressBaselineHostTime = nil
+            clockProgressBaselineMediaTime = nil
+            previousClockCheckHostTime = nil
+            return nil
+        }
+        guard mediaSeconds.isFinite, mediaSeconds >= 0 else {
+            clockProgressBaselineHostTime = nil
+            clockProgressBaselineMediaTime = nil
+            previousClockCheckHostTime = now
+            return nil
+        }
+
+        if let previous = previousClockCheckHostTime, now - previous > 0.5 {
+            clockProgressBaselineHostTime = now
+            clockProgressBaselineMediaTime = mediaSeconds
+            previousClockCheckHostTime = now
+            return nil
+        }
+        previousClockCheckHostTime = now
+
+        guard let baselineHost = clockProgressBaselineHostTime,
+              let baselineMedia = clockProgressBaselineMediaTime else {
+            clockProgressBaselineHostTime = now
+            clockProgressBaselineMediaTime = mediaSeconds
+            return nil
+        }
+        if mediaSeconds - baselineMedia >= 0.05 {
+            clockProgressBaselineHostTime = now
+            clockProgressBaselineMediaTime = mediaSeconds
+            return nil
+        }
+        guard now - baselineHost >= 2.5 else { return nil }
+
+        let detail = String(
+            format: "mediaClock=%.3f sec, synchronizerTime=%.3f sec, rate=%.2fx, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@",
+            mediaSeconds,
+            playbackClock.synchronizerTimeSeconds,
+            Double(playbackClock.rate),
+            playbackClock.audioRendererStatusDescription,
+            playbackClock.audioRendererErrorDescription ?? "none",
+            displayLayerStatusDescription
+        )
+        clockProgressBaselineHostTime = nil
+        clockProgressBaselineMediaTime = nil
+        previousClockCheckHostTime = nil
+        return CustomMP4EngineError.playbackClockStalled(detail)
     }
 
     private func reportPlaybackEndIfReady() {

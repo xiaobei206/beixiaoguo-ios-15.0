@@ -1,3 +1,14 @@
+## v1.0.46 / Build 46 — Sample Buffer clock startup and danmaku refresh
+
+- Current base confirmed from v1.0.45 main at `f672663587cea390f2261ee0cceae47a8df9047e`. User-reported iPhone playback stalling at 0:00 and missing danmaku are treated as device bugs, not as validated fixes from build success alone.
+- Set `AVSampleBufferRenderSynchronizer.delaysRateChangeUntilHasSufficientMediaData = false` because the custom engine performs its own bounded pre-roll and starts only after first video frame plus AAC priming. Increase AAC initial wall-clock pre-roll from 340ms to 500ms.
+- Explicitly activate `AVAudioSession` before custom MP4 engine setup and when resuming that path after foreground/audio interruption. Poll audio renderer failure both during audio queue waits and each display tick; report audio/display renderer states and the synchronizer timebase time.
+- Add a 2.5-second media-clock non-advance guard while playback is actively running. A gap longer than 500ms between display ticks resets the guard baseline to avoid false fallback when the UI/display link is temporarily inactive or transitioning to/from PiP.
+- AAC access units keep the parsed AudioSpecificConfig (ASC) as the CoreMedia magic cookie; do not substitute the complete MP4 ESDS descriptor. Emit AAC access-unit DTS as `.invalid` while retaining mapped PTS/duration. Allow only bounded all-zero ASC tail padding; non-zero SBR/PS or unsupported object-type configurations remain fail-closed, with ASC hex included in the error for diagnosis.
+- DanmakuOverlay now uses value-type clock identity/generation/revision/enabled tokens so SwiftUI observes meaningful overlay changes without subscribing to the high-frequency playback position. Re-anchor when attached to a window and leave additional margin for text/shadow rasterization.
+- Added unit coverage for synchronizer immediate-rate configuration, invalid AAC DTS, zero ASC padding and hex-rich ASC rejection; updated expected startup pre-roll to 500ms.
+- Required validation after commit: `check-ios15.sh`, SwiftPM tests, live anonymous SDK smoke test, Simulator Release build, device Archive, and unsigned SideStore IPA package. The publish workflow alone is not proof of hardware decode, audio output, real-video timeline progress, PiP behavior, or 120Hz visual smoothness; repeat on iPhone 13 Pro Max / iOS 16.1 and the iOS 15.6 target before declaring device acceptance.
+
 ## CENC integration fixture correction
 
 - The prior fixture commit had a missing closing parenthesis in the second MP4 movie-box construction call; fixed before release.

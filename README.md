@@ -1,3 +1,11 @@
+## v1.0.46 · Sample Buffer 起播死锁防护、AAC 时间戳与弹幕刷新修复（Build 46 · iOS 15.0+）
+
+- 明确关闭 Sample Buffer synchronizer 的延迟起速启发式；共享时钟起播后监控音频 Renderer 失败状态，并在媒体时钟持续 2.5 秒没有有效推进时携带渲染器/时钟诊断安全回退 AVPlayer。显示刷新长时间中断后会重新建立 watchdog 基线，避免控制中心、短暂失活或 PiP 转场造成误回退。
+- 自研引擎开始/前台恢复/系统音频中断恢复时显式激活 AVAudioSession；AAC 首次预灌目标从 340ms 增至 500ms，并在音频入队等待路径主动检查 Renderer failed 状态。
+- AAC CMSampleBuffer 保留 edit-list 映射后的 PTS，将 DTS 设为 invalid；ASC 允许有限的尾部零填充，非零 HE-AAC/SBR/PS 扩展仍安全拒绝并在错误信息中附带 ASC hex。AAC magic cookie 保持使用提取的 AudioSpecificConfig，不把完整 ESDS 描述符误作 cookie。
+- DanmakuOverlay 将时钟 identity、generation、revision 和显示开关暴露为 SwiftUI 值令牌；弹幕加载/开关/切集/引擎换时钟时刷新，播放 position 高频更新仍不会重复重建。窗口挂载时重新校准时间锚点，并为文字图像增加安全边距。
+- 验收边界：CI 的单测、模拟器、Device Archive 和 IPA 校验不能证明真机声音、时钟、PiP 或 120Hz 弹幕已经通过；仍需在 iOS 16.1 与最低支持系统的真机安装后复测。
+
 ## v1.0.45 · HEVC 自研引擎初始化修复与 ProMotion 原生弹幕动画（Build 45 · iOS 15.0+）
 
 - 修复 hvcC byte 21 解析：只读取低两位 lengthSizeMinusOne，不再把 constantFrameRate、numTemporalLayers、temporalIdNested 误判为保留位；使用 0x0F、0x07、0x4F 三种 temporal 字段值建立回归测试。

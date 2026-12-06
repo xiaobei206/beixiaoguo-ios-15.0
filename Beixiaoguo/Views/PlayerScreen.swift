@@ -415,7 +415,13 @@ struct PlayerScreen: View {
             if !isEpisodeTransitioning && !waitingForCommittedFrame &&
                playerVideoRect.width > 1 && playerVideoRect.height > 1 {
                 if isLandscape {
-                    DanmakuOverlay(player: player)
+                    DanmakuOverlay(
+                        player: player,
+                        clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        generation: player.danmakuGeneration,
+                        revision: player.danmakuRevision,
+                        showDanmaku: player.showDanmaku
+                    )
                         .frame(width: playerVideoRect.width, height: playerVideoRect.height)
                         .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
                         .offset(y: swipeOffset)
@@ -1661,6 +1667,10 @@ struct PlayerScreen: View {
             $0.hasPrefix("decodedQueue=") ||
             $0.hasPrefix("hardwareCodecSupported=") ||
             $0.contains("audioTimePitchAlgorithm=") ||
+            $0.hasPrefix("audioRendererStatus=") ||
+            $0.hasPrefix("audioRendererError=") ||
+            $0.hasPrefix("displayLayerStatus=") ||
+            $0.hasPrefix("synchronizerTime=") ||
             $0.hasPrefix("AV_sync_offset_ms=")
         }
         let activeCacheText: String = {
@@ -2952,41 +2962,44 @@ private struct DanmakuRenderItem {
 }
 
 private struct DanmakuOverlay: UIViewRepresentable {
-    // Deliberately not @ObservedObject: PlayerScreen owns observation. The
-    // coordinator avoids rebuilding the complete comment render array when
-    // only playback.position or another unrelated PlayerManager field changes.
+    // Avoid observing playback.position; value-type tokens still invalidate the
+    // representable when comments, enablement or the active media clock changes.
     let player: PlayerManager
+    let clockIdentity: ObjectIdentifier
+    let generation: Int
+    let revision: Int
+    let showDanmaku: Bool
 
     final class Coordinator {
-        private var clock: PlaybackMediaClock?
+        private var clockIdentity: ObjectIdentifier?
         private var generation = Int.min
         private var revision = Int.min
         private var enabled: Bool?
 
         func record(
-            clock: PlaybackMediaClock,
+            clockIdentity: ObjectIdentifier,
             generation: Int,
             revision: Int,
             enabled: Bool
         ) {
-            self.clock = clock
+            self.clockIdentity = clockIdentity
             self.generation = generation
             self.revision = revision
             self.enabled = enabled
         }
 
         func needsRefresh(
-            clock nextClock: PlaybackMediaClock,
+            clockIdentity nextClockIdentity: ObjectIdentifier,
             generation nextGeneration: Int,
             revision nextRevision: Int,
             enabled nextEnabled: Bool
         ) -> Bool {
-            guard self.clock !== nextClock ||
+            guard clockIdentity != nextClockIdentity ||
                   generation != nextGeneration ||
                   revision != nextRevision ||
                   enabled != nextEnabled else { return false }
             record(
-                clock: nextClock,
+                clockIdentity: nextClockIdentity,
                 generation: nextGeneration,
                 revision: nextRevision,
                 enabled: nextEnabled
@@ -3002,14 +3015,11 @@ private struct DanmakuOverlay: UIViewRepresentable {
     func makeUIView(context: Context) -> DanmakuDrawingView {
         let view = DanmakuDrawingView()
         let clock = player.playbackMediaClock
-        let generation = player.danmakuGeneration
-        let revision = player.danmakuRevision
-        let enabled = player.showDanmaku
         context.coordinator.record(
-            clock: clock,
+            clockIdentity: clockIdentity,
             generation: generation,
             revision: revision,
-            enabled: enabled
+            enabled: showDanmaku
         )
         view.update(
             clock: clock,
@@ -3018,21 +3028,18 @@ private struct DanmakuOverlay: UIViewRepresentable {
             },
             generation: generation,
             revision: revision,
-            enabled: enabled
+            enabled: showDanmaku
         )
         return view
     }
 
     func updateUIView(_ view: DanmakuDrawingView, context: Context) {
         let clock = player.playbackMediaClock
-        let generation = player.danmakuGeneration
-        let revision = player.danmakuRevision
-        let enabled = player.showDanmaku
         guard context.coordinator.needsRefresh(
-            clock: clock,
+            clockIdentity: clockIdentity,
             generation: generation,
             revision: revision,
-            enabled: enabled
+            enabled: showDanmaku
         ) else { return }
 
         view.update(
@@ -3042,7 +3049,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
             },
             generation: generation,
             revision: revision,
-            enabled: enabled
+            enabled: showDanmaku
         )
     }
 
@@ -3179,6 +3186,19 @@ private final class DanmakuDrawingView: UIView {
         anchorHostTime = 0
         anchorRate = 0
         removeActiveLayers()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let sourceClock else { return }
+        let mediaTime = currentMediaSeconds
+        anchorMediaTime = nil
+        synchronizeAnimationClock(
+            to: mediaTime,
+            rate: max(0, Double(sourceClock.rate))
+        )
+        lastMediaTime = mediaTime
+        if enabled { advance(to: mediaTime) }
     }
 
     override func layoutSubviews() {
@@ -3383,7 +3403,7 @@ private final class DanmakuDrawingView: UIView {
         ]
         return renderer.image { _ in
             (text as NSString).draw(
-                in: CGRect(x: 1, y: 3, width: size.width - 2, height: size.height - 3),
+                at: CGPoint(x: 2, y: 2),
                 withAttributes: attributes
             )
         }.cgImage
@@ -3400,7 +3420,7 @@ private final class DanmakuDrawingView: UIView {
         let startX = bounds.width + flight.width / 2
         let endX = -flight.width / 2
         let imageSize = CGSize(
-            width: ceil(flight.width + 2),
+            width: ceil(flight.width + 8),
             height: ceil(textHeight)
         )
         guard let renderedText = renderedTextImage(for: flight.text, size: imageSize) else { return }

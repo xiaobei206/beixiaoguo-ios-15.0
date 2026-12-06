@@ -48,13 +48,13 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
     func testInitialAudioLeadScalesWithWallClockAndPlaybackRate() {
         for rate: Float in [0.5, 1.0, 2.0, 3.0, 4.0, 5.0] {
             let lead = MP4AACAudioQueuePolicy.mediaLead(
-                wallClockSeconds: 0.34,
+                wallClockSeconds: 0.5,
                 playbackRate: rate
             )
             XCTAssertNotNil(lead)
             XCTAssertEqual(
                 CMTimeGetSeconds(lead!),
-                0.34 * Double(rate),
+                0.5 * Double(rate),
                 accuracy: 0.0001
             )
         }

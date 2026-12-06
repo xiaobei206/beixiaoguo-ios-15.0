@@ -12,6 +12,7 @@ public enum MP4AACSampleBufferError: Error, Equatable, LocalizedError {
     case unsupportedSamplingFrequencyIndex(Int)
     case unsupportedChannelConfiguration(Int)
     case unsupportedAACProfileFeature
+    case audioSpecificConfigRejected(hex: String, reason: String)
     case emptySample
     case sampleTooLarge(Int)
     case blockBufferCreationFailed(OSStatus)
@@ -39,6 +40,8 @@ public enum MP4AACSampleBufferError: Error, Equatable, LocalizedError {
             return "AAC channel configuration \(value) is unsupported."
         case .unsupportedAACProfileFeature:
             return "This AAC-LC AudioSpecificConfig uses a core-coder or extension feature outside the supported subset."
+        case let .audioSpecificConfigRejected(hex, reason):
+            return "AAC AudioSpecificConfig [\(hex)] was rejected: \(reason)"
         case .emptySample:
             return "An AAC MP4 sample cannot be empty."
         case let .sampleTooLarge(value):
@@ -72,6 +75,17 @@ private struct AACBitReader {
     }
 
     var remainingBitCount: Int { bytes.count * 8 - bitOffset }
+
+    mutating func consumeZeroPadding(maxBits: Int) throws {
+        guard remainingBitCount <= maxBits else {
+            throw MP4AACSampleBufferError.unsupportedAACProfileFeature
+        }
+        while remainingBitCount > 0 {
+            guard try read(1) == 0 else {
+                throw MP4AACSampleBufferError.unsupportedAACProfileFeature
+            }
+        }
+    }
 
     mutating func read(_ count: Int) throws -> Int {
         guard count >= 0, count <= 24, bitOffset + count <= bytes.count * 8 else {
@@ -109,7 +123,15 @@ public final class MP4AACSampleBufferFactory {
             throw MP4AACSampleBufferError.missingESDS
         }
         let asc = try Self.extractAudioSpecificConfig(fromESDS: esds)
-        let config = try Self.parseAudioSpecificConfig(asc)
+        let config: MP4AACAudioSpecificConfig
+        do {
+            config = try Self.parseAudioSpecificConfig(asc)
+        } catch {
+            throw MP4AACSampleBufferError.audioSpecificConfigRejected(
+                hex: Self.hexSummary(asc),
+                reason: error.localizedDescription
+            )
+        }
         audioSpecificConfig = config
 
         var streamDescription = AudioStreamBasicDescription(
@@ -125,6 +147,8 @@ public final class MP4AACSampleBufferFactory {
         )
 
         var audioFormatDescription: CMAudioFormatDescription?
+        // For AAC, CoreMedia's magic cookie is the AudioSpecificConfig itself,
+        // not the surrounding MP4 esds FullBox or descriptor hierarchy.
         let status = asc.withUnsafeBytes { cookieBytes in
             withUnsafePointer(to: &streamDescription) { descriptionPointer in
                 CMAudioFormatDescriptionCreate(
@@ -192,7 +216,9 @@ public final class MP4AACSampleBufferFactory {
         var timing = CMSampleTimingInfo(
             duration: indexedSample.duration,
             presentationTimeStamp: indexedSample.presentationTime,
-            decodeTimeStamp: indexedSample.decodeTime
+            // AAC samples are emitted in decode order; an edit-list mapping can
+            // shift PTS independently, so do not provide a misleading DTS.
+            decodeTimeStamp: .invalid
         )
         var sampleSize = payload.count
         var sampleBuffer: CMSampleBuffer?
@@ -215,6 +241,12 @@ public final class MP4AACSampleBufferFactory {
             throw MP4AACSampleBufferError.sampleBufferCreationFailed(sampleStatus)
         }
         return sampleBuffer
+    }
+
+    private static func hexSummary(_ data: Data, limit: Int = 16) -> String {
+        let summary = data.prefix(limit).map { String(format: "%02X", $0) }.joined(separator: " ")
+        guard data.count > limit else { return summary.isEmpty ? "<empty>" : summary }
+        return "\(summary) … (+\(data.count - limit) bytes)"
     }
 
     private static func extractAudioSpecificConfig(fromESDS esds: Data) throws -> Data {
@@ -376,11 +408,14 @@ public final class MP4AACSampleBufferFactory {
             throw MP4AACSampleBufferError.unsupportedAACProfileFeature
         }
         let extensionFlag = try reader.read(1)
-        guard extensionFlag == 0, reader.remainingBitCount == 0 else {
-            // Reject trailing sync extensions (including implicit SBR/PS) rather
-            // than mislabel an extended stream as plain AAC-LC.
+        guard extensionFlag == 0 else {
+            // SBR/PS and other sync extensions need an explicit decoder setup;
+            // never silently reinterpret them as plain AAC-LC.
             throw MP4AACSampleBufferError.unsupportedAACProfileFeature
         }
+        // Some muxers append up to two bytes of zero fill. Accept only bounded
+        // all-zero padding; non-zero sync-extension bits still fail closed.
+        try reader.consumeZeroPadding(maxBits: 16)
 
         return MP4AACAudioSpecificConfig(
             audioObjectType: objectType,

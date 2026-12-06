@@ -2,10 +2,24 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-public enum SampleBufferPlaybackError: Error, Equatable {
+public enum SampleBufferPlaybackError: Error, Equatable, LocalizedError {
     case invalidRate
     case formatDescriptionCreationFailed(OSStatus)
     case sampleBufferCreationFailed(OSStatus)
+    case audioRendererFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidRate:
+            return "The Sample Buffer playback rate is invalid."
+        case let .formatDescriptionCreationFailed(status):
+            return "Could not create the Sample Buffer format description (OSStatus \(status))."
+        case let .sampleBufferCreationFailed(status):
+            return "Could not create the Sample Buffer (OSStatus \(status))."
+        case let .audioRendererFailed(reason):
+            return "The AAC audio renderer failed: \(reason)"
+        }
+    }
 }
 
 /// Shared audio/video media clock backed by AVSampleBufferRenderSynchronizer.
@@ -37,6 +51,9 @@ public final class SampleBufferPlaybackClock {
 
     public init(audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain) {
         synchronizer = AVSampleBufferRenderSynchronizer()
+        // The engine has its own bounded pre-roll policy. Do not let the
+        // synchronizer's sufficient-data heuristic indefinitely delay startup.
+        synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
         audioRenderer = AVSampleBufferAudioRenderer()
         audioRenderer.audioTimePitchAlgorithm = audioPitchAlgorithm
         synchronizer.addRenderer(audioRenderer)
@@ -77,6 +94,17 @@ public final class SampleBufferPlaybackClock {
 
     public var timebase: CMTimebase? { synchronizer.timebase }
     public var rate: Float { synchronizer.rate }
+    public var synchronizerTimeSeconds: Double {
+        guard let timebase else { return .nan }
+        return CMTimebaseGetTime(timebase).seconds
+    }
+    public var audioRendererIsFailed: Bool { audioRenderer.status == .failed }
+    public var audioRendererFailure: Error? {
+        guard audioRendererIsFailed else { return nil }
+        return SampleBufferPlaybackError.audioRendererFailed(
+            audioRendererErrorDescription ?? "The renderer entered failed status without an NSError."
+        )
+    }
     public var audioPitchAlgorithm: AVAudioTimePitchAlgorithm {
         get { audioRenderer.audioTimePitchAlgorithm }
         set { audioRenderer.audioTimePitchAlgorithm = newValue }

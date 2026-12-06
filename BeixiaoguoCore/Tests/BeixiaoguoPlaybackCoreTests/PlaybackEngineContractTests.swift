@@ -22,6 +22,11 @@ final class PlaybackEngineContractTests: XCTestCase {
         XCTAssertThrowsError(try engine.setRate(.nan))
     }
 
+    func testSampleBufferSynchronizerDoesNotDelayRequestedStartRate() {
+        let clock = SampleBufferPlaybackClock()
+        XCTAssertFalse(clock.synchronizer.delaysRateChangeUntilHasSufficientMediaData)
+    }
+
     func testEngineKindsRemainExplicitAndStable() {
         XCTAssertEqual(PlaybackEngineKind.avPlayer.rawValue, "avPlayer")
         XCTAssertEqual(PlaybackEngineKind.beixiaoguoPlaybackCore.rawValue, "beixiaoguoPlaybackCore")

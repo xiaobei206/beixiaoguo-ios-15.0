@@ -227,13 +227,21 @@ public final class PlayerManager: ObservableObject {
                 "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames)",
                 "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
                 "hardwareCodecSupported=\(customMP4Engine.hardwareCodecSupported), runtimeHardwareAccelerated=\(runtimeHardware), hardwareState=\(customMP4Engine.hardwareDiagnosticDescription)",
+                "audioRendererStatus=\(customMP4Engine.audioRendererStatusDescription)",
+                "audioRendererError=\(customMP4Engine.audioRendererErrorDescription ?? "none")",
+                "displayLayerStatus=\(customMP4Engine.displayLayerStatusDescription)",
+                "synchronizerTime=\(customMP4Engine.synchronizerTimeSeconds)",
                 "audioTimePitchAlgorithm=\(String(describing: customMP4Engine.audioPitchAlgorithm))",
                 "AV_sync_offset_ms=UNKNOWN(no independent audio/video renderer clock measurement)"
             ]
         } else {
             customMetrics = [
                 "customCodec=UNKNOWN(not-active), resolution=UNKNOWN(not-active), sourceFPS=UNKNOWN(not-active), VT_hardwareDecode=UNKNOWN(not-active)",
-                "customDecodeFPS=UNKNOWN(not-active), rendererEnqueueFPS=UNKNOWN(not-active), droppedDecodedFrames=UNKNOWN(not-active), AV_sync_offset_ms=UNKNOWN(not-active)"
+                "customDecodeFPS=UNKNOWN(not-active), rendererEnqueueFPS=UNKNOWN(not-active), droppedDecodedFrames=UNKNOWN(not-active), AV_sync_offset_ms=UNKNOWN(not-active)",
+                "audioRendererStatus=UNKNOWN(not-active)",
+                "audioRendererError=UNKNOWN(not-active)",
+                "displayLayerStatus=UNKNOWN(not-active)",
+                "synchronizerTime=UNKNOWN(not-active)"
             ]
         }
         var snapshot = [
@@ -375,6 +383,9 @@ public final class PlayerManager: ObservableObject {
         shouldResumeAfterBackground = false
         guard let engine = customMP4Engine else { return }
         do {
+#if os(iOS)
+            try activateAudioSessionForCustomPlayback()
+#endif
             try engine.setRate(speed)
             try engine.resume()
             isPlaying = true
@@ -415,6 +426,19 @@ public final class PlayerManager: ObservableObject {
             if sceneIsBackgrounded && !isCustomSampleBufferPiPActive {
                 shouldResumeAfterBackground = true
                 return
+            }
+            if customMP4Engine != nil {
+                do {
+                    try activateAudioSessionForCustomPlayback()
+                } catch {
+                    Task { @MainActor [weak self] in
+                        await self?.fallbackToAVPlayer(
+                            reason: "Audio session activation failed after interruption: \(error.localizedDescription)",
+                            routeReason: .customEngineInitializationFailed
+                        )
+                    }
+                    return
+                }
             }
             resumeAtSelectedSpeed(path: "audio_interruption_ended")
             sampleBufferPiPSession?.invalidatePlaybackState()
@@ -1572,6 +1596,14 @@ public final class PlayerManager: ObservableObject {
         customRendererEnqueueFPS = 0
     }
 
+#if os(iOS)
+    private func activateAudioSessionForCustomPlayback() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .moviePlayback)
+        try session.setActive(true)
+    }
+#endif
+
     private func activateCustomMP4EngineIfEligible(
         using loader: StreamLoader?,
         resumeAt: Double,
@@ -1614,6 +1646,9 @@ public final class PlayerManager: ObservableObject {
 
         let engine: CustomMP4Engine
         do {
+#if os(iOS)
+            try activateAudioSessionForCustomPlayback()
+#endif
             let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
             engine = try await CustomMP4Engine.open(
                 source: loader,
