@@ -427,7 +427,13 @@ struct PlayerScreen: View {
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
                 } else if playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
-                    DanmakuOverlay(player: player)
+                    DanmakuOverlay(
+                        player: player,
+                        clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        generation: player.danmakuGeneration,
+                        revision: player.danmakuRevision,
+                        showDanmaku: player.showDanmaku
+                    )
                         .frame(width: playerVideoRect.width, height: portraitDanmakuBandHeight)
                         .position(
                             x: playerVideoRect.midX,
