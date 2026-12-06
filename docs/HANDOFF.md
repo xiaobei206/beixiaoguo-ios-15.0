@@ -234,3 +234,8 @@
 - Run #247 passed static compatibility, all 62 SwiftPM tests and the anonymous SDK Smoke Test, but its Simulator Release Build caught two compile errors: the portrait AirPlay call had no callback closure in that SHA, and `AVSampleBufferDisplayLayer.isReadyForDisplay` is only available from iOS 17.4.
 - The portrait AirPlay call is corrected in #248. This commit removes the unavailable SampleBuffer KVO and uses `AVSampleBufferDisplayLayer.status == .rendering` after the first successful display tick as the iOS 15-compatible readiness signal. The existing `AVPlayerLayer.isReadyForDisplay` KVO remains untouched for the fallback path.
 - This signal reports renderer state, not physical panel presentation; diagnostic text and documentation do not label it as measured screen FPS or true display latency.
+
+## SampleBuffer readiness gate scope correction — 2026-12-06
+
+- The iOS 15-compatible readiness implementation uses `AVSampleBufferDisplayLayer.status == .rendering`; the AVPlayer fallback correctly retains `AVPlayerLayer.isReadyForDisplay` KVO.
+- Narrowed the static assertion to prohibit only SampleBuffer's unavailable `isReadyForDisplay` usage, not the separate AVPlayerLayer observer.
