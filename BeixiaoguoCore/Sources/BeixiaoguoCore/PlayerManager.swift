@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import CoreImage
 import CoreVideo
+import Darwin
 import Foundation
 import Openhongguo
 import BeixiaoguoPlaybackCore
@@ -190,6 +191,27 @@ public final class PlayerManager: ObservableObject {
         return max(0, contiguousEnd - current)
     }
 
+    private func physicalFootprintDiagnostic() -> String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        )
+        let status = withUnsafeMutablePointer(to: &info) { infoPointer in
+            infoPointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(
+                    mach_task_self_,
+                    task_flavor_t(TASK_VM_INFO),
+                    $0,
+                    &count
+                )
+            }
+        }
+        guard status == KERN_SUCCESS else {
+            return "UNKNOWN(task_info_status=\(status))"
+        }
+        return String(format: "%.1f MiB", Double(info.phys_footprint) / 1_048_576.0)
+    }
+
     public func playbackDiagnosticSnapshot() -> [String] {
         let item = avPlayer.currentItem
         let fastForward = item.map { value in
@@ -224,8 +246,8 @@ public final class PlayerManager: ObservableObject {
             let runtimeHardware = customMP4Engine.hardwareAccelerationEnabled.map { String($0) } ?? "UNKNOWN(runtime property unavailable)"
             customMetrics = [
                 "customCodec=\(customMP4Engine.videoCodecIdentifier), audioCodec=\(customMP4Engine.audioCodecIdentifier ?? "none")",
-                "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames)",
-                "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
+                "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames), droppedDecodedFramesSource=displaySchedulerSkippedOlderDuePresentationFrames(not-VideoToolbox-decode-failure)",
+                "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), decodedVideoQueueCapacity=\(customMP4Engine.decodedVideoQueueCapacity), peakDecodedQueueFrames=\(customMP4Engine.peakBufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
                 "hardwareCodecSupported=\(customMP4Engine.hardwareCodecSupported), runtimeHardwareAccelerated=\(runtimeHardware), hardwareState=\(customMP4Engine.hardwareDiagnosticDescription)",
                 "audioRendererStatus=\(customMP4Engine.audioRendererStatusDescription)",
                 "audioRendererError=\(customMP4Engine.audioRendererErrorDescription ?? "none")",
@@ -249,6 +271,7 @@ public final class PlayerManager: ObservableObject {
             "playbackEngine=\(playbackEngineDiagnostic)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
+            "processPhysFootprint=\(physicalFootprintDiagnostic())",
             "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, activeEngineRate=\(activePlaybackEngine.mediaClock.rate), avPlayerRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
             "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
             "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",
@@ -315,9 +338,7 @@ public final class PlayerManager: ObservableObject {
     // A wall-clock sampler is independent of AVPlayer's media-time observer, so it
     // continues to capture buffering/waiting while high-rate playback is stalled.
     private var highRateDiagnosticTimer: DispatchSourceTimer?
-    private weak var highRateSampleItem: AVPlayerItem?
-    private var highRateSampleWallTime: TimeInterval?
-    private var highRateSampleMediaTime: Double?
+    private var highRateSampleTracker = PlaybackRateSampler()
 
     init(client: OpenhongguoClient?) {
         self.client = client
@@ -1066,9 +1087,7 @@ public final class PlayerManager: ObservableObject {
     private func applyEffectiveSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
         if abs(speed - rate) > 0.001 {
-            highRateSampleItem = nil
-            highRateSampleWallTime = nil
-            highRateSampleMediaTime = nil
+            highRateSampleTracker.reset()
         }
         speed = rate
 #if os(iOS)
@@ -1117,82 +1136,98 @@ public final class PlayerManager: ObservableObject {
         highRateDiagnosticTimer?.setEventHandler {}
         highRateDiagnosticTimer?.cancel()
         highRateDiagnosticTimer = nil
-        highRateSampleItem = nil
-        highRateSampleWallTime = nil
-        highRateSampleMediaTime = nil
+        highRateSampleTracker.reset()
+    }
+
+    private func highRateSampleFields(
+        identity: PlaybackRateSampleIdentity,
+        wallTime: TimeInterval,
+        mediaTime: Double
+    ) -> (wallDelta: String, mediaDelta: String, observedMediaRate: String) {
+        switch highRateSampleTracker.sample(
+            identity: identity,
+            wallTime: wallTime,
+            mediaTime: mediaTime
+        ) {
+        case .firstSample:
+            return ("FIRST", "FIRST", "UNKNOWN(first-sample-or-new-timeline)")
+        case .invalidSample:
+            return ("UNKNOWN", "UNKNOWN", "UNKNOWN(invalid-sample)")
+        case let .measured(wallDelta, mediaDelta, rate):
+            return (
+                String(format: "%.2f", wallDelta),
+                String(format: "%.2f", mediaDelta),
+                String(format: "%.2fx", rate)
+            )
+        case let .timelineReset(wallDelta, mediaDelta):
+            return (
+                String(format: "%.2f", wallDelta),
+                String(format: "%.2f", mediaDelta),
+                "RESET(seek-or-timeline-rebuild)"
+            )
+        }
     }
 
     private func recordHighRatePlaybackSample() {
         guard speed >= 2.0 else { return }
+        guard let episodeID = currentEpisode?.id else {
+            // Do not carry a rate baseline through a no-item/loading/dismissed period.
+            highRateSampleTracker.reset()
+            return
+        }
+
         let wallTime = ProcessInfo.processInfo.systemUptime
 
         if let customMP4Engine {
             let seconds = customMP4Engine.mediaClock.currentTime.seconds
             let mediaTime = seconds.isFinite ? seconds : position
-            if highRateSampleItem != nil {
-                highRateSampleItem = nil
-                highRateSampleWallTime = nil
-                highRateSampleMediaTime = nil
-            }
-            var wallDeltaText = "FIRST"
-            var mediaDeltaText = "FIRST"
-            var observedRateText = "UNKNOWN(first-sample)"
-            if let previousWall = highRateSampleWallTime,
-               let previousMedia = highRateSampleMediaTime,
-               wallTime > previousWall {
-                let wallDelta = wallTime - previousWall
-                let mediaDelta = mediaTime - previousMedia
-                wallDeltaText = String(format: "%.2f", wallDelta)
-                mediaDeltaText = String(format: "%.2f", mediaDelta)
-                if mediaDelta >= -0.25 {
-                    observedRateText = String(format: "%.2fx", mediaDelta / wallDelta)
-                } else {
-                    observedRateText = "RESET(seek-or-timeline-rebuild)"
-                }
-            }
-            highRateSampleWallTime = wallTime
-            highRateSampleMediaTime = mediaTime
+            let sessionID = generation
+            let engineID = "sample-buffer:\(String(describing: ObjectIdentifier(customMP4Engine)))"
+            let identity = PlaybackRateSampleIdentity(
+                sessionID: sessionID,
+                episodeID: episodeID,
+                engineID: engineID
+            )
+            let sample = highRateSampleFields(
+                identity: identity,
+                wallTime: wallTime,
+                mediaTime: mediaTime
+            )
             recordPlaybackTelemetry(
-                "PLAYBACK_SAMPLE path=high_rate engine=BeixiaoguoPlaybackCore position=\(String(format: "%.2f", mediaTime)) " +
-                "targetRate=\(speed) clockRate=\(customMP4Engine.mediaClock.rate) observedMediaRate=\(observedRateText) " +
-                "wallDelta=\(wallDeltaText) mediaDelta=\(mediaDeltaText) " +
+                "PLAYBACK_SAMPLE path=high_rate sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
+                "engine=BeixiaoguoPlaybackCore position=\(String(format: "%.2f", mediaTime)) " +
+                "targetRate=\(speed) clockRate=\(customMP4Engine.mediaClock.rate) observedMediaRate=\(sample.observedMediaRate) " +
+                "wallDelta=\(sample.wallDelta) mediaDelta=\(sample.mediaDelta) " +
                 "timeControlStatus=\(customMP4Engine.mediaClock.isPaused ? "sampleBufferPaused" : "sampleBufferPlaying") " +
                 "bufferAhead=UNKNOWN(not-AVPlayer-loadedTimeRanges) " +
                 "droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames) " +
+                "droppedDecodedFramesSource=displaySchedulerSkippedOlderDuePresentationFrames " +
                 "decodedQueueFrames=\(customMP4Engine.bufferedDecodedVideoFrames) " +
+                "decodedVideoQueueCapacity=\(customMP4Engine.decodedVideoQueueCapacity) " +
+                "peakDecodedQueueFrames=\(customMP4Engine.peakBufferedDecodedVideoFrames) " +
                 "audioTimePitchAlgorithm=\(String(describing: customMP4Engine.audioPitchAlgorithm))"
             )
             return
         }
 
-        guard let item = avPlayer.currentItem else { return }
+        guard let item = avPlayer.currentItem else {
+            highRateSampleTracker.reset()
+            return
+        }
         let currentTime = avPlayer.currentTime().seconds
         let mediaTime = currentTime.isFinite ? currentTime : position
-
-        if highRateSampleItem !== item {
-            highRateSampleItem = item
-            highRateSampleWallTime = nil
-            highRateSampleMediaTime = nil
-        }
-
-        var wallDeltaText = "FIRST"
-        var mediaDeltaText = "FIRST"
-        var observedRateText = "UNKNOWN(first-sample)"
-        if let previousWall = highRateSampleWallTime,
-           let previousMedia = highRateSampleMediaTime,
-           wallTime > previousWall {
-            let wallDelta = wallTime - previousWall
-            let mediaDelta = mediaTime - previousMedia
-            wallDeltaText = String(format: "%.2f", wallDelta)
-            mediaDeltaText = String(format: "%.2f", mediaDelta)
-            if mediaDelta >= -0.25 {
-                observedRateText = String(format: "%.2fx", mediaDelta / wallDelta)
-            } else {
-                observedRateText = "RESET(seek-or-item-time-jump)"
-            }
-        }
-        highRateSampleWallTime = wallTime
-        highRateSampleMediaTime = mediaTime
+        let sessionID = generation
+        let engineID = "avplayer-item:\(String(describing: ObjectIdentifier(item)))"
+        let identity = PlaybackRateSampleIdentity(
+            sessionID: sessionID,
+            episodeID: episodeID,
+            engineID: engineID
+        )
+        let sample = highRateSampleFields(
+            identity: identity,
+            wallTime: wallTime,
+            mediaTime: mediaTime
+        )
 
         let ready = item.status == .readyToPlay
         let likelyToKeepUp = ready ? String(item.isPlaybackLikelyToKeepUp) : "UNKNOWN(not-ready)"
@@ -1205,9 +1240,9 @@ public final class PlayerManager: ObservableObject {
         let observedBitrate = access.map { String(Int($0.observedBitrate)) } ?? "UNKNOWN"
 
         recordPlaybackTelemetry(
-            "PLAYBACK_SAMPLE path=high_rate position=\(String(format: "%.2f", mediaTime)) " +
-            "targetRate=\(speed) actualRate=\(avPlayer.rate) observedMediaRate=\(observedRateText) " +
-            "wallDelta=\(wallDeltaText) mediaDelta=\(mediaDeltaText) " +
+            "PLAYBACK_SAMPLE path=high_rate sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
+            "position=\(String(format: "%.2f", mediaTime)) targetRate=\(speed) actualRate=\(avPlayer.rate) " +
+            "observedMediaRate=\(sample.observedMediaRate) wallDelta=\(sample.wallDelta) mediaDelta=\(sample.mediaDelta) " +
             "timeControlStatus=\(String(describing: avPlayer.timeControlStatus)) " +
             "waitingReason=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil") " +
             "bufferAhead=\(bufferAhead) likelyToKeepUp=\(likelyToKeepUp) " +

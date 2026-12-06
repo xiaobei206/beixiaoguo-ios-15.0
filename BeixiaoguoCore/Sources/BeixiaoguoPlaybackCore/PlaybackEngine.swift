@@ -152,6 +152,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var decodedVideoFrames: Int { videoPipeline.decodedFrames }
     public var pendingCompressedVideoSamples: Int { videoPipeline.pendingCompressedSamples }
     public var bufferedDecodedVideoFrames: Int { videoPipeline.bufferedDecodedFrames }
+    /// Calculated queue capacity after reserving HEVC reorder and decoder in-flight slots.
+    public var decodedVideoQueueCapacity: Int { videoPipeline.maximumQueuedFrames }
+    public var peakBufferedDecodedVideoFrames: Int { videoPipeline.peakBufferedFrames }
     public var droppedDecodedVideoFrames: Int { videoPipeline.droppedDecodedFrames }
     public var submittedAudioSamples: Int { audioPipeline?.submittedSamples ?? 0 }
     public var latestEnqueuedVideoFrame: DecodedVideoFrame? { videoPipeline.latestEnqueuedFrame }

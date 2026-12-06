@@ -72,6 +72,7 @@ public final class PlaybackVideoOutputPump {
     private let enqueueHandler: EnqueueHandler
     private let onFrameSlotReleased: () -> Void
     private var droppedFrameCount = 0
+    private var peakBufferedFrameCountStorage = 0
 
     public init(
         capacity: Int = 12,
@@ -97,6 +98,21 @@ public final class PlaybackVideoOutputPump {
         return droppedFrameCount
     }
 
+    /// Highest observed number of decoded frame references waiting in the
+    /// presentation reorder queue or renderer-backpressure slot.
+    public var peakBufferedFrameCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return peakBufferedFrameCountStorage
+    }
+
+    private func updatePeakBufferedFrameCountLocked() {
+        peakBufferedFrameCountStorage = max(
+            peakBufferedFrameCountStorage,
+            reorderBuffer.count + (pendingEnqueue == nil ? 0 : 1)
+        )
+    }
+
     /// One bounded CVImageBuffer reference for an episode-transition preview.
     public var lastEnqueuedFrame: DecodedVideoFrame? {
         lock.lock()
@@ -110,6 +126,7 @@ public final class PlaybackVideoOutputPump {
         lock.lock()
         defer { lock.unlock() }
         try reorderBuffer.insert(frame, presentationTime: frame.presentationTime)
+        updatePeakBufferedFrameCountLocked()
     }
 
     /// Must be called from the display refresh callback. safeBefore is an
@@ -569,6 +586,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     public var hardwareAccelerationEnabled: Bool? { decoder.isHardwareAccelerated }
     public var bufferedDecodedFrames: Int { outputPump.bufferedFrameCount }
     public var droppedDecodedFrames: Int { outputPump.droppedDecodedFrameCount }
+    public var peakBufferedFrames: Int { outputPump.peakBufferedFrameCount }
     /// Latest frame accepted by the renderer, not a physical-present counter.
     public var latestEnqueuedFrame: DecodedVideoFrame? { outputPump.lastEnqueuedFrame }
 

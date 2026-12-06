@@ -129,9 +129,78 @@ final class PlaybackSchedulingTests: XCTestCase {
                 $0 as? PlaybackSchedulingError,
                 .capacityExceeded(limit: 1)
             )
+            XCTAssertTrue($0.localizedDescription.contains("limit=1"))
         }
         XCTAssertEqual(buffer.count, 1)
         XCTAssertEqual(buffer.removeReady(through: time(100)).map(\.payload), ["kept"])
+    }
+
+    func testRateSamplerNeverComparesAcrossPlaybackSessionsOrEpisodes() {
+        var sampler = PlaybackRateSampler()
+        let firstEpisode = PlaybackRateSampleIdentity(
+            sessionID: 1,
+            episodeID: "episode-1",
+            engineID: "sample-buffer-1"
+        )
+        XCTAssertEqual(
+            sampler.sample(identity: firstEpisode, wallTime: 10, mediaTime: 1.34),
+            .firstSample
+        )
+        if case let .measured(_, _, rate) = sampler.sample(
+            identity: firstEpisode,
+            wallTime: 11,
+            mediaTime: 4.34
+        ) {
+            XCTAssertEqual(rate, 3.0, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected a 3x measurement within one playback timeline")
+        }
+
+        let nextEpisode = PlaybackRateSampleIdentity(
+            sessionID: 2,
+            episodeID: "episode-2",
+            engineID: "sample-buffer-2"
+        )
+        XCTAssertEqual(
+            sampler.sample(identity: nextEpisode, wallTime: 12, mediaTime: 1.77),
+            .firstSample
+        )
+        if case let .measured(_, _, rate) = sampler.sample(
+            identity: nextEpisode,
+            wallTime: 13,
+            mediaTime: 4.77
+        ) {
+            XCTAssertEqual(rate, 3.0, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected a fresh 3x measurement after the episode switch")
+        }
+    }
+
+    func testRateSamplerRecognizesTimelineRebuildAndStartsFreshBaseline() {
+        var sampler = PlaybackRateSampler()
+        let identity = PlaybackRateSampleIdentity(
+            sessionID: 7,
+            episodeID: "episode-7",
+            engineID: "sample-buffer-7"
+        )
+        XCTAssertEqual(
+            sampler.sample(identity: identity, wallTime: 20, mediaTime: 8.42),
+            .firstSample
+        )
+        if case .timelineReset = sampler.sample(identity: identity, wallTime: 21, mediaTime: 1.34) {
+            // A backwards jump is a timeline rebuild, not a negative playback rate.
+        } else {
+            XCTFail("Expected a timeline reset after a backward position jump")
+        }
+        if case let .measured(_, _, rate) = sampler.sample(
+            identity: identity,
+            wallTime: 22,
+            mediaTime: 4.34
+        ) {
+            XCTAssertEqual(rate, 3.0, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected sampling to resume from the reset baseline")
+        }
     }
 
     func testInvalidPTSIsRejected() {

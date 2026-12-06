@@ -427,3 +427,15 @@
 - Danmaku text and NSShadow are rasterized once through UIGraphicsImageRenderer into CGImage-backed CALayers; no CATextLayer live shadow pass remains.
 - DanmakuOverlay no longer observes the entire PlayerManager; its coordinator compares active clock identity, generation, revision and enabled state before materializing the comments array. PlayerLayerSurface no longer forces layout on every SwiftUI update, and its SampleBuffer layer frame is updated only when bounds change under a disabled-actions CATransaction.
 - These additional UI/performance changes require fresh CI. Device-level iPhone 13 Pro Max / iOS 16.1 visual confirmation remains outstanding.
+
+
+## High-rate timeline isolation and queue diagnostics — 2026-12-07
+
+- Audited live main at base f74da9685edbc2d0ad4127281d66978a4dc5c04a against the 3x/4x device trace. loadEpisode does currently wait for AVPlayerItem.readyToPlay before calling activateCustomMP4EngineIfEligible; therefore AVPlayer preflight is a confirmed startup cost. The bypass remains a separate P1 architecture change and was not bundled into this diagnostic fix.
+- CustomMP4Engine.setRate and VideoToolboxMP4PlaybackPipeline.setRate do not explicitly pause or flush the synchronizer. The logged sampleBufferPaused immediately after a rate switch needs runtime/state-transition evidence; do not attribute it to an unconditional flush.
+- droppedDecodedFrames comes from PlaybackDisplayScheduler skipping older due decoded presentation frames before enqueue. It is not a count of VideoToolbox decoder failures. Diagnostics now label the source explicitly.
+- High-rate sampling now uses session generation, episode ID, and active engine/item identity. A new identity starts a fresh baseline, and a backward jump is reported as a timeline reset; positions from adjacent episodes are no longer divided into misleading sub-1x values.
+- Added current decoded queue capacity and observed queue high-water mark alongside current depth. Capacity is still computed from reorder depth, VideoToolbox in-flight budget, decode-ahead target and estimated frame memory (hard cap 64 / estimated decoded-frame budget 256 MiB); it must not be forced to 8 frames without a supported codec-aware design.
+- Diagnostic snapshot now reports process phys_footprint through TASK_VM_INFO when the OS permits it. This is a process-level observation, not a per-queue allocation measurement; compare on the physical device during repeatable 20-episode switching.
+- PlaybackSchedulingError now provides a localized explanation, and deterministic tests cover rate-sampler episode/session isolation, timeline reset and queue overflow wording.
+- Validation status: CI and simulator checks are pending for this source change; physical-device playback acceptance remains unverified until the repeatable high-rate/switching test is run on the target iPhone. No version bump, tag, or Release is part of this diagnostic change.

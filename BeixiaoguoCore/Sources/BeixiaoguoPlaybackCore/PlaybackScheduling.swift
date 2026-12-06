@@ -3,9 +3,90 @@ import Foundation
 
 /// Errors are deliberately back-pressure oriented: a full reorder queue must
 /// stop accepting decoded output rather than silently discard a frame.
-public enum PlaybackSchedulingError: Error, Equatable {
+public enum PlaybackSchedulingError: Error, Equatable, LocalizedError {
     case invalidTimestamp
     case capacityExceeded(limit: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidTimestamp:
+            return "A decoded video frame has an invalid presentation timestamp."
+        case let .capacityExceeded(limit):
+            return "Decoded-frame presentation queue capacity exceeded (limit=\(limit)); decoded output could not be queued."
+        }
+    }
+}
+
+/// Identity for one uninterrupted playback timeline. Media positions from
+/// different episodes or engine instances must never be used in one rate delta.
+public struct PlaybackRateSampleIdentity: Equatable {
+    public let sessionID: Int
+    public let episodeID: String
+    public let engineID: String
+
+    public init(sessionID: Int, episodeID: String, engineID: String) {
+        self.sessionID = sessionID
+        self.episodeID = episodeID
+        self.engineID = engineID
+    }
+}
+
+public enum PlaybackRateSampleResult: Equatable {
+    case firstSample
+    case invalidSample
+    case measured(wallDelta: Double, mediaDelta: Double, rate: Double)
+    case timelineReset(wallDelta: Double, mediaDelta: Double)
+}
+
+/// Stateful rate sampler that discards its baseline whenever timeline identity
+/// changes, and treats a backward media-time jump as a timeline reset.
+public struct PlaybackRateSampler {
+    private var identity: PlaybackRateSampleIdentity?
+    private var previousWallTime: TimeInterval?
+    private var previousMediaTime: Double?
+
+    public init() {}
+
+    public mutating func reset() {
+        identity = nil
+        previousWallTime = nil
+        previousMediaTime = nil
+    }
+
+    public mutating func sample(
+        identity newIdentity: PlaybackRateSampleIdentity,
+        wallTime: TimeInterval,
+        mediaTime: Double
+    ) -> PlaybackRateSampleResult {
+        guard wallTime.isFinite, mediaTime.isFinite else {
+            return .invalidSample
+        }
+
+        guard identity == newIdentity,
+              let previousWallTime,
+              let previousMediaTime else {
+            identity = newIdentity
+            self.previousWallTime = wallTime
+            self.previousMediaTime = mediaTime
+            return .firstSample
+        }
+
+        guard wallTime > previousWallTime else {
+            self.previousWallTime = wallTime
+            self.previousMediaTime = mediaTime
+            return .firstSample
+        }
+
+        let wallDelta = wallTime - previousWallTime
+        let mediaDelta = mediaTime - previousMediaTime
+        self.previousWallTime = wallTime
+        self.previousMediaTime = mediaTime
+
+        if mediaDelta < -0.25 {
+            return .timelineReset(wallDelta: wallDelta, mediaDelta: mediaDelta)
+        }
+        return .measured(wallDelta: wallDelta, mediaDelta: mediaDelta, rate: mediaDelta / wallDelta)
+    }
 }
 
 /// A bounded, stable presentation-time reorder queue.

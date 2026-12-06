@@ -861,8 +861,13 @@ assert "audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault"
 
 assert "PLAYBACK_SAMPLE path=high_rate" in manager, "Missing wall-clock high-rate playback sampling."
 assert "DispatchSource.makeTimerSource(queue: .main)" in manager, "High-rate sampling must use a wall-clock timer, not only media-time callbacks."
+assert "PlaybackRateSampler" in manager, "Rate sampling must be identity-aware."
+assert "sessionID=" in manager and "episodeID=" in manager and "engineID=" in manager, "Rate samples must identify their playback timeline."
 assert "observedMediaRate=" in manager and "bufferAhead=" in manager, "High-rate sampling must expose media-time progress and buffer depth."
-assert "PLAYBACK_RATE_CHANGE_RESULT" in manager, "Playback rate changes must record actual AVPlayer state after application."
+assert "task_vm_info_data_t" in manager and "TASK_VM_INFO" in manager and "processPhysFootprint=" in manager, "Diagnostics must report process physical footprint when available."
+assert "decodedVideoQueueCapacity" in manager and "peakDecodedQueueFrames=" in manager, "Diagnostics must distinguish queue depth from capacity and peak."
+assert "droppedDecodedFramesSource=displaySchedulerSkippedOlderDuePresentationFrames" in manager, "Dropped-frame telemetry must identify scheduler skips separately from decoder failures."
+assert "PLAYBACK_RATE_CHANGE_RESULT" in manager, "Playback rate changes must record actual engine state after application."
 print("OS-specific high-rate playback and diagnostic regression checks passed.")
 PY
 
