@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  group: beixiaoguo-ios15-${github.workflow}-${github.ref}-${github.sha}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +38,26 @@ jobs:
 
           version = sys.argv[1]
           project = pathlib.Path("project.yml").read_text()
-          match = re.search(r'^\s+MARKETING_VERSION:\s*"([^"]+)"\s*        run: |
+          match = re.search(r'^\s+MARKETING_VERSION:\s*"([^"]+)"\s*$', project, re.M)
+          if not match:
+              raise SystemExit("MARKETING_VERSION is missing from project.yml")
+          if match.group(1) != version:
+              raise SystemExit(
+                  f"Version mismatch: .release-version={version}, "
+                  f"project.yml MARKETING_VERSION={match.group(1)}"
+              )
+          print(f"Release version verified: {version}")
+          PY
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+            if [[ "$TAG_VERSION" != "$VERSION" ]]; then
+              echo "::error::Tag v$TAG_VERSION does not match .release-version $VERSION"
+              exit 1
+            fi
+          fi
+
+      - name: Inspect toolchain
+        run: |
           xcodebuild -version
           swift --version
           brew install xcodegen
@@ -142,6 +161,7 @@ jobs:
         with:
           name: beixiaoguo-ios-15.0-release
           path: dist
+
       - name: Publish and verify formal GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,13 +171,12 @@ jobs:
           TAG="v$VERSION"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
 
-          # A pre-existing tag must identify this exact commit; never overwrite
-          # a release with binaries built from a different source revision.
+          # Never replace assets under a tag that points to another source commit.
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
           if git rev-parse --verify "$TAG^{commit}" >/dev/null 2>&1; then
             TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
             if [[ "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
-              echo "::error::Tag $TAG points to $TAG_COMMIT, not this build commit $GITHUB_SHA"
+              echo "::error::Tag $TAG points to $TAG_COMMIT, not this tested commit $GITHUB_SHA"
               exit 1
             fi
           fi
@@ -218,5 +237,5 @@ jobs:
           if empty:
               raise SystemExit(f"Release assets are empty: {empty}")
           print(f"Verified formal release: {release['url']}")
-          print(f"Verified tag: {expected_tag}; assets: {len(required)}; draft=false; prerelease=false")
+          print(f"Verified tag: {expected_tag}; required assets: {len(required)}; draft=false; prerelease=false")
           PY
