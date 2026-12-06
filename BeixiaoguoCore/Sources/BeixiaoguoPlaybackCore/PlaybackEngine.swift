@@ -162,6 +162,24 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
     public var synchronizerTimeSeconds: Double { playbackClock.synchronizerTimeSeconds }
 
+    /// Snapshot keeps engine intent and video-clock pause state visible together.
+    public var playbackStateDiagnostic: String {
+        lock.lock()
+        let snapshotStarted = started
+        let snapshotStopped = stopped
+        let snapshotUserPaused = userPaused
+        let snapshotSeeking = seeking
+        let snapshotRate = requestedRate
+        let currentVideo = videoPipeline
+        lock.unlock()
+
+        let expectedPlaying = snapshotStarted && !snapshotStopped &&
+            !snapshotUserPaused && !snapshotSeeking
+        return "expectedPlaying=\(expectedPlaying), userPaused=\(snapshotUserPaused), seeking=\(snapshotSeeking), " +
+            "clockStartUserPaused=\(currentVideo.isUserPaused), clockStarted=\(currentVideo.isClockStarted), " +
+            "synchronizerRate=\(playbackClock.rate), requestedRate=\(snapshotRate)"
+    }
+
     private let lock = NSLock()
     private var started = false
     private var stopped = false
@@ -512,6 +530,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let mediaSeconds = mediaClock.currentTime.seconds
         let currentRate = playbackClock.rate
         let hasFirstFrame = videoPipeline.hasEnqueuedFirstFrame
+        let clockStartUserPaused = videoPipeline.isUserPaused
+        let clockStarted = videoPipeline.isClockStarted
         let audioIsPrimed = audioPipeline?.isPrimed ?? true
         let submittedVideo = videoPipeline.submittedSamples
         let decodedQueue = videoPipeline.bufferedDecodedFrames
@@ -523,7 +543,11 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         lock.lock()
         defer { lock.unlock() }
 
-        guard started, !stopped, !userPaused, !seeking else {
+        let engineUserPaused = userPaused
+        let engineSeeking = seeking
+        let requestedRateAtCheck = requestedRate
+        let expectedPlaying = started && !stopped && !engineUserPaused && !engineSeeking
+        guard expectedPlaying else {
             clockProgressBaselineHostTime = nil
             clockProgressBaselineMediaTime = nil
             previousClockCheckHostTime = nil
@@ -567,7 +591,13 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         ) else { return nil }
 
         let detail = String(
-            format: "mediaClock=%.3f sec, synchronizerTime=%.3f sec, synchronizerRate=%.2fx, hasEnqueuedFirstFrame=%@, audioIsPrimed=%@, submittedVideo=%d, decodedQueue=%d, submittedAAC=%d, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@",
+            format: "expectedPlaying=%@, userPaused=%@, seeking=%@, clockStartUserPaused=%@, clockStarted=%@, requestedRate=%.2fx, mediaClock=%.3f sec, synchronizerTime=%.3f sec, synchronizerRate=%.2fx, hasEnqueuedFirstFrame=%@, audioIsPrimed=%@, submittedVideo=%d, decodedQueue=%d, submittedAAC=%d, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@",
+            String(expectedPlaying),
+            String(engineUserPaused),
+            String(engineSeeking),
+            String(clockStartUserPaused),
+            String(clockStarted),
+            Double(requestedRateAtCheck),
             mediaSeconds,
             synchronizerSeconds,
             Double(currentRate),

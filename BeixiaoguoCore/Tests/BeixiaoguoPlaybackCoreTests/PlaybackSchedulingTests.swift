@@ -127,7 +127,7 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertThrowsError(try buffer.insert("not accepted", presentationTime: time(200))) {
             XCTAssertEqual(
                 $0 as? PlaybackSchedulingError,
-                .capacityExceeded(limit: 1)
+                .capacityExceeded(current: 1, limit: 1)
             )
         }
         XCTAssertEqual(buffer.count, 1)
@@ -426,6 +426,60 @@ final class PlaybackSchedulingTests: XCTestCase {
             userInfo: [AVSampleBufferAudioRendererFlushTimeKey: NSValue(time: expected)]
         )
         wait(for: [expectation], timeout: 1.0)
+    }
+
+
+    func testPlaybackFramePermitGateBoundsConcurrentUseAndHandsOffReleasedPermits() async {
+        let gate = PlaybackFramePermitGate(limit: 2)
+        let first = await gate.acquire()
+        let second = await gate.acquire()
+        XCTAssertTrue(first)
+        XCTAssertTrue(second)
+
+        let waiter = Task { await gate.acquire() }
+        for _ in 0..<100 {
+            if await gate.waiterCount == 1 { break }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let waitingCount = await gate.waiterCount
+        XCTAssertEqual(waitingCount, 1)
+
+        await gate.release()
+        let third = await waiter.value
+        XCTAssertTrue(third)
+        let availableAfterHandoff = await gate.availableCount
+        let inUseAfterHandoff = await gate.inUseCount
+        XCTAssertEqual(availableAfterHandoff, 0)
+        XCTAssertEqual(inUseAfterHandoff, 2)
+
+        await gate.release()
+        await gate.release()
+        let availableAfterDrain = await gate.availableCount
+        let inUseAfterDrain = await gate.inUseCount
+        XCTAssertEqual(availableAfterDrain, 2)
+        XCTAssertEqual(inUseAfterDrain, 0)
+        await gate.cancel()
+    }
+
+    func testPlaybackFramePermitGateCancellationWakesWaitersAndIgnoresLateRelease() async {
+        let gate = PlaybackFramePermitGate(limit: 1)
+        let first = await gate.acquire()
+        XCTAssertTrue(first)
+
+        let waiter = Task { await gate.acquire() }
+        for _ in 0..<100 {
+            if await gate.waiterCount == 1 { break }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let waitingCount = await gate.waiterCount
+        XCTAssertEqual(waitingCount, 1)
+
+        await gate.cancel()
+        let acquiredAfterCancellation = await waiter.value
+        XCTAssertFalse(acquiredAfterCancellation)
+        await gate.release()
+        let availableAfterLateRelease = await gate.availableCount
+        XCTAssertEqual(availableAfterLateRelease, 0)
     }
 
 }
