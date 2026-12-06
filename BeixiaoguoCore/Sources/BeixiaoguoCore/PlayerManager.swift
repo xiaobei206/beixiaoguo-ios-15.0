@@ -155,7 +155,9 @@ public final class PlayerManager: ObservableObject {
     }
 
     public var currentBufferAheadSeconds: Double? {
-        guard let item = avPlayer.currentItem else { return nil }
+        // loadedTimeRanges belong to AVPlayerItem; the custom engine exposes
+        // decoded-frame queue depth separately and must not reuse this value.
+        guard customMP4Engine == nil, let item = avPlayer.currentItem else { return nil }
         let seconds = avPlayer.currentTime().seconds
         let current = seconds.isFinite ? seconds : position
         guard current.isFinite else { return nil }
@@ -635,10 +637,17 @@ public final class PlayerManager: ObservableObject {
         holdStartedFromLock = false
         doubleSpeedState = .off
         applyEffectiveSpeed(rate)
+        let activeClock = activePlaybackEngine.mediaClock
+        let actualRate = activeClock.rate
+        let playbackState = customMP4Engine == nil
+            ? String(describing: avPlayer.timeControlStatus)
+            : (activeClock.isPaused ? "sampleBufferPaused" : "sampleBufferPlaying")
+        let waitingReason = customMP4Engine == nil
+            ? (avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")
+            : "UNKNOWN(sample-buffer synchronizer has no AVPlayer waiting reason)"
         recordPlaybackTelemetry(
-            "PLAYBACK_RATE_CHANGE_RESULT targetSpeed=\(rate) actualRate=\(avPlayer.rate) " +
-            "timeControlStatus=\(String(describing: avPlayer.timeControlStatus)) " +
-            "waitingReason=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")"
+            "PLAYBACK_RATE_CHANGE_RESULT engine=\(isUsingCustomMP4Engine ? "BeixiaoguoPlaybackCore" : "AVPlayer") targetSpeed=\(rate) actualRate=\(actualRate) " +
+            "timeControlStatus=\(playbackState) waitingReason=\(waitingReason)"
         )
     }
 
@@ -739,8 +748,49 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func recordHighRatePlaybackSample() {
-        guard speed >= 2.0, let item = avPlayer.currentItem else { return }
+        guard speed >= 2.0 else { return }
         let wallTime = ProcessInfo.processInfo.systemUptime
+
+        if let customMP4Engine {
+            let seconds = customMP4Engine.mediaClock.currentTime.seconds
+            let mediaTime = seconds.isFinite ? seconds : position
+            if highRateSampleItem != nil {
+                highRateSampleItem = nil
+                highRateSampleWallTime = nil
+                highRateSampleMediaTime = nil
+            }
+            var wallDeltaText = "FIRST"
+            var mediaDeltaText = "FIRST"
+            var observedRateText = "UNKNOWN(first-sample)"
+            if let previousWall = highRateSampleWallTime,
+               let previousMedia = highRateSampleMediaTime,
+               wallTime > previousWall {
+                let wallDelta = wallTime - previousWall
+                let mediaDelta = mediaTime - previousMedia
+                wallDeltaText = String(format: "%.2f", wallDelta)
+                mediaDeltaText = String(format: "%.2f", mediaDelta)
+                if mediaDelta >= -0.25 {
+                    observedRateText = String(format: "%.2fx", mediaDelta / wallDelta)
+                } else {
+                    observedRateText = "RESET(seek-or-timeline-rebuild)"
+                }
+            }
+            highRateSampleWallTime = wallTime
+            highRateSampleMediaTime = mediaTime
+            recordPlaybackTelemetry(
+                "PLAYBACK_SAMPLE path=high_rate engine=BeixiaoguoPlaybackCore position=\(String(format: "%.2f", mediaTime)) " +
+                "targetRate=\(speed) clockRate=\(customMP4Engine.mediaClock.rate) observedMediaRate=\(observedRateText) " +
+                "wallDelta=\(wallDeltaText) mediaDelta=\(mediaDeltaText) " +
+                "timeControlStatus=\(customMP4Engine.mediaClock.isPaused ? "sampleBufferPaused" : "sampleBufferPlaying") " +
+                "bufferAhead=UNKNOWN(not-AVPlayer-loadedTimeRanges) " +
+                "droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames) " +
+                "decodedQueueFrames=\(customMP4Engine.bufferedDecodedVideoFrames) " +
+                "audioTimePitchAlgorithm=\(String(describing: customMP4Engine.audioPitchAlgorithm))"
+            )
+            return
+        }
+
+        guard let item = avPlayer.currentItem else { return }
         let currentTime = avPlayer.currentTime().seconds
         let mediaTime = currentTime.isFinite ? currentTime : position
 

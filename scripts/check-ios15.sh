@@ -283,6 +283,14 @@ grep -Fq 'cancelInterruptedVideoGesture()' Beixiaoguo/Views/PlayerScreen.swift |
 grep -Fq 'player.endHold(direction: holdSwipeDirection)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Hold direction must reach PlayerManager."; exit 1; }
 grep -Fq 'case locked' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Missing locked 2x state."; exit 1; }
 grep -Fq 'public func selectSpeed(_ rate: Float)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "Menu rate must use explicit selectSpeed."; exit 1; }
+grep -Fq 'UNKNOWN(not-AVPlayer-loadedTimeRanges)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Custom high-rate telemetry must not present inactive AVPlayer buffer ranges as active-engine data."
+  exit 1
+}
+grep -Fq 'engine=BeixiaoguoPlaybackCore' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Custom high-rate telemetry must identify the active engine and use its synchronizer clock."
+  exit 1
+}
 grep -Fq 'self.doubleSpeedState == .off' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || { echo "KVO must not poison baseSpeed while held/locked."; exit 1; }
 python3 - <<'PY'
 from pathlib import Path

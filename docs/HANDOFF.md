@@ -252,3 +252,10 @@
 - Passed the live size in `updateUIView`, and `nil` during teardown. Strengthened the static gate to require geometry to be supplied in both view creation/update and cleared during dismantle.
 - The iOS 17.4-only `AVSampleBufferDisplayLayer.isReadyForDisplay` usage found in #247/#249 has been removed; SampleBuffer readiness now uses the iOS 15-compatible `.rendering` status while AVPlayerLayer keeps its own readiness KVO.
 - This commit awaits full CI confirmation.
+
+## Active-engine high-rate telemetry correction — 2026-12-06
+
+- During custom-engine playback, the compatibility AVPlayer is intentionally paused. Its `rate`, `timeControlStatus` and `loadedTimeRanges` must not be reported as if they described the active SampleBuffer engine.
+- Speed-change result telemetry now reads the active playback clock. High-rate sampling (2× and above) has a dedicated CustomMP4Engine branch measuring media-time delta against wall time, and reports the actual synchronizer rate, decoded queue, dropped frames and selected AAC pitch algorithm.
+- AVPlayer `loadedTimeRanges`-based buffer-ahead is explicitly UNKNOWN for SampleBuffer playback; decoded queue frames are reported as a separate metric.
+- Static checks now require that distinction.
