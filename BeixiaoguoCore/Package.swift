@@ -20,7 +20,8 @@ let package = Package(
             .product(name: "Openhongguo", package: "openhongguo")
         ]),
         .testTarget(name: "BeixiaoguoPlaybackCoreTests", dependencies: [
-            "BeixiaoguoPlaybackCore"
+            "BeixiaoguoPlaybackCore",
+            "CENC"
         ]),
         .testTarget(name: "BeixiaoguoCoreTests", dependencies: [
             "BeixiaoguoCore",
