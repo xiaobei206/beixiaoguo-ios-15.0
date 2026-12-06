@@ -1521,7 +1521,6 @@ public final class PlayerManager: ObservableObject {
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
                 using: newLoader,
-                isProtected: result.playback.protected || stream.protected,
                 resumeAt: resumeAt,
                 generation: requestGeneration,
                 shouldAutoplay: shouldAutoplay
@@ -1575,7 +1574,6 @@ public final class PlayerManager: ObservableObject {
 
     private func activateCustomMP4EngineIfEligible(
         using loader: StreamLoader?,
-        isProtected: Bool,
         resumeAt: Double,
         generation requestGeneration: Int,
         shouldAutoplay: Bool = true
@@ -1591,8 +1589,10 @@ public final class PlayerManager: ObservableObject {
         let route = PlaybackEngineRouter.route(
             contentType: contentType,
             policy: labConfig.enginePolicy,
-            customEngineEligible: loader != nil && !isProtected,
-            failureReason: isProtected ? .unsupportedEncryption : nil
+            // StreamLoader decrypts and normalizes supported CENC progressive MP4 in memory.
+            // Let the real demuxer validate the clear byte stream; unsupported inputs fail closed.
+            customEngineEligible: loader != nil,
+            failureReason: nil
         )
         guard route.engine == .beixiaoguoPlaybackCore, let loader else {
             let fallbackReason = route.fallbackReason ?? .customEngineUnavailable
