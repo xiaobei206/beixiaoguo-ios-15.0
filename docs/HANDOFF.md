@@ -386,3 +386,12 @@
 - Latest observed CI before this checkpoint: Run #257 (47629178535) for 5282e090c22cd7f913e139ccef71af967f56e8d3; iOS 15 gate, SDK v1.0.7 resolution/checksum, deterministic tests, anonymous SDK smoke test and Simulator Release Build passed. Device Archive was still in progress when this note was written; no Artifact or Release was yet verified. This run does not contain the PiP/decode-ahead checkpoint above.
 - Still blocking v1.0.43 production acceptance: coordinated AAC/video preroll; audio full flush + serialized automatic-flush recovery; engine EOF/drain/one-shot event and PlayerManager next-episode integration; verified CENC normalization eligibility; renderer/background/audio-session recovery; track rotation support or fail-closed routing; audio pitch timeDomain baseline decoupled from legacy experiment state. Do not publish v1.0.43 or describe 3x PiP as device-validated until these are completed and fresh CI/device evidence is recorded.
 - P1-2 cold-start flow, P1-3 VideoToolbox sample index callback identity, and P1-6 decoder lifecycle async refactor remain eligible for v1.0.44 carry-forward as authorized.
+
+
+## v1.0.45 ProMotion follow-up — 2026-12-06
+
+- Clock drift correction now scales with playback rate: `max(0.30, 0.25 * max(1.0, observedRate))`. Re-anchoring uses the current parent-layer local time converted from `CACurrentMediaTime()`, not the future display-link target timestamp.
+- CADisplayLink is limited to 15–30Hz for comment admission and clock checks. Each movement animation asks Core Animation for an 80–120Hz range. New comments are installed with a speed-scaled scheduling lead of `max(0.5, 0.4 * max(1.0, anchorRate))` media seconds.
+- Danmaku text and NSShadow are rasterized once through UIGraphicsImageRenderer into CGImage-backed CALayers; no CATextLayer live shadow pass remains.
+- DanmakuOverlay no longer observes the entire PlayerManager; its coordinator compares active clock identity, generation, revision and enabled state before materializing the comments array. PlayerLayerSurface no longer forces layout on every SwiftUI update, and its SampleBuffer layer frame is updated only when bounds change under a disabled-actions CATransaction.
+- These additional UI/performance changes require fresh CI. Device-level iPhone 13 Pro Max / iOS 16.1 visual confirmation remains outstanding.

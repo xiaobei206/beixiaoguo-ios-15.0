@@ -901,10 +901,48 @@ assert "animationContainer.timeOffset = mediaTime" in danmaku
 assert "animationContainer.beginTime = hostTime" in danmaku
 assert 'CABasicAnimation(keyPath: "position.x")' in danmaku
 assert "animation.beginTime = flight.enteredAt" in danmaku
+assert "animation.preferredFrameRateRange" in danmaku
+assert "driftThreshold = max(0.30, 0.25 * max(1.0, observedRate))" in danmaku
+assert "layer.convertTime(CACurrentMediaTime(), from: nil)" in danmaku
+assert "schedulingLead = max(0.5, 0.4 * max(1.0, anchorRate))" in danmaku
+assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
+assert "CATextLayer" not in danmaku
 assert "link.targetTimestamp" in danmaku
-assert "CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)" in danmaku
+assert "CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)" in danmaku
+assert "minimum: 80" in danmaku and "maximum: 120" in danmaku and "preferred: 120" in danmaku
 assert "private func update(_ textLayer" not in danmaku
+overlay_start = screen.index("private struct DanmakuOverlay")
+overlay_end = screen.index("private final class DanmakuDisplayLinkProxy", overlay_start)
+overlay = screen[overlay_start:overlay_end]
+assert "@ObservedObject var player: PlayerManager" not in overlay
+assert "func needsRefresh(" in overlay and "guard context.coordinator.needsRefresh(" in overlay
+surface_start = screen.index("private struct PlayerLayerSurface")
+surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
+surface = screen[surface_start:surface_end]
+assert "uiView.setNeedsLayout()" not in surface
+assert "updateAttachedSampleBufferLayerFrameIfNeeded()" in screen
+assert "CATransaction.setDisableActions(true)" in screen[screen.index("private func updateAttachedSampleBufferLayerFrameIfNeeded"):screen.index("func configureSampleBufferLayer")]
+
 advance = danmaku[danmaku.index("private func advance(to mediaTime: Double)"):danmaku.index("private func addLayer(for flight: Flight)")]
 assert "position =" not in advance and "update(" not in advance
 print("ProMotion render-server danmaku animation checks passed.")
+PY
+
+
+# The SampleBuffer layer frame is only committed on an actual bounds change.
+python3 - <<'PY'
+from pathlib import Path
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+surface_start = screen.index("private struct PlayerLayerSurface")
+surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
+surface = screen[surface_start:surface_end]
+assert "uiView.setNeedsLayout()" not in surface
+assert "pictureInPicture.attach(to: uiView.playerLayer)" in surface
+view_start = screen.index("private final class PlayerLayerView")
+view_end = screen.index("private struct PlayerLayerSurface", view_start)
+view = screen[view_start:view_end]
+assert "attachedSampleBufferLayer.frame != bounds" in view
+assert "CATransaction.setDisableActions(true)" in view
+assert "updateAttachedSampleBufferLayerFrameIfNeeded()" in view
+print("PlayerLayerSurface no-op layout and transaction-safe frame checks passed.")
 PY

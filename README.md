@@ -6,6 +6,11 @@
 - 弹幕改为共享 CALayer 时间容器：CAMediaTiming 的 speed/timeOffset/beginTime 对齐活动 PlaybackMediaClock，每条弹幕仅提交一次 position.x CABasicAnimation，由 Core Animation 渲染服务独立插值；CADisplayLink 只负责调度与时钟锚点维护，使用 targetTimestamp 和 60–120Hz preferredFrameRateRange。
 - Info.plist 加入 CADisableMinimumFrameDurationOnPhone=true，允许支持 ProMotion 的 iPhone 使用最高 120Hz 刷新周期。保留 iOS 15.0 部署兼容与 AVPlayer 安全回退路径。
 
+
+- 120Hz 弹幕进一步优化：漂移重同步阈值按当前倍速缩放，CAMediaTiming 锚点使用父层当前本地时间；弹幕位移动画请求 80–120Hz，CADisplayLink 降至 15–30Hz，仅承担入场调度和时钟检查，并按倍速提前创建动画。
+- 文本与 NSShadow 通过 UIGraphicsImageRenderer 一次性栅格化为 CGImage，再由 CALayer.contents 呈现，移除 CATextLayer 的实时阴影渲染；DanmakuOverlay 改为变更签名更新，position 进度刷新不会重复 map 全量弹幕。
+- PlayerLayerSurface 不再对每次 SwiftUI 更新强制 setNeedsLayout，SampleBuffer layer 的 bounds 更新仅在几何变化时以关闭隐式动画的 CATransaction 提交。
+
 验收边界：CI 的 iOS 15 静态门禁、SwiftPM 单测、真实匿名 SDK smoke test、Simulator Release Build、iOS Device Archive 和 SideStore IPA 打包通过不等于 iPhone 13 Pro Max / iOS 16.1 真机已确认 HEVC 红果资源接管、120Hz 弹幕观感或音画同步；这些仍需安装本版本进行设备复测。
 
 ## v1.0.44 · CENC 解密 MP4 自研引擎接管与平滑弹幕时钟（Build 44 · iOS 15.0+）
