@@ -163,7 +163,6 @@ public final class MP4AACAudioPlaybackPipeline {
         audioTrack: MP4SampleTableTrack,
         playbackClock: SampleBufferPlaybackClock,
         maximumLead: CMTime = CMTime(value: 1, timescale: 4),
-        initialMediaTime requestedInitialMediaTime: CMTime? = nil,
         startSampleIndex: Int = 0
     ) throws {
         guard audioTrack.kind == .audio, audioTrack.sampleDescription.isAAC else {
@@ -190,15 +189,11 @@ public final class MP4AACAudioPlaybackPipeline {
             in: audioTrack.samples,
             startingAt: startSampleIndex
         ) {
-            self.initialMediaTime = requestedInitialMediaTime?.isNumeric == true
-                ? requestedInitialMediaTime!
-                : firstPresentationTime
+            self.initialMediaTime = firstPresentationTime
             primed = false
         } else {
             // A trailing region containing only edit-list preroll needs no audio enqueue.
-            self.initialMediaTime = requestedInitialMediaTime?.isNumeric == true
-                ? requestedInitialMediaTime!
-                : .zero
+            self.initialMediaTime = .zero
             primed = true
         }
         sampleFactory = try MP4AACSampleBufferFactory(

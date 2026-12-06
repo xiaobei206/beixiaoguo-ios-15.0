@@ -374,7 +374,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                     demuxer: demuxer,
                     audioTrack: audioTrack,
                     playbackClock: playbackClock,
-                    initialMediaTime: seekPlan.targetPresentationTime,
                     startSampleIndex: audioStart
                 )
             }
