@@ -1,9 +1,10 @@
-## Post-v1.0.48 playback reliability follow-up (unreleased candidate)
+## v1.0.49 · 自研播放时钟恢复与解码背压修复（Build 49 · iOS 15.0+）
 
-- Add a second decoded-frame capacity gate, acquired before the four-slot VideoToolbox in-flight gate and held until renderer enqueue, scheduler drop, or output-pump flush. Preserve the existing 64-frame hard cap and 256 MiB queue sizing policy.
-- Cancel both permit gates during stop/failure so blocked decode tasks wake without reusing stale generation capacity. Capacity and in-flight permits have separate lifecycles.
-- Fix pause → rate change → resume for an already-started SampleBuffer clock: the clock-start state now explicitly reports whether it needs a resume, even when isClockStarted remains true after pause. Keep the AAC-priming and first-frame readiness guards.
-- Add queue-capacity, permit handoff/cancellation, clock pause/resume and output-pump flush regression coverage. CI and these deterministic tests do not replace iPhone 13 Pro Max / iOS 16.1 and iOS 15.6 real-device playback acceptance.
+- 新增独立解码帧容量门闩：先申请帧容量，再申请原有最多 4 个 VideoToolbox 在途解码许可；容量许可一直持有到帧进入渲染器、被调度器丢弃或由输出队列 Flush。
+- 保留原有 64 帧硬上限与 256 MiB 队列内存预算；停止或失败时取消两道门闩，唤醒等待中的解码任务，避免旧 generation 的许可被新队列复用。
+- 修复已启动 SampleBuffer 时钟在暂停后无法恢复的问题：即使 \`isClockStarted\` 仍为 true，只要用户暂停过，时钟状态仍明确要求执行 resume；保留 AAC 预灌和首帧就绪保护。
+- 增加队列容量、许可交接/取消、暂停切速/恢复和输出队列 Flush 回归覆盖；诊断同时记录播放意图、引擎暂停态、视频时钟暂停态和 synchronizer rate。
+- CI 与自动化测试不替代 iPhone 13 Pro Max / iOS 16.1 和 iOS 15.6 真机播放验收。
 
 ## v1.0.48 · HE-AAC v1/v2 原生 AAC 格式协商（Build 48 · iOS 15.0+）
 

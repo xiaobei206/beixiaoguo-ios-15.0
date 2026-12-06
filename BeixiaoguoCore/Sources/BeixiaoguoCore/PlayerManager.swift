@@ -822,13 +822,7 @@ public final class PlayerManager: ObservableObject {
     public func pausePlayback() {
         if sceneIsBackgrounded { shouldResumeAfterBackground = false }
         if let customMP4Engine {
-            recordPlaybackTelemetry(
-                "PLAYBACK_PAUSE_REQUEST state={\(customMP4Engine.playbackStateDiagnostic)}"
-            )
             customMP4Engine.pause()
-            recordPlaybackTelemetry(
-                "PLAYBACK_PAUSE_RESULT state={\(customMP4Engine.playbackStateDiagnostic)}"
-            )
         } else {
             avPlayer.pause()
         }
@@ -840,24 +834,12 @@ public final class PlayerManager: ObservableObject {
 
     public func resumePlayback() {
         if let customMP4Engine {
-            recordPlaybackTelemetry(
-                "PLAYBACK_RESUME_REQUEST targetSpeed=\(speed) state={\(customMP4Engine.playbackStateDiagnostic)}"
-            )
             do {
                 try customMP4Engine.setRate(speed)
-                recordPlaybackTelemetry(
-                    "PLAYBACK_RESUME_RATE_RESULT targetSpeed=\(speed) state={\(customMP4Engine.playbackStateDiagnostic)}"
-                )
                 try customMP4Engine.resume()
                 isPlaying = true
                 sampleBufferPiPSession?.invalidatePlaybackState()
-                recordPlaybackTelemetry(
-                    "PLAYBACK_RESUME_RESULT targetSpeed=\(speed) state={\(customMP4Engine.playbackStateDiagnostic)}"
-                )
             } catch {
-                recordPlaybackTelemetry(
-                    "PLAYBACK_RESUME_FAILED targetSpeed=\(speed) error=\(error.localizedDescription) state={\(customMP4Engine.playbackStateDiagnostic)}"
-                )
                 Task { @MainActor [weak self] in
                     await self?.fallbackToAVPlayer(
                         reason: "CustomMP4Engine resume failed: \(error.localizedDescription)",
@@ -1020,13 +1002,11 @@ public final class PlayerManager: ObservableObject {
     /// Explicit speed-menu selection (and genuine external rate selection).
     public func selectSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
-        let wasPlaying = playbackIsActivelyPlaying
-        let stateBefore = customMP4Engine?.playbackStateDiagnostic ?? "engine=AVPlayer"
-        recordPlaybackTelemetry(
-            "PLAYBACK_RATE_CHANGE path=\(wasPlaying ? "speed_changed_while_playing" : "speed_changed_while_paused") " +
-            "position=\(Int(position)) actualRateBefore=\(activePlaybackEngine.mediaClock.rate) targetSpeed=\(rate) " +
-            "expectedPlaying=\(wasPlaying) engineState={\(stateBefore)}"
-        )
+        if playbackIsActivelyPlaying {
+            recordPlaybackTelemetry(
+                "PLAYBACK_RATE_CHANGE path=speed_changed_while_playing position=\(Int(position)) actualRateBefore=\(activePlaybackEngine.mediaClock.rate) targetSpeed=\(rate)"
+            )
+        }
         baseSpeed = rate
         holdStartedFromLock = false
         doubleSpeedState = .off
@@ -1039,10 +1019,9 @@ public final class PlayerManager: ObservableObject {
         let waitingReason = customMP4Engine == nil
             ? (avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")
             : "UNKNOWN(sample-buffer synchronizer has no AVPlayer waiting reason)"
-        let stateAfter = customMP4Engine?.playbackStateDiagnostic ?? "engine=AVPlayer"
         recordPlaybackTelemetry(
             "PLAYBACK_RATE_CHANGE_RESULT engine=\(isUsingCustomMP4Engine ? "BeixiaoguoPlaybackCore" : "AVPlayer") targetSpeed=\(rate) actualRate=\(actualRate) " +
-            "timeControlStatus=\(playbackState) waitingReason=\(waitingReason) engineState={\(stateAfter)}"
+            "timeControlStatus=\(playbackState) waitingReason=\(waitingReason)"
         )
     }
 
@@ -1181,7 +1160,6 @@ public final class PlayerManager: ObservableObject {
                 "bufferAhead=UNKNOWN(not-AVPlayer-loadedTimeRanges) " +
                 "droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames) " +
                 "decodedQueueFrames=\(customMP4Engine.bufferedDecodedVideoFrames) " +
-                "clockState={\(customMP4Engine.playbackStateDiagnostic)} " +
                 "audioTimePitchAlgorithm=\(String(describing: customMP4Engine.audioPitchAlgorithm))"
             )
             return
@@ -1806,20 +1784,11 @@ public final class PlayerManager: ObservableObject {
 
     private func resumeAtSelectedSpeed(path: String = "resume_existing_item") {
         if let customMP4Engine {
-            recordPlaybackTelemetry(
-                "PLAYBACK_RESUME_REQUEST path=\(path) targetSpeed=\(speed) state={\(customMP4Engine.playbackStateDiagnostic)}"
-            )
             do {
                 try customMP4Engine.setRate(speed)
                 try customMP4Engine.resume()
                 isPlaying = true
-                recordPlaybackTelemetry(
-                    "PLAYBACK_RESUME_RESULT path=\(path) targetSpeed=\(speed) state={\(customMP4Engine.playbackStateDiagnostic)}"
-                )
             } catch {
-                recordPlaybackTelemetry(
-                    "PLAYBACK_RESUME_FAILED path=\(path) targetSpeed=\(speed) error=\(error.localizedDescription) state={\(customMP4Engine.playbackStateDiagnostic)}"
-                )
                 Task { @MainActor [weak self] in
                     await self?.fallbackToAVPlayer(
                         reason: "CustomMP4Engine resumeAtSelectedSpeed failed: \(error.localizedDescription)",

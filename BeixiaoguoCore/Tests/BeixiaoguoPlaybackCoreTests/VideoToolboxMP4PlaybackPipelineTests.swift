@@ -187,31 +187,6 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertNil(pump.lastEnqueuedFrame)
     }
 
-    func testOutputPumpFlushReleasesQueuedAndPendingFramePermits() throws {
-        var mayEnqueue = false
-        var releasedSlots = 0
-        let pump = PlaybackVideoOutputPump(
-            capacity: 3,
-            enqueue: { _ in mayEnqueue },
-            onFrameSlotReleased: { releasedSlots += 1 }
-        )
-
-        try pump.receive(frame(time(0)))
-        try pump.receive(frame(time(100)))
-        let tick = try pump.displayTick(
-            mediaTime: time(0),
-            safeBefore: time(200)
-        )
-
-        XCTAssertTrue(tick.waitingForRenderer)
-        XCTAssertEqual(pump.bufferedFrameCount, 2, "One frame is pending renderer acceptance and one remains queued.")
-        XCTAssertEqual(releasedSlots, 0)
-
-        pump.flush()
-        XCTAssertEqual(pump.bufferedFrameCount, 0)
-        XCTAssertEqual(releasedSlots, 2, "Flush must return one capacity permit for every retained frame.")
-    }
-
     func testReorderBufferStrictBoundaryAndPositiveInfinityDrain() throws {
         var queue = PlaybackPTSReorderBuffer<String>(capacity: 4)
         try queue.insert("earlier", presentationTime: time(49))

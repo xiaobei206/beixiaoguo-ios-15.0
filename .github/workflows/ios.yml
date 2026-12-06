@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          v1.0.48（Build 48）：保留 v1.0.47 AAC-LC/VBR、完整 esds ES_Descriptor magicCookie、首帧/seek/priming/watchdog 修复；新增 HE-AAC v1（显式 AOT 5）、HE-AAC v2（显式 AOT 29）及 AOT 2 后置 0x2B7 SBR / 0x548 PS 同步扩展解析。底层核心仅支持 AAC-LC；PCE、未知 object type/扩展和非 AAC-LC core 继续 fail-closed。HE-AAC 通过 AudioFormatInfo + kAudioFormatProperty_FormatList 由 CoreAudio 协商 ASBD，并严格校验 AAC 格式 ID、输出采样率、声道数和 framesPerPacket；不匹配仍回退 AVPlayer。magicCookie 继续使用去掉 4 字节 FullBox 头后的完整 ES_Descriptor，不改回裸 ASC；时间戳仍使用 MP4 sample-table PTS/duration。新增 AOT 5/AOT 29/隐式 SBR-PS/CoreAudio format-list/HE-AAC AudioConverter cookie 回归测试。最低部署 iOS 15.0。CI 通过不等于真机音频/3× 流畅度已验收，仍需在 iPhone 13 Pro Max / iOS 16.1 实测对应 HE-AAC 分集。
+          v1.0.49（Build 49）：在 v1.0.48 的 HE-AAC v1/v2 CoreAudio 格式协商基础上，新增解码帧容量门闩，与最多 4 个 VideoToolbox 解码在途许可分离；帧容量许可先于解码许可申请，直到渲染器接收、调度器丢帧或输出队列 Flush 才归还。stop/failure 取消两道 gate 并唤醒等待者，不重置旧 generation 的许可计数。修复 pause → rate change → resume 时已启动的 SampleBuffer 时钟可能无法恢复的问题，新增 needsClockResume 状态；扩充暂停/恢复/切速/看门狗诊断字段与许可交接/取消回归测试。保留 64 帧硬上限、256 MiB 队列内存预算和 iOS 15.0 最低部署目标。CI 通过不替代 iPhone 13 Pro Max / iOS 16.1、iPhone 11 / iOS 15.7 真机播放验收。
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

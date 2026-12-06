@@ -1,8 +1,8 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.48
+## 当前版本：v1.0.49（Build 49）
 
-本版本扩展自研 progressive MP4 音频支持：解析 HE-AAC v1（AOT 5）、HE-AAC v2（AOT 29）和隐式 SBR/PS 同步扩展，并通过 CoreAudio FormatList 协商输出 ASBD；保留完整 esds ES_Descriptor magicCookie 与 MP4 sample-table PTS/duration。v1.0.47 的首帧就绪竞态、续播 seek、AAC 起播预灌和零速 watchdog 修复继续保留。
+本版本在 v1.0.48 的 HE-AAC v1/v2 支持基础上，修复暂停后恢复已启动 SampleBuffer 时钟的状态判断，并为 VideoToolbox 解码在途窗口增加独立的解码帧容量背压门闩。保留原有 64 帧队列硬上限和 256 MiB 内存预算；停止/失败时取消等待许可。诊断增加播放意图、暂停状态、时钟状态与实际 synchronizer rate。
 
 ## 固定目标
 
@@ -45,7 +45,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.48.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.49.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 

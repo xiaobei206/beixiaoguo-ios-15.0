@@ -3,18 +3,9 @@ import Foundation
 
 /// Errors are deliberately back-pressure oriented: a full reorder queue must
 /// stop accepting decoded output rather than silently discard a frame.
-public enum PlaybackSchedulingError: Error, Equatable, LocalizedError {
+public enum PlaybackSchedulingError: Error, Equatable {
     case invalidTimestamp
-    case capacityExceeded(current: Int, limit: Int)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidTimestamp:
-            return "A decoded video frame has a non-numeric presentation timestamp."
-        case let .capacityExceeded(current, limit):
-            return "Decoded-frame reorder queue is full (current=\(current), limit=\(limit))."
-        }
-    }
+    case capacityExceeded(limit: Int)
 }
 
 /// A bounded, stable presentation-time reorder queue.
@@ -55,7 +46,7 @@ public struct PlaybackPTSReorderBuffer<Payload> {
             throw PlaybackSchedulingError.invalidTimestamp
         }
         guard entries.count < capacity else {
-            throw PlaybackSchedulingError.capacityExceeded(current: entries.count, limit: capacity)
+            throw PlaybackSchedulingError.capacityExceeded(limit: capacity)
         }
 
         let entry = Entry(
@@ -299,11 +290,6 @@ public struct PlaybackClockStartState: Equatable {
     public private(set) var hasEnqueuedFirstFrame = false
     public private(set) var isClockStarted = false
     public private(set) var isUserPaused: Bool
-
-    /// A started clock still needs an explicit resume after user pause.
-    public var needsClockResume: Bool {
-        isUserPaused || !isClockStarted
-    }
 
     public init(initiallyPaused: Bool = false) {
         isUserPaused = initiallyPaused

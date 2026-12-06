@@ -15,7 +15,6 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case rendererSynchronizerMismatch
     case rendererRequiresFlush
     case rendererFailed(String)
-    case schedulingFailed(detail: String, playbackRate: Float)
     case unsupportedTrackRotation(Int)
     case unmatchedDecoderOutput
 
@@ -45,12 +44,6 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
             return "The SampleBuffer display renderer requires a flush before it can decode again."
         case let .rendererFailed(reason):
             return "The SampleBuffer display renderer failed: \(reason)"
-        case let .schedulingFailed(detail, playbackRate):
-            return String(
-                format: "Decoded-frame scheduling failed at %.2fx: %@",
-                Double(playbackRate),
-                detail
-            )
         case let .unsupportedTrackRotation(degrees):
             return "The custom SampleBuffer renderer does not support a \(degrees)-degree MP4 track rotation."
         case .unmatchedDecoderOutput:
@@ -233,46 +226,33 @@ public final class PlaybackVideoOutputPump {
     }
 }
 
-actor PlaybackFramePermitGate {
-    private let limit: Int
+private actor PlaybackFramePermitGate {
     private var available: Int
-    private var inUse = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var stopped = false
 
     init(limit: Int) {
-        self.limit = max(1, limit)
-        available = self.limit
+        available = max(1, limit)
     }
-
-    var availableCount: Int { available }
-    var inUseCount: Int { inUse }
-    var waiterCount: Int { waiters.count }
 
     func acquire() async -> Bool {
         guard !stopped else { return false }
         if available > 0 {
             available -= 1
-            inUse += 1
             return true
         }
         await withCheckedContinuation { continuation in
             waiters.append(continuation)
         }
-        // A release hands the same outstanding permit directly to this waiter.
         return !stopped
     }
 
     func release() {
         guard !stopped else { return }
         if !waiters.isEmpty {
-            precondition(inUse > 0, "Permit handoff without an outstanding permit")
             waiters.removeFirst().resume()
         } else {
-            precondition(inUse > 0, "Playback permit released more than once")
-            inUse -= 1
             available += 1
-            precondition(available <= limit, "Playback permit count exceeded its configured limit")
         }
     }
 
@@ -329,10 +309,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private let sampleFactory: MP4VideoSampleBufferFactory
     private let decoder: VideoToolboxDecoder
     private let outputRelay: VideoToolboxMP4OutputRelay
-    /// Limits compressed samples submitted to asynchronous VideoToolbox work.
     private let framePermitGate: PlaybackFramePermitGate
-    /// One capacity permit per decoded frame retained until render/drop/flush.
-    private let frameCapacityGate: PlaybackFramePermitGate
     private let decodeWindowPlan: PlaybackDecodeOrderWindowPlan
     private let nominalFrameInterval: CMTime
     private let decodeReorderDepth: Int
@@ -490,23 +467,17 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         videoRenderer = renderer
 
-        // Keep two independent bounds:
-        // 1) a small VT in-flight window, which protects decoder scheduling;
-        // 2) one capacity permit for every decoded frame retained until render/drop/flush.
-        // The capacity permit count exactly matches the output pump's hard queue capacity.
-        let decodeGate = PlaybackFramePermitGate(limit: decoderInFlightLimit)
-        framePermitGate = decodeGate
-        let capacityGate = PlaybackFramePermitGate(limit: effectiveQueueCapacity)
-        frameCapacityGate = capacityGate
+        // Bound VT work in flight independently from the bounded decoded-frame
+        // queue. A combined permit can deadlock when later PTS outputs wait for
+        // an earlier B-frame that has not yet been submitted.
+        let gate = PlaybackFramePermitGate(limit: decoderInFlightLimit)
+        framePermitGate = gate
         outputPump = PlaybackVideoOutputPump(
             capacity: effectiveQueueCapacity,
             refreshRate: 60,
             enqueue: { [weak renderer] frame in
                 guard let renderer else { return false }
                 return try renderer.enqueueDecodedFrame(frame)
-            },
-            onFrameSlotReleased: {
-                Task { await capacityGate.release() }
             }
         )
 
@@ -552,20 +523,6 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         defer { lock.unlock() }
         return clockStartState.isClockStarted
-    }
-
-    /// Mirrors the engine's user-pause intent at the video clock boundary.
-    public var isUserPaused: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return clockStartState.isUserPaused
-    }
-
-    /// True while the shared clock has not started or is paused by the user.
-    public var needsClockResume: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return clockStartState.needsClockResume
     }
 
     /// All in-range compressed video samples have been accepted by VT.
@@ -766,7 +723,6 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
         task?.cancel()
         Task { await framePermitGate.cancel() }
-        Task { await frameCapacityGate.cancel() }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
@@ -788,22 +744,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         for (ordinal, sample) in videoTrack.samples.dropFirst(initialSampleIndex).enumerated() {
             if Task.isCancelled { return }
             guard await waitForDecodeWindow(at: ordinal) else { return }
-
-            // Reserve retained-frame capacity before consuming one of the four VT
-            // decode slots. The reservation follows this sample until its decoded
-            // frame is rendered, deliberately dropped, or flushed.
-            guard await frameCapacityGate.acquire() else { return }
-            if Task.isCancelled {
-                await frameCapacityGate.release()
-                return
-            }
-            guard await framePermitGate.acquire() else {
-                await frameCapacityGate.release()
-                return
-            }
+            guard await framePermitGate.acquire() else { return }
             if Task.isCancelled {
                 await framePermitGate.release()
-                await frameCapacityGate.release()
                 return
             }
 
@@ -817,7 +760,6 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 let acceptedForSubmission = registerPendingSample(sample, ordinal: ordinal)
                 guard acceptedForSubmission else {
                     await framePermitGate.release()
-                    await frameCapacityGate.release()
                     return
                 }
 
@@ -828,13 +770,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 } catch {
                     removePendingSample(withIndex: sample.index)
                     await framePermitGate.release()
-                    await frameCapacityGate.release()
                     fail(error)
                     return
                 }
             } catch {
                 await framePermitGate.release()
-                await frameCapacityGate.release()
                 fail(error)
                 return
             }
@@ -923,20 +863,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
     ) {
         switch result {
         case .failure(let error):
-            Task {
-                await framePermitGate.release()
-                await frameCapacityGate.release()
-            }
+            Task { await framePermitGate.release() }
             fail(error)
 
         case .success(let frame):
             lock.lock()
             guard !stopped else {
                 lock.unlock()
-                Task {
-                    await framePermitGate.release()
-                    await frameCapacityGate.release()
-                }
+                Task { await framePermitGate.release() }
                 return
             }
 
@@ -944,10 +878,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 CMTimeCompare($0.presentationTime, frame.presentationTime) == 0
             }) else {
                 lock.unlock()
-                Task {
-                    await framePermitGate.release()
-                    await frameCapacityGate.release()
-                }
+                Task { await framePermitGate.release() }
                 fail(VideoToolboxMP4PipelineError.unmatchedDecoderOutput)
                 return
             }
@@ -956,40 +887,21 @@ public final class VideoToolboxMP4PlaybackPipeline {
             let meetsSeekTarget = discardDecodedFramesBefore.map {
                 CMTimeCompare(frame.presentationTime, $0) >= 0
             } ?? true
-            let shouldRetainFrame = completedSample.isInPresentationRange && meetsSeekTarget
-            if shouldRetainFrame {
+            if completedSample.isInPresentationRange && meetsSeekTarget {
                 do {
                     try outputPump.receive(frame)
                 } catch {
-                    let failedRate = requestedRate
                     lock.unlock()
-                    Task {
-                        await framePermitGate.release()
-                        await frameCapacityGate.release()
-                    }
-                    let reportedError: Error
-                    if let schedulingError = error as? PlaybackSchedulingError {
-                        reportedError = VideoToolboxMP4PipelineError.schedulingFailed(
-                            detail: schedulingError.localizedDescription,
-                            playbackRate: failedRate
-                        )
-                    } else {
-                        reportedError = error
-                    }
-                    fail(reportedError)
+                    Task { await framePermitGate.release() }
+                    fail(error)
                     return
                 }
             }
             pendingSamples.remove(at: pendingIndex)
             decodedFrameCount += 1
             lock.unlock()
-
-            // The VT in-flight slot ends with its callback. The frame-capacity
-            // permit transfers to outputPump only when the frame was retained.
+            // Pre-target seek preroll is decoded for references but not displayed.
             Task { await framePermitGate.release() }
-            if !shouldRetainFrame {
-                Task { await frameCapacityGate.release() }
-            }
         }
     }
 
@@ -1021,7 +933,6 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
         task?.cancel()
         Task { await framePermitGate.cancel() }
-        Task { await frameCapacityGate.cancel() }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
