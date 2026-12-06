@@ -331,10 +331,16 @@ final class PlaybackSchedulingTests: XCTestCase {
 
     func testNormalStartPauseResumeStateTransitions() {
         var state = PlaybackClockStartState()
+        XCTAssertTrue(state.needsClockResume, "An unstarted timeline needs its first clock start.")
         XCTAssertEqual(state.firstFrameEnqueued(), .start)
         state.markClockStarted()
+        XCTAssertFalse(state.needsClockResume)
+
         state.pause()
+        XCTAssertTrue(state.isClockStarted, "Pausing must not erase the fact that the clock previously started.")
+        XCTAssertTrue(state.needsClockResume, "A previously started but paused clock still needs resume.")
         XCTAssertEqual(state.resume(), .resume)
+        XCTAssertFalse(state.needsClockResume, "A successful resume must clear the resume requirement.")
         XCTAssertTrue(state.isClockStarted)
     }
 

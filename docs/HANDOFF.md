@@ -1,3 +1,12 @@
+## Post-v1.0.48 playback reliability candidate — 2026-12-07
+
+- Baseline before the reliability follow-up: a09603d465d56e8ec3f74d28e55a62a102ef07.
+- Commit fc212f285ca1028497a74ebce79ebcfe8d8ce52c added separate VideoToolbox in-flight and retained-frame capacity gates, LocalizedError scheduling diagnostics, and pause/resume/rate telemetry. Commit 5e0c427be19e9d879df5bb3710e495ce0916eef7 then ensured the retained-frame capacity gate is also cancelled during stop/failure so blocked waiters are released.
+- The two gates have distinct lifetimes: acquire retained-frame capacity first, then a VideoToolbox in-flight slot. Return the in-flight slot on its decoder callback; transfer retained-frame ownership to the output pump only for presentable decoded frames. Return retained-frame capacity on renderer acceptance, scheduler drop, invalid/non-presentation output, error, or output-pump flush. Do not reset a live gate across generations.
+- A further review found the paused-resume watchdog cause: startPlaybackClockIfReady previously required !video.isClockStarted. isClockStarted intentionally remains true after pause, so the helper skipped video.resume(), while the engine had already cleared its own userPaused flag. PlaybackClockStartState.needsClockResume now remains true when either the timeline has not started or it is user-paused; the helper uses that state while retaining first-frame and AAC-priming guards.
+- Regression tests cover a previously-started clock paused then resumed, permit-gate handoff/cancellation, queue capacity, and releasing queued/pending frame permits on flush.
+- This is an unreleased candidate. The exact GitHub Actions run for the resulting main commit must pass before promoting a version. Simulator/CI results do not count as iPhone 13 Pro Max / iOS 16.1 or iOS 15.6 real-device playback acceptance.
+
 ## v1.0.48 / Build 48 — HE-AAC v1/v2 CoreAudio negotiation
 
 - Base: v1.0.47 `ff07569e023b2bd87159ffe28a7b0b0e2b755989`; retain all v1.0.47 1× startup, seek, readiness-race and zero-rate watchdog fixes.

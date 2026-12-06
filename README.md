@@ -1,3 +1,10 @@
+## Post-v1.0.48 playback reliability follow-up (unreleased candidate)
+
+- Add a second decoded-frame capacity gate, acquired before the four-slot VideoToolbox in-flight gate and held until renderer enqueue, scheduler drop, or output-pump flush. Preserve the existing 64-frame hard cap and 256 MiB queue sizing policy.
+- Cancel both permit gates during stop/failure so blocked decode tasks wake without reusing stale generation capacity. Capacity and in-flight permits have separate lifecycles.
+- Fix pause → rate change → resume for an already-started SampleBuffer clock: the clock-start state now explicitly reports whether it needs a resume, even when isClockStarted remains true after pause. Keep the AAC-priming and first-frame readiness guards.
+- Add queue-capacity, permit handoff/cancellation, clock pause/resume and output-pump flush regression coverage. CI and these deterministic tests do not replace iPhone 13 Pro Max / iOS 16.1 and iOS 15.6 real-device playback acceptance.
+
 ## v1.0.48 · HE-AAC v1/v2 原生 AAC 格式协商（Build 48 · iOS 15.0+）
 
 - 在既有 AAC-LC 管线基础上，解析显式 AOT 5（HE-AAC v1）和 AOT 29（HE-AAC v2）：区分核心采样率/声道与 SBR/PS 扩展后的输出采样率/声道；底层核心仍必须是 AAC-LC。

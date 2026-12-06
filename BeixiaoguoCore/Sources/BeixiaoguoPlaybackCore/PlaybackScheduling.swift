@@ -300,6 +300,11 @@ public struct PlaybackClockStartState: Equatable {
     public private(set) var isClockStarted = false
     public private(set) var isUserPaused: Bool
 
+    /// A started clock still needs an explicit resume after user pause.
+    public var needsClockResume: Bool {
+        isUserPaused || !isClockStarted
+    }
+
     public init(initiallyPaused: Bool = false) {
         isUserPaused = initiallyPaused
     }

@@ -177,7 +177,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             !snapshotUserPaused && !snapshotSeeking
         return "expectedPlaying=\(expectedPlaying), userPaused=\(snapshotUserPaused), seeking=\(snapshotSeeking), " +
             "clockStartUserPaused=\(currentVideo.isUserPaused), clockStarted=\(currentVideo.isClockStarted), " +
-            "synchronizerRate=\(playbackClock.rate), requestedRate=\(snapshotRate)"
+            "clockNeedsResume=\(currentVideo.needsClockResume), synchronizerRate=\(playbackClock.rate), " +
+            "requestedRate=\(snapshotRate)"
     }
 
     private let lock = NSLock()
@@ -646,7 +647,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let mayStart = !stopped && !userPaused && !seeking
         let audioReady = audioPipeline?.isPrimed ?? true
         lock.unlock()
-        guard mayStart, audioReady, video.hasEnqueuedFirstFrame, !video.isClockStarted else { return }
+        guard mayStart, audioReady, video.hasEnqueuedFirstFrame, video.needsClockResume else { return }
         do {
             try video.resume()
         } catch {

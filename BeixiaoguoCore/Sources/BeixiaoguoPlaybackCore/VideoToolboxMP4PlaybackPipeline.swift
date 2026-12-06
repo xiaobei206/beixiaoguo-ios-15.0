@@ -561,6 +561,13 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return clockStartState.isUserPaused
     }
 
+    /// True while the shared clock has not started or is paused by the user.
+    public var needsClockResume: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clockStartState.needsClockResume
+    }
+
     /// All in-range compressed video samples have been accepted by VT.
     /// This does not imply asynchronous VideoToolbox output has drained.
     public var hasSubmittedAllSamples: Bool {
