@@ -1204,20 +1204,34 @@ public final class PlayerManager: ObservableObject {
         generation requestGeneration: Int,
         shouldAutoplay: Bool = true
     ) async -> Bool {
-        guard currentStreamIsHLS == false else { return false }
-        guard labConfig.enginePolicy == .automatic else {
-            customEngineFallbackReason = .userSelectedAVPlayer
-            customEngineFallbackDetail = "Playback Lab selected AVPlayer only"
-            return false
+        let contentType: PlaybackContentType
+        if currentStreamIsHLS == true {
+            contentType = .hls
+        } else if currentStreamIsHLS == false {
+            contentType = .progressiveMP4
+        } else {
+            contentType = .unsupported
         }
-        guard !isProtected else {
-            customEngineFallbackReason = .unsupportedEncryption
-            customEngineFallbackDetail = "Protected stream remains on the existing AVPlayer/CENC path"
-            return false
-        }
-        guard let loader else {
-            customEngineFallbackReason = .customEngineUnavailable
-            customEngineFallbackDetail = "Progressive MP4 StreamLoader is unavailable"
+        let route = PlaybackEngineRouter.route(
+            contentType: contentType,
+            policy: labConfig.enginePolicy,
+            customEngineEligible: loader != nil && !isProtected,
+            failureReason: isProtected ? .unsupportedEncryption : nil
+        )
+        guard route.engine == .beixiaoguoPlaybackCore, let loader else {
+            customEngineFallbackReason = route.fallbackReason ?? .customEngineUnavailable
+            switch customEngineFallbackReason {
+            case .userSelectedAVPlayer:
+                customEngineFallbackDetail = "Playback Lab selected AVPlayer only"
+            case .hlsRequiresAVPlayer:
+                customEngineFallbackDetail = "HLS remains on AVPlayer"
+            case .unsupportedEncryption:
+                customEngineFallbackDetail = "Protected stream remains on the existing AVPlayer/CENC path"
+            case .unsupportedContainer:
+                customEngineFallbackDetail = "Stream type is unknown or unsupported"
+            default:
+                customEngineFallbackDetail = "Progressive MP4 StreamLoader is unavailable or custom engine is not eligible"
+            }
             return false
         }
 
@@ -1274,8 +1288,8 @@ public final class PlayerManager: ObservableObject {
                 return false
             }
             avPlayer.pause()
-            isPlaying = true
-            recordPlaybackTelemetry("CUSTOM_ENGINE_ACTIVE codec=\(engine.videoCodecIdentifier) audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt)")
+            isPlaying = shouldAutoplay
+            recordPlaybackTelemetry("CUSTOM_ENGINE_ACTIVE codec=\(engine.videoCodecIdentifier) audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(shouldAutoplay)")
             onDiagnostic?("自研播放核心已接管 progressive MP4：\(engine.videoCodecIdentifier)")
             return true
         } catch {
@@ -1626,7 +1640,7 @@ public final class PlayerManager: ObservableObject {
             let playbackDeadline = Date().addingTimeInterval(30)
             while !Task.isCancelled,
                   requestGeneration == self.generation,
-                  (self.avPlayer.timeControlStatus != .playing || self.avPlayer.rate <= 0) {
+                  !self.playbackIsActivelyPlaying {
                 guard Date() < playbackDeadline else {
                     self.prewarmStatus = "等待稳定播放超时；恢复播放后会自动重试"
                     self.onDiagnostic?("RAM 预热等待超时：播放器 30 秒内没有进入稳定播放")
@@ -1637,8 +1651,8 @@ public final class PlayerManager: ObservableObject {
             guard !Task.isCancelled,
                   requestGeneration == self.generation,
                   self.prewarmTaskID == runID,
-                  self.avPlayer.timeControlStatus == .playing,
-                  self.avPlayer.rate > 0 else { return }
+                  self.playbackIsActivelyPlaying,
+                  self.playbackIsActivelyPlaying else { return }
 
             let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
             if delay > 0 {

@@ -193,3 +193,11 @@
 - Run #242 (`6c5a000`) stopped at the static assertion requiring `CustomMP4Engine.open(source: loader)` on one line. The implementation now passes the selected AAC pitch algorithm as a second argument and formats the same call across multiple lines.
 - Updated the gate to independently require the `CustomMP4Engine.open(` call and the `source: loader,` argument, preserving the RAM-backed source contract without assuming source formatting.
 - Run #243 for the subsequent diagnostics/transition changes is being tracked separately; no integrated code build is claimed until the new gate and compile steps succeed.
+
+## Router and prewarm active-engine correction — 2026-12-06
+
+- Run #243 (`28bc25a`) stopped at a stale transition-readiness assertion that required direct AVPlayer timeControlStatus in PlayerScreen. Readiness now checks the active engine clock; the AVPlayer fallback observation remains explicitly required in PlayerManager.
+- The manager's actual activation path now invokes `PlaybackEngineRouter.route` and creates CustomMP4Engine only when the router selects the custom engine. HLS, unknown container, Playback Lab AVPlayer-only, protected content and missing RAM-backed StreamLoader all retain explicit fallback reasons.
+- Fixed a P1 regression discovered during integration: prewarm's wait, post-delay, per-episode and active-body checks used the inactive AVPlayer's rate. They now use `playbackIsActivelyPlaying`, so prewarm continues during SampleBuffer playback. The iOS 15 static gate checks this active-engine contract and confirms prewarm no longer reads inactive AVPlayer time/rate.
+- Custom activation now reports the correct paused/playing state when a policy reload is performed while paused.
+- These changes await the next full static/compile/test/build run.
