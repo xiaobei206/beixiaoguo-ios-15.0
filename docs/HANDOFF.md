@@ -1,3 +1,10 @@
+## v1.0.44 / Build 44 — CENC engine eligibility and smooth danmaku clock
+
+- Root cause confirmed from the iPhone 13 Pro Max / iOS 16.1 report: `activateCustomMP4EngineIfEligible` rejected every protected stream before `CustomMP4Engine.open(source: loader)` using `loader != nil && !isProtected`. The CENC `Layout.decrypt` implementation patches `encv/enca` sample entries to the `frma` codec FourCC, renames `sinf/senc/saiz/saio/pssh` protection metadata to same-size `free` boxes, and decrypts sample payloads in memory. `StreamLoader.read` returns those transformed bytes.
+- The preflight protection veto was removed. Progressive MP4 with a loader now reaches the real demuxer; unsupported schemes, malformed/residual protected entries, unsupported codec/container/sample tables still fail closed through `CustomMP4Engine.open` and preserve AVPlayer fallback. Added a deterministic integration fixture that decrypts a synthetic CENC `encv` file with `Layout.decrypt` and verifies `MP4SampleTableDemuxer` sees `avc1` and its `avcC` configuration.
+- Danmaku already used `CADisplayLink` and `CATextLayer`, but sampled `mediaClock.currentTime` every frame and directly assigned positions. It now advances from `(anchorMediaTime, anchorHostTime, rate)` and only reanchors on rate changes or >80 ms clock drift; Core Animation implicit actions are disabled while updating layers.
+- This is a code/CI candidate only until the exact Build 44 workflow passes. Real Hongguo CENC episodes, actual hardware decode, and 1×/2×/3× 60 fps danmaku still require iPhone 13 Pro Max / iOS 16.1 verification; do not claim hardware acceptance from CI.
+
 ## v1.0.43 / Build 43 — release promotion
 
 - Release metadata is synchronized to `1.0.43` / Build `43` in `.release-version`, `project.yml`, README and the publish workflow Release Notes.
