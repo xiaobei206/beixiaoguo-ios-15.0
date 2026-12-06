@@ -1,3 +1,9 @@
+## P0-5 CI compile correction — renamed internal submit latch
+
+- Run #261 (`47636334684`, commit `c236ac11a5e32b9c61b838404bae13b69d43beef`) passed static iOS 15/API checks and SDK resolution, then failed during Swift compilation.
+- The compiler found a name collision between the private stored boolean and the public computed state accessor `hasSubmittedAllSamples`.
+- Rename the private storage to `didSubmitAllSamples`; preserve the public API and EOS semantics. Full CI must rerun before marking P0-5 green.
+
 ## P0-5 Custom MP4 end-of-stream — implementation integrated, CI pending
 
 - Added an explicit EOS readiness gate with seven independent facts: all compressed video samples accepted, VideoToolbox asynchronous callbacks drained, decoded-frame output queue drained, final presentation frame successfully enqueued, AAC samples submitted, shared media clock at video presentation end, and playback clock advancing. A paused seek at the tail cannot auto-advance.

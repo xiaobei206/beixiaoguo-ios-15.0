@@ -303,7 +303,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var nextSampleOrdinal = 0
     private var submittedSampleCount = 0
     private var decodedFrameCount = 0
-    private var hasSubmittedAllSamples = false
+    private var didSubmitAllSamples = false
     private var hasFinishedSubmitting = false
     private var started = false
     private var clockStartState = PlaybackClockStartState()
@@ -486,7 +486,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     public var hasSubmittedAllSamples: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return hasSubmittedAllSamples
+        return didSubmitAllSamples
     }
 
     /// True only after FinishDelayedFrames/WaitForAsynchronousFrames returned
@@ -780,7 +780,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
     private func markAllSamplesSubmitted() {
         lock.lock()
-        if !stopped { hasSubmittedAllSamples = true }
+        if !stopped { didSubmitAllSamples = true }
         lock.unlock()
     }
 
