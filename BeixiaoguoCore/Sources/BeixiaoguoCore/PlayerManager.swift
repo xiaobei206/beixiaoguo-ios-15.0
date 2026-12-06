@@ -1434,6 +1434,27 @@ public final class PlayerManager: ObservableObject {
         audioPitchExperimentMode = mode
         if let item = avPlayer.currentItem { applyAudioPitchExperiment(to: item) }
         recordPlaybackTelemetry("EXPERIMENT audioPitchMode=\(mode.rawValue); changed current iOS 15 item immediately")
+
+        // The SampleBuffer synchronizer's pitch algorithm is immutable after
+        // construction. Rebuild the current MP4 engine so the A/B switch also
+        // applies to AAC that is already playing, while preserving user state.
+        guard customMP4Engine != nil,
+              currentEpisode != nil,
+              !isLoading else { return }
+        let resumeAt = position
+        let shouldResume = playbackIsActivelyPlaying
+        let targetIndex = currentIndex
+        Task { @MainActor [weak self] in
+            guard let self,
+                  !self.isLoading,
+                  self.customMP4Engine != nil else { return }
+            await self.loadEpisode(
+                at: targetIndex,
+                resumeAt: resumeAt,
+                saveCurrentProgress: false,
+                shouldAutoplay: shouldResume
+            )
+        }
     }
 
     private func applyAudioPitchExperiment(to item: AVPlayerItem) {

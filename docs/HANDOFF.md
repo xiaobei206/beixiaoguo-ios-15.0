@@ -239,3 +239,9 @@
 
 - The iOS 15-compatible readiness implementation uses `AVSampleBufferDisplayLayer.status == .rendering`; the AVPlayer fallback correctly retains `AVPlayerLayer.isReadyForDisplay` KVO.
 - Narrowed the static assertion to prohibit only SampleBuffer's unavailable `isReadyForDisplay` usage, not the separate AVPlayerLayer observer.
+
+## Live audio pitch A/B switch — 2026-12-06
+
+- The SampleBuffer playback clock captures its `AVAudioTimePitchAlgorithm` at construction. Changing the Playback Lab pitch option while custom playback was active previously changed only the compatibility AVPlayerItem, not the active AAC renderer.
+- The setter now rebuilds the current episode's custom engine after a pitch-mode change, preserving media position and whether playback was paused or running. Future activation and AVPlayer fallback also receive the selected mode.
+- The static gate checks that the active custom-engine path reloads at the same position and restores the previous playback state.

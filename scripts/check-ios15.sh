@@ -418,6 +418,11 @@ activation = manager[activationStart:activationEnd]
 assert "PlaybackEngineRouter.route(" in activation, "PlaybackEngineRouter must make the actual activation decision, not only populate diagnostics."
 assert "route.engine == .beixiaoguoPlaybackCore" in activation, "Custom engine must only activate when the router selects it."
 assert "source: loader," in activation, "Custom engine must consume the active RAM-backed StreamLoader."
+pitchStart = manager.index("public func setAudioPitchExperimentMode(")
+pitchEnd = manager.index("private func applyAudioPitchExperiment(", pitchStart)
+pitchSetter = manager[pitchStart:pitchEnd]
+assert "customMP4Engine != nil" in pitchSetter and "loadEpisode(" in pitchSetter, "Changing pitch A/B while custom playback is active must rebuild the current engine."
+assert "resumeAt: resumeAt" in pitchSetter and "shouldAutoplay: shouldResume" in pitchSetter, "Pitch A/B rebuild must preserve position and paused/playing state."
 assert "private var prewarmTaskID: UUID?" in manager, "Prewarm runs need unique task identity."
 assert "defer {" in prewarm and "self.prewarmTaskID == runID" in prewarm, "Every prewarm exit must clear only its own task."
 assert "!self.playbackIsActivelyPlaying" in prewarm, "Prewarm must wait for the active playback engine."
