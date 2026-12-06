@@ -548,8 +548,28 @@ grep -Fq 'player.completePlaybackDiagnosticReport' Beixiaoguo/Views/PlayerScreen
   echo "Player More menu must provide a complete copyable diagnostic report."
   exit 1
 }
-grep -Fq 'customEngineEligible: false' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
-  echo "Until the CustomMP4Engine is actually registered, routing must safely fall back to AVPlayer."
+grep -Fq 'customEngineEligible: customMP4Engine != nil' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "PlayerManager must route only after a live CustomMP4Engine instance is registered."
+  exit 1
+}
+grep -Fq 'CustomMP4Engine.open(source: loader)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "PlayerManager must construct the custom engine from the current RAM-backed StreamLoader."
+  exit 1
+}
+grep -Fq 'sampleBufferDisplayLayer: player.sampleBufferDisplayLayer' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "PlayerScreen must attach the active custom AVSampleBufferDisplayLayer."
+  exit 1
+}
+grep -Fq 'onDisplayTick: { player.displayTick() }' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "PlayerScreen display refresh must drive the custom engine displayTick."
+  exit 1
+}
+grep -Fq 'AVSampleBufferDisplayLayer' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The player UI must preserve a dedicated sample-buffer rendering surface."
+  exit 1
+}
+grep -Fq 'fallbackToAVPlayer' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "The custom engine must retain an AVPlayer fallback path."
   exit 1
 }
 
