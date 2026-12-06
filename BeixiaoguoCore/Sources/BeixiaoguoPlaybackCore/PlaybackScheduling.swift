@@ -79,6 +79,21 @@ public struct PlaybackPTSReorderBuffer<Payload> {
         return ready
     }
 
+    /// Releases entries strictly earlier than the earliest PTS which may still
+    /// be produced by an in-flight or not-yet-submitted compressed sample.
+    /// Positive infinity is accepted to drain the queue after decoder EOF.
+    public mutating func removeReady(before exclusiveBoundary: CMTime) -> [Entry] {
+        guard exclusiveBoundary.isValid, !exclusiveBoundary.isIndefinite else { return [] }
+        let readyCount = entries.prefix {
+            CMTimeCompare($0.presentationTime, exclusiveBoundary) < 0
+        }.count
+        guard readyCount > 0 else { return [] }
+
+        let ready = Array(entries.prefix(readyCount))
+        entries.removeFirst(readyCount)
+        return ready
+    }
+
     public mutating func removeAll(keepingCapacity: Bool = true) {
         entries.removeAll(keepingCapacity: keepingCapacity)
     }

@@ -1,9 +1,9 @@
 # Beixiaoguo Playback Core — 架构设计提案
 
-状态：**架构已获用户确认并冻结；仅设计/约束冻结，尚未获准启动 M0 实现。**
+状态：**架构约束已冻结，M0–M7 连续实现已获授权；人工 Gate 只豁免开发顺序暂停，不豁免技术测试或真机验收。**
 
-目标设备基线：iPhone 13 Pro Max / iOS 15.6；最低部署目标 iOS 15.0。
-项目策略：独立 Swift Package + 独立 M0 验证 App；主 App 继续使用现有播放器，直到 M0 通过真机验收。
+目标设备基线：iPhone 13 Pro Max / iOS 15.6 与 16.1；最低部署目标 iOS 15.0。
+项目策略：独立 Swift Package 迭代核心，并在证据充分后接入主 App；在双引擎接入和真机验证前，主 App 继续使用现有 AVPlayer。
 
 ## 0. 决策摘要
 
@@ -15,7 +15,7 @@
 | 上屏与 PiP | AVSampleBufferDisplayLayer | 保留系统原生 Sample Buffer PiP；它是输出层，不是解码器 |
 | 播放时钟 | AVSampleBufferRenderSynchronizer | rate/timebase 由自有内核控制 |
 | 音频 | AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer | 默认 timeDomain 保音调；M0 对照 spectral |
-| MP4 解封装 | M0 用本地解密 MP4 + AVAssetReaderTrackOutput；M3 预留纯内存 ISO-BMFF Demuxer | M0 快速验证硬解/时钟/渲染；M3 以 0 落盘的 StreamLoader/RAM 字节源为约束，先做 Reader 兼容性 POC，再按结果落地轻量级内存 parser |
+| MP4 解封装 | progressive ISO-BMFF sample-table Demuxer + MP4ByteSource | StreamLoader 提供解密 RAM Range；fragmented MP4 / 不支持 box 或 edit layout fail closed；不将策略描述为设备级零落盘实测 |
 | 主 App 集成 | AVPlayerEngine + CustomMP4Engine 双引擎 | 先不替换 PlayerManager，不改现有 HLS/AirPlay |
 | 弹幕 | 从 AVSynchronizedLayer / AVPlayerItem 解耦到 MediaClock | 不让弹幕知道底层引擎类型 |
 

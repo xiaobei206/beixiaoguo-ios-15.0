@@ -286,6 +286,14 @@ public final class MP4VideoSampleBufferFactory {
         guard sampleStatus == noErr, let sampleBuffer else {
             throw MP4VideoSampleBufferError.sampleBufferCreationFailed(sampleStatus)
         }
+        if !indexedSample.isSyncSample {
+            CMSetAttachment(
+                sampleBuffer,
+                key: kCMSampleAttachmentKey_NotSync,
+                value: kCFBooleanTrue,
+                attachmentMode: kCMAttachmentMode_ShouldPropagate
+            )
+        }
         return sampleBuffer
     }
 

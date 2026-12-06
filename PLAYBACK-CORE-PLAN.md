@@ -16,7 +16,7 @@
 - 独立 SwiftPM product/target `BeixiaoguoPlaybackCore` 已包含 PTS 有界重排缓冲、60Hz 解码后显示帧选择、双引擎路由、基于 AVAssetReader 的本地 progressive MP4 压缩样本读取、VideoToolbox H.264/HEVC 解码封装，以及 AVSampleBufferAudioRenderer / AVSampleBufferRenderSynchronizer / AVSampleBufferDisplayLayer 共享时钟渲染适配器。2026-12-06 修正 iOS 15–16 VideoToolbox availability：旧系统传 nil decoder specification 并用 VTIsHardwareDecodeSupported 报告 codec 能力，iOS 17+ 才请求 Enable 并查询运行时属性；弹幕 12% ratio 变量也恢复以满足原有布局守卫。VideoToolbox iOS 15–16 availability 与弹幕 ratio 守卫已在后续 CI 通过；完整 12 步流水线在 Run #215（348535a）全部成功。当前 sample-table parser 与 sample-buffer 桥接分别由新 Actions 独立验证，不能把旧 Run 的成功套用于最新提交。
 - 播放实验室已加入持久化“自动（MP4 自研优先策略）/仅使用 AVPlayer”偏好；旧设置缺省迁移到自动。播放器诊断可复制完整报告并显示实际路由原因。因解码/显示/音频管线尚未接入 PlayerManager，自动 MP4 仍明确回退 AVPlayer，未知的硬解/FPS/同步数值保持 UNKNOWN。
 - 弹幕视图已改为消费 engine-neutral `PlaybackMediaClock`，使用显示刷新回调读取媒体时间，不再绑定 `AVSynchronizedLayer(playerItem:)`；当前 adapter 仍返回 AVPlayer 时钟，后续切换自研引擎无需重写弹幕层。
-- StreamLoader 已暴露 MP4ByteSource 精确 RAM Range/CENC 解密读取；progressive MP4 sample-table parser 已实现 stts/ctts/stss/stsz/stsc/stco/co64/elst、mdat 样本范围校验和前序 sync seek plan；AVC/HEVC sample factory 已从 avcC/hvcC 构造保留 DTS/PTS/duration 的压缩 CMSampleBuffer；SampleBufferVideoRenderer 现能把 DecodedVideoFrame 包成带 PTS/duration 的 image-backed CMSampleBuffer 并反馈 enqueue backpressure。以上模块的最新 commit 仍需逐轮 Actions 验证。它们尚未组成完整的 VT decode → PTS reorder → 60Hz display pump → 音频 enqueue → unified clock / PiP → PlayerManager 双引擎闭环。
+- StreamLoader 的 MP4ByteSource 精确 RAM Range/CENC 解密、progressive MP4 sample-table parser、AVC/HEVC compressed sample factory、image-backed renderer bridge 已由 Run #227（commit 889e275）完整 CI 验证。随后新增 VideoToolboxMP4PlaybackPipeline：基于 sample table 顺序读取并提交压缩 sample 到 VT，依据所有未提交/未完成 sample 的最小 PTS 计算严格安全水位；PlaybackVideoOutputPump 完成 PTS reorder、60Hz tick 选帧与 renderer backpressure retry，并将 SampleBufferDisplayLayer 注册到共享 synchronizer。VT submission permit 最大为 4，已解码图像队列独立设上限；超过显示队列上限时 fail closed，不静默丢帧。当前这是视频核心管线，不代表音频闭环、seek/rebuild、PiP 生命周期、PlayerManager 双引擎激活或真机验收已完成；这些仍需后续提交和独立 CI/设备验证。
 - 不引入 libmpv 或其他重型第三方播放内核；不推倒重写主 App。
 - progressive MP4 为自研核心目标；HLS、AirPlay 视频直投、异常封装/解码失败必须保留 AVPlayer 兜底。
 - 渲染固定使用 AVSampleBufferDisplayLayer；音频时钟采用 AVSampleBufferAudioRenderer + AVSampleBufferRenderSynchronizer；最低 iOS 15.0。
@@ -39,4 +39,4 @@
 
 读取本文件、`docs/HANDOFF.md`、`docs/PLAYBACK-CORE-ARCHITECTURE.md`，检查 main、最近提交、正式 Release、Actions 运行和 jobs；从实际仓库状态继续。直接在 main 原子提交；失败时调查修复并重新触发 CI。
 
-**当前工作状态：M0 的确定性调度/路由基础与持久化引擎 A/B 偏好、诊断复制入口已提交；继续实施真正的解封装、硬解、音频/渲染/PiP 与主 App 集成。当前仍未形成可接管播放的 CustomMP4Engine，不得将基础模块描述为完整播放引擎。**
+**当前工作状态：MP4 Range、sample-table、压缩样本构造和 VT→PTS reorder→display scheduler→SampleBufferRenderer 视频管线已有代码与确定性测试基础；继续完成音频、seek/lifecycle、PiP、PlaybackEngine 双引擎以及 PlayerManager 主路由。当前仍未形成已接管主播放器的 CustomMP4Engine，不能将视频管线称为 App 级完整播放引擎。**

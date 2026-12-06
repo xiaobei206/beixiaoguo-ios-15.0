@@ -58,6 +58,8 @@ public final class SampleBufferVideoRenderer {
         displayLayer = AVSampleBufferDisplayLayer()
         displayLayer.controlTimebase = synchronizer.timebase
         displayLayer.videoGravity = .resizeAspect
+        // Register this layer with the shared clock, not just its timebase.
+        synchronizer.addRenderer(displayLayer)
     }
 
     public var isReadyForMoreMediaData: Bool {
