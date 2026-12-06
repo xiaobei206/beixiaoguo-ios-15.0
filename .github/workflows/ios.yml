@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          v1.0.46（Build 46）：显式关闭 Sample Buffer synchronizer 延迟起速；AAC 起播预灌从 340ms 增至 500ms，AAC DTS 改为 invalid、ASC 接受有限全零尾填充，并在配置错误中输出 ASC hex。自研引擎激活与音频中断/前台恢复时显式激活 AVAudioSession；音频 Renderer failed 会在队列等待与 displayTick 双路径上报，新增 2.5 秒媒体时钟假死安全回退及音频/视频 Renderer 与 synchronizerTime 诊断。DanmakuOverlay 暴露 clock identity、generation、revision、enabled 值令牌，窗口挂载重锚时钟并增大文本栅格边距。最低部署 iOS 15.0。CI 通过不等于 iPhone 真机音频输出、共享时钟推进、PiP 或 120Hz 弹幕验收；仍需在实际设备复测。AAC magic cookie 继续使用提取出的 AudioSpecificConfig；非零 HE-AAC/SBR/PS 扩展仍 fail-closed。
+          v1.0.47（Build 47）：AAC magic cookie 现使用 esds 去掉 4 字节 FullBox 头后的完整 ES_Descriptor，VBR AAC 使用 AudioStreamPacketDescription 创建 CMSampleBuffer，并增加 AudioConverter cookie / packet description 断言。AAC 暂停预灌窗口上限 500ms；渲染器在已入队样本后施加背压时释放 prime gate；跳过 elst 负 PTS 的 presentation-range 外 preroll 样本。新增 rate=0 起播三秒超时安全回退，VT decode-ahead 按输出槽位、重排深度和在途解码数量封顶。SampleBuffer PiP 更新进度/播放状态、周期保存进度，并在暂停转播放时刷新系统状态；媒体时间为 0 的弹幕动画使用最小正 beginTime。HE-AAC/SBR/PS 等不支持配置仍安全回退。最低部署 iOS 15.0。CI 与 Release 通过不代表真机音频、3×–5×、seek、PiP 或弹幕帧率已验收。
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

@@ -1,3 +1,12 @@
+## v1.0.47 · AAC ESDS/VBR、预灌死锁与 PiP/高帧率加固（Build 47 · iOS 15.0+）
+
+- AAC 格式描述的 magic cookie 改为完整 ES_Descriptor（`esds` 去掉 4 字节 FullBox version/flags），并使用 `CMAudioSampleBufferCreateReadyWithPacketDescriptions` 显式描述每个 VBR AAC access unit；新增 AudioConverter cookie 验证与 packet-description 单测。
+- AAC 起播预灌以最多 500ms 媒体时间为上限；至少成功入队一个 AAC 包后，如果渲染器已施加背压则可释放启动门；音轨起点改用首个 `isInPresentationRange` 样本，避免 elst 负 PTS preroll 把预灌门槛移到有效音轨之前。
+- 新增 rate=0 且仍在等待首帧/AAC priming 的 3 秒超时回退；视频 decode-ahead 根据输出队列容量、重排深度和 VT 在途槽位封顶，减少 60fps/高分辨率片源在 3×–5× 时的队列溢出风险。
+- 原生 SampleBuffer PiP 独立 tick 现在会节流同步进度、播放/暂停状态、保存进度，并在时钟从暂停恢复播放时刷新系统 PiP 状态；媒体时间 0 秒的弹幕动画 beginTime 加入最小正值。
+- HE-AAC/SBR/PS、PCE 或未知 AAC 配置依然 fail-closed 并回退 AVPlayer；本版本不宣称增加 HE-AAC 解码支持。
+- 验收边界：SwiftPM 测试、Simulator、Device Archive、IPA 与正式 Release 通过不替代真机声音、1×/3×/5×、seek、PiP 与弹幕帧率实测。
+
 ## v1.0.46 · Sample Buffer 起播死锁防护、AAC 时间戳与弹幕刷新修复（Build 46 · iOS 15.0+）
 
 - 明确关闭 Sample Buffer synchronizer 的延迟起速启发式；共享时钟起播后监控音频 Renderer 失败状态，并在媒体时钟持续 2.5 秒没有有效推进时携带渲染器/时钟诊断安全回退 AVPlayer。显示刷新长时间中断后会重新建立 watchdog 基线，避免控制中心、短暂失活或 PiP 转场造成误回退。

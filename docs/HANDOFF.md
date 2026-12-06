@@ -1,3 +1,14 @@
+## v1.0.47 / Build 47 — AAC descriptor contract, bounded preroll, queue budget and PiP progress
+
+- Base is the published v1.0.46 main commit `0b077f4494ac6ac4624e2690a6e2712b8c96b9be`; keep the existing v1.0.46 release immutable and promote this hardening as v1.0.47 after a fresh CI/release workflow passes.
+- The AAC CoreMedia magic cookie now uses the MP4 `esds` payload after its 4-byte FullBox version/flags prefix, preserving the full `ES_Descriptor -> DecoderConfigDescriptor -> DecoderSpecificInfo` chain. VBR access units carry `AudioStreamPacketDescription`; PTS/duration remain edit-mapped and DTS remains invalid. Unit tests verify the actual cookie returned by CoreMedia, AudioConverter cookie acceptance, packet-description fields and sample timing.
+- Bound the paused AAC priming window to at most 500ms media time even at high selected rates. Once at least one AAC sample has been enqueued, renderer backpressure releases the prime gate rather than waiting for a larger rate-scaled window. Choose the initial audio media time from the first sample marked in presentation range, skipping negative/edit-list preroll PTS.
+- Add a distinct three-second startup watchdog for a non-user-paused timeline whose synchronizer rate remains zero before first video frame or AAC priming completes. Preserve the existing 2.5-second advancing-rate/no-media-progress watchdog.
+- Cap VT decode-ahead to usable output-queue slots after reorder depth, in-flight decoder submissions and safety margin; add tests for 60fps and memory-reduced queue budgets.
+- The SampleBuffer PiP pump synchronizes PlayerManager progress/playing state, throttles position publishing, writes progress and invalidates PiP state when a paused clock resumes. Use a small positive animation beginTime when a danmaku flight enters at media time zero.
+- HE-AAC/SBR/PS and other unsupported ASC configurations remain fail-closed; do not claim support until a separate explicit decoder-config implementation and tests exist.
+- Required evidence before calling the work done: `check-ios15.sh`, deterministic SwiftPM tests (including AudioConverter cookie test), online SDK smoke test, Simulator Release build, device Archive, unsigned SideStore IPA verification, then formal v1.0.47 Release asset and SHA checks. CI does not prove real-device audio output, AVSampleBufferRenderer timing, 3×–5× behavior, PiP, or 120Hz visual smoothness; repeat manual device validation on iOS 16.1 and the iOS 15.6 baseline.
+
 ## v1.0.46 / Build 46 — Sample Buffer clock startup and danmaku refresh
 
 - Current base confirmed from v1.0.45 main at `f672663587cea390f2261ee0cceae47a8df9047e`. User-reported iPhone playback stalling at 0:00 and missing danmaku are treated as device bugs, not as validated fixes from build success alone.

@@ -147,16 +147,19 @@ public final class MP4AACSampleBufferFactory {
         )
 
         var audioFormatDescription: CMAudioFormatDescription?
-        // For AAC, CoreMedia's magic cookie is the AudioSpecificConfig itself,
-        // not the surrounding MP4 esds FullBox or descriptor hierarchy.
-        let status = asc.withUnsafeBytes { cookieBytes in
+        // CoreMedia/AudioToolbox AAC decoders require the ES_Descriptor hierarchy
+        // from MP4 esds, excluding only its 4-byte FullBox version/flags prefix.
+        // Parse the ASC independently above, but preserve the complete descriptor
+        // chain (0x03 -> 0x04 -> 0x05) as the decoder's magic cookie.
+        let magicCookie = Data(esds.dropFirst(4))
+        let status = magicCookie.withUnsafeBytes { cookieBytes in
             withUnsafePointer(to: &streamDescription) { descriptionPointer in
                 CMAudioFormatDescriptionCreate(
                     allocator: kCFAllocatorDefault,
                     asbd: descriptionPointer,
                     layoutSize: 0,
                     layout: nil,
-                    magicCookieSize: asc.count,
+                    magicCookieSize: magicCookie.count,
                     magicCookie: cookieBytes.baseAddress,
                     extensions: nil,
                     formatDescriptionOut: &audioFormatDescription
@@ -169,8 +172,8 @@ public final class MP4AACSampleBufferFactory {
         formatDescription = audioFormatDescription
     }
 
-    /// Wraps one MP4 AAC access unit with its original DTS, edit-mapped PTS
-    /// and duration. Payload ownership is copied into a CoreMedia block buffer.
+    /// Wraps one MP4 AAC access unit with a VBR packet description, edit-mapped
+    /// PTS and duration. Payload ownership is copied into a CoreMedia block buffer.
     public func makeSampleBuffer(
         payload: Data,
         indexedSample: MP4IndexedSample
@@ -213,34 +216,48 @@ public final class MP4AACSampleBufferFactory {
             throw MP4AACSampleBufferError.sampleDataCopyFailed(copyStatus)
         }
 
+        var packetDescription = AudioStreamPacketDescription(
+            mStartOffset: 0,
+            mVariableFramesInPacket: 0,
+            mDataByteSize: UInt32(payload.count)
+        )
+        var packetSampleBuffer: CMSampleBuffer?
+        let packetStatus = withUnsafePointer(to: &packetDescription) { packetPointer in
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                allocator: kCFAllocatorDefault,
+                dataBuffer: blockBuffer,
+                formatDescription: formatDescription,
+                sampleCount: 1,
+                presentationTimeStamp: indexedSample.presentationTime,
+                packetDescriptions: packetPointer,
+                sampleBufferOut: &packetSampleBuffer
+            )
+        }
+        guard packetStatus == noErr, let packetSampleBuffer else {
+            throw MP4AACSampleBufferError.sampleBufferCreationFailed(packetStatus)
+        }
+
         var timing = CMSampleTimingInfo(
             duration: indexedSample.duration,
             presentationTimeStamp: indexedSample.presentationTime,
-            // AAC samples are emitted in decode order; an edit-list mapping can
-            // shift PTS independently, so do not provide a misleading DTS.
+            // AAC access units are emitted in decode order; edit-list mapping may
+            // shift PTS, so DTS stays invalid while the sample-table duration is kept.
             decodeTimeStamp: .invalid
         )
-        var sampleSize = payload.count
-        var sampleBuffer: CMSampleBuffer?
+        var timedSampleBuffer: CMSampleBuffer?
         let sampleStatus = withUnsafePointer(to: &timing) { timingPointer in
-            withUnsafePointer(to: &sampleSize) { sizePointer in
-                CMSampleBufferCreateReady(
-                    allocator: kCFAllocatorDefault,
-                    dataBuffer: blockBuffer,
-                    formatDescription: formatDescription,
-                    sampleCount: 1,
-                    sampleTimingEntryCount: 1,
-                    sampleTimingArray: timingPointer,
-                    sampleSizeEntryCount: 1,
-                    sampleSizeArray: sizePointer,
-                    sampleBufferOut: &sampleBuffer
-                )
-            }
+            CMSampleBufferCreateCopyWithNewTiming(
+                allocator: kCFAllocatorDefault,
+                sampleBuffer: packetSampleBuffer,
+                sampleTimingEntryCount: 1,
+                sampleTimingArray: timingPointer,
+                sampleBufferOut: &timedSampleBuffer
+            )
         }
-        guard sampleStatus == noErr, let sampleBuffer else {
+        guard sampleStatus == noErr, let timedSampleBuffer else {
             throw MP4AACSampleBufferError.sampleBufferCreationFailed(sampleStatus)
         }
-        return sampleBuffer
+        return timedSampleBuffer
     }
 
     private static func hexSummary(_ data: Data, limit: Int = 16) -> String {

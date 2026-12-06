@@ -725,6 +725,10 @@ public final class PlayerManager: ObservableObject {
             callbacks: callbacks
         ) else { return false }
 
+        // The PiP pump has its own timer, independent of the foreground display link.
+        // Throttle UI progress publishes, but never miss pause/resume transitions.
+        var lastPiPPublishedPosition = -Double.infinity
+        var lastPiPPausedState = engine.mediaClock.isPaused
         session.onActiveStateChanged = { [weak self, weak engine, weak session] active in
             Task { @MainActor [weak self, weak engine, weak session] in
                 guard let self, let engine, let session,
@@ -736,7 +740,35 @@ public final class PlayerManager: ObservableObject {
                     }
                     self.isCustomSampleBufferPiPActive = true
                     self.sampleBufferPiPDisplayPump.start(
-                        tick: { try engine.displayTick() },
+                        tick: {
+                            let wasPaused = engine.mediaClock.isPaused
+                            _ = try engine.displayTick()
+                            let isPausedNow = engine.mediaClock.isPaused
+                            let seconds = engine.mediaClock.currentTime.seconds
+                            let resumed = wasPaused && !isPausedNow
+                            let shouldPublish = seconds.isFinite && (
+                                !lastPiPPublishedPosition.isFinite ||
+                                abs(seconds - lastPiPPublishedPosition) >= 0.25 ||
+                                lastPiPPausedState != isPausedNow ||
+                                resumed
+                            )
+                            lastPiPPausedState = isPausedNow
+                            guard shouldPublish else { return }
+                            lastPiPPublishedPosition = seconds
+                            Task { @MainActor [weak self, weak engine] in
+                                guard let self, let engine,
+                                      self.customMP4Engine === engine else { return }
+                                let updatedPosition = max(0, seconds)
+                                self.position = updatedPosition
+                                self.isPlaying = !isPausedNow
+                                if updatedPosition - self.lastProgressWriteSecond >= 8 {
+                                    self.saveProgress(at: updatedPosition)
+                                }
+                                if resumed {
+                                    self.sampleBufferPiPSession?.invalidatePlaybackState()
+                                }
+                            }
+                        },
                         onFailure: { [weak self, weak engine] error in
                             Task { @MainActor [weak self, weak engine] in
                                 guard let self, let engine,

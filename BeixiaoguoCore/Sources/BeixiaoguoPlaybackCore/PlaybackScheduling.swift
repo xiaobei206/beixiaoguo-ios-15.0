@@ -342,6 +342,41 @@ public enum PlaybackDecodeAheadPolicy {
         )
     }
 
+    /// Caps requested decode-ahead to the frame slots remaining after reserving
+    /// reorder depth, decoder-in-flight slots, and a small safety margin.
+    public static func boundedMediaLead(
+        wallClockSeconds: Double,
+        playbackRate: Float,
+        nominalFrameInterval: CMTime,
+        effectiveQueueCapacity: Int,
+        reorderDepth: Int,
+        decoderInFlightLimit: Int,
+        safetyMargin: Int = 2
+    ) -> CMTime? {
+        guard let requestedLead = mediaLead(
+            wallClockSeconds: wallClockSeconds,
+            playbackRate: playbackRate
+        ),
+        nominalFrameInterval.isNumeric,
+        CMTimeCompare(nominalFrameInterval, .zero) > 0,
+        effectiveQueueCapacity >= 1,
+        reorderDepth >= 0,
+        decoderInFlightLimit >= 1,
+        safetyMargin >= 0 else { return nil }
+
+        let availableFrameSlots = max(
+            2,
+            effectiveQueueCapacity - reorderDepth - decoderInFlightLimit - safetyMargin
+        )
+        guard availableFrameSlots <= Int(Int32.max) else { return nil }
+        let queueBound = CMTimeMultiply(
+            nominalFrameInterval,
+            multiplier: Int32(availableFrameSlots)
+        )
+        guard queueBound.isNumeric, CMTimeCompare(queueBound, .zero) > 0 else { return nil }
+        return CMTimeCompare(requestedLead, queueBound) <= 0 ? requestedLead : queueBound
+    }
+
     /// Returns nil instead of silently under-buffering when the target exceeds
     /// the hard queue bound or the available decoded-frame memory budget.
     public static func recommendedQueueCapacity(
@@ -385,6 +420,25 @@ public enum PlaybackDecodeAheadPolicy {
         let queueFrameBudget = totalFrameBudget - Int64(decoderInFlightLimit)
         guard queueFrameBudget >= Int64(desired) else { return nil }
         return desired
+    }
+}
+
+/// A distinct timeout catches startup deadlocks where the synchronizer never
+/// leaves rate zero. Paused-by-user and active-seek states must never time out.
+public enum PlaybackStartupWatchdogPolicy {
+    public static func shouldFailStalledStartup(
+        elapsed: TimeInterval,
+        timeout: TimeInterval = 3.0,
+        playbackRate: Float,
+        userPaused: Bool,
+        seeking: Bool,
+        hasEnqueuedFirstFrame: Bool,
+        audioPrimed: Bool
+    ) -> Bool {
+        guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
+              !userPaused, !seeking,
+              playbackRate.isFinite, playbackRate <= 0 else { return false }
+        return !hasEnqueuedFirstFrame || !audioPrimed
     }
 }
 

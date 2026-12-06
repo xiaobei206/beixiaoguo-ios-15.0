@@ -3442,7 +3442,8 @@ private final class DanmakuDrawingView: UIView {
         let animation = CABasicAnimation(keyPath: "position.x")
         animation.fromValue = startX
         animation.toValue = endX
-        animation.beginTime = flight.enteredAt
+        // Core Animation treats beginTime == 0 as a special immediate-start value.
+        animation.beginTime = max(1e-6, flight.enteredAt)
         animation.duration = flight.duration
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.fillMode = .both

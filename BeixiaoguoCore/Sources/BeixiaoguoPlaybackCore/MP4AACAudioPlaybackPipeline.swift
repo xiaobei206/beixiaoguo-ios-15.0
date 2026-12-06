@@ -45,6 +45,49 @@ public enum MP4AACAudioQueuePolicy {
         )
     }
 
+    /// The startup gate is media-time bounded, not an unbounded rate-scaled
+    /// queue: at high requested rates the synchronizer is still paused.
+    public static func initialPrimeLead(
+        for maximumLead: CMTime,
+        maximumPausedLead: CMTime = CMTime(value: 1, timescale: 2)
+    ) -> CMTime? {
+        guard maximumLead.isNumeric, CMTimeCompare(maximumLead, .zero) > 0,
+              maximumPausedLead.isNumeric, CMTimeCompare(maximumPausedLead, .zero) > 0 else {
+            return nil
+        }
+        return CMTimeCompare(maximumLead, maximumPausedLead) <= 0
+            ? maximumLead
+            : maximumPausedLead
+    }
+
+    /// Mark the timeline ready once the bounded lead is committed, or release
+    /// startup early if the renderer applies backpressure after accepting data.
+    public static func shouldMarkPrimed(
+        sampleEnd: CMTime,
+        initialMediaTime: CMTime,
+        primeLead: CMTime,
+        submittedSampleCount: Int,
+        rendererReadyForMoreAudioData: Bool
+    ) -> Bool {
+        guard submittedSampleCount > 0 else { return false }
+        if !rendererReadyForMoreAudioData { return true }
+        guard sampleEnd.isNumeric, initialMediaTime.isNumeric,
+              primeLead.isNumeric, CMTimeCompare(primeLead, .zero) > 0 else {
+            return false
+        }
+        return CMTimeCompare(sampleEnd, CMTimeAdd(initialMediaTime, primeLead)) >= 0
+    }
+
+    public static func firstPresentablePresentationTime(
+        in samples: [MP4IndexedSample],
+        startingAt startSampleIndex: Int
+    ) -> CMTime? {
+        guard startSampleIndex >= 0, startSampleIndex <= samples.count else { return nil }
+        return samples.dropFirst(startSampleIndex)
+            .first(where: { $0.isInPresentationRange })?
+            .presentationTime
+    }
+
     public static func mediaLead(wallClockSeconds: Double, playbackRate: Float) -> CMTime? {
         guard wallClockSeconds.isFinite, wallClockSeconds > 0,
               playbackRate.isFinite, (0.5...5.0).contains(playbackRate) else { return nil }
@@ -132,10 +175,17 @@ public final class MP4AACAudioPlaybackPipeline {
         self.playbackClock = playbackClock
         self.maximumLead = maximumLead
         self.startSampleIndex = startSampleIndex
-        self.initialMediaTime = startSampleIndex < audioTrack.samples.count
-            ? audioTrack.samples[startSampleIndex].presentationTime
-            : .zero
-        primed = startSampleIndex == audioTrack.samples.count
+        if let firstPresentationTime = MP4AACAudioQueuePolicy.firstPresentablePresentationTime(
+            in: audioTrack.samples,
+            startingAt: startSampleIndex
+        ) {
+            self.initialMediaTime = firstPresentationTime
+            primed = false
+        } else {
+            // A trailing region containing only edit-list preroll needs no audio enqueue.
+            self.initialMediaTime = .zero
+            primed = true
+        }
         sampleFactory = try MP4AACSampleBufferFactory(
             sampleDescription: audioTrack.sampleDescription
         )
@@ -282,7 +332,14 @@ public final class MP4AACAudioPlaybackPipeline {
                     return
                 }
 
-                incrementSubmittedSampleCount(sample: sample)
+                if let rendererFailure = playbackClock.audioRendererFailure {
+                    fail(rendererFailure)
+                    return
+                }
+                incrementSubmittedSampleCount(
+                    sample: sample,
+                    rendererReadyForMoreAudioData: playbackClock.isReadyForMoreAudioData
+                )
             } catch {
                 fail(error)
                 return
@@ -304,13 +361,21 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.unlock()
     }
 
-    private func incrementSubmittedSampleCount(sample: MP4IndexedSample) {
+    private func incrementSubmittedSampleCount(
+        sample: MP4IndexedSample,
+        rendererReadyForMoreAudioData: Bool
+    ) {
         lock.lock()
         submittedSampleCount += 1
         let sampleEnd = CMTimeAdd(sample.presentationTime, sample.duration)
-        let primingEnd = CMTimeAdd(initialMediaTime, maximumLead)
-        if sampleEnd.isNumeric, primingEnd.isNumeric,
-           CMTimeCompare(sampleEnd, primingEnd) >= 0 {
+        let primeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: maximumLead) ?? maximumLead
+        if MP4AACAudioQueuePolicy.shouldMarkPrimed(
+            sampleEnd: sampleEnd,
+            initialMediaTime: initialMediaTime,
+            primeLead: primeLead,
+            submittedSampleCount: submittedSampleCount,
+            rendererReadyForMoreAudioData: rendererReadyForMoreAudioData
+        ) {
             primed = true
         }
         lock.unlock()
@@ -350,11 +415,12 @@ public final class MP4AACAudioPlaybackPipeline {
 
             // A paused synchronizer may still receive only the bounded initial
             // queue. This makes audio ready before video starts the shared clock.
+            let initialPrimeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: currentLead) ?? currentLead
             if playbackClock.rate == 0,
                MP4AACAudioQueuePolicy.canPrimeWhilePaused(
                     samplePresentationTime: presentationTime,
                     initialMediaTime: initialMediaTime,
-                    maximumLead: currentLead,
+                    maximumLead: initialPrimeLead,
                     alreadyPrimed: isPrimed
                ) {
                 return true

@@ -296,6 +296,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private let outputRelay: VideoToolboxMP4OutputRelay
     private let framePermitGate: PlaybackFramePermitGate
     private let decodeWindowPlan: PlaybackDecodeOrderWindowPlan
+    private let nominalFrameInterval: CMTime
+    private let decodeReorderDepth: Int
+    private let decoderInFlightLimit: Int
     private let maximumDecodeAheadWallClockSeconds = 0.34
     private var maximumDecodeAhead: CMTime
     private let firstPresentationTime: CMTime
@@ -419,9 +422,17 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lastPresentationFrameTime = finalDisplaySample.presentationTime
         decodeWindowPlan = decodePlan
         self.maximumQueuedFrames = effectiveQueueCapacity
-        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+        self.nominalFrameInterval = nominalFrameInterval
+        self.decodeReorderDepth = decodePlan.maximumRequiredReorderFrames
+        self.decoderInFlightLimit = decoderInFlightLimit
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.boundedMediaLead(
             wallClockSeconds: 0.34,
-            playbackRate: 1.0
+            playbackRate: 1.0,
+            nominalFrameInterval: nominalFrameInterval,
+            effectiveQueueCapacity: effectiveQueueCapacity,
+            reorderDepth: decodePlan.maximumRequiredReorderFrames,
+            decoderInFlightLimit: decoderInFlightLimit,
+            safetyMargin: 2
         ) ?? CMTime(value: 34, timescale: 100)
         firstPresentationTime = initialMediaTime ?? discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
         sampleFactory = factory
@@ -568,9 +579,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         started = true
         requestedRate = rate
-        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.boundedMediaLead(
             wallClockSeconds: maximumDecodeAheadWallClockSeconds,
-            playbackRate: rate
+            playbackRate: rate,
+            nominalFrameInterval: nominalFrameInterval,
+            effectiveQueueCapacity: maximumQueuedFrames,
+            reorderDepth: decodeReorderDepth,
+            decoderInFlightLimit: decoderInFlightLimit,
+            safetyMargin: 2
         ) ?? maximumDecodeAhead
         clockStartState = PlaybackClockStartState(initiallyPaused: initiallyPaused)
         playbackClock.pause(at: firstPresentationTime)

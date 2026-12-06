@@ -7,6 +7,23 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
         CMTime(value: value, timescale: scale)
     }
 
+    private func indexedSample(
+        index: Int,
+        presentationTime: CMTime,
+        isInPresentationRange: Bool
+    ) -> MP4IndexedSample {
+        MP4IndexedSample(
+            index: index,
+            offset: index * 4,
+            size: 4,
+            decodeTime: presentationTime,
+            presentationTime: presentationTime,
+            duration: time(1_024, scale: 48_000),
+            isSyncSample: true,
+            isInPresentationRange: isInPresentationRange
+        )
+    }
+
     func testAudioQueuePolicyLimitsSamplesToQuarterSecondLead() {
         let mediaTime = time(1_000)
         let lead = time(250)
@@ -66,6 +83,67 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
         XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: 0.34, playbackRate: 0.49))
         XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: 0.34, playbackRate: 5.01))
         XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: .nan, playbackRate: 1))
+    }
+
+    func testStartupPrimeLeadIsCappedAtHalfASecondEvenAtHighRates() {
+        for rate: Float in [0.5, 1.0, 2.0, 3.0, 4.0, 5.0] {
+            let rateScaledLead = MP4AACAudioQueuePolicy.mediaLead(
+                wallClockSeconds: 0.5,
+                playbackRate: rate
+            )!
+            let primeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: rateScaledLead)!
+            XCTAssertLessThanOrEqual(CMTimeGetSeconds(primeLead), 0.5)
+            if rate >= 1.0 {
+                XCTAssertEqual(CMTimeGetSeconds(primeLead), 0.5, accuracy: 0.0001)
+            }
+        }
+    }
+
+    func testRendererBackpressureCanReleaseStartupAfterAnySubmittedAACSample() {
+        let origin = time(0)
+        let lead = time(500)
+        XCTAssertFalse(MP4AACAudioQueuePolicy.shouldMarkPrimed(
+            sampleEnd: time(20),
+            initialMediaTime: origin,
+            primeLead: lead,
+            submittedSampleCount: 1,
+            rendererReadyForMoreAudioData: true
+        ))
+        XCTAssertTrue(MP4AACAudioQueuePolicy.shouldMarkPrimed(
+            sampleEnd: time(20),
+            initialMediaTime: origin,
+            primeLead: lead,
+            submittedSampleCount: 1,
+            rendererReadyForMoreAudioData: false
+        ))
+        XCTAssertFalse(MP4AACAudioQueuePolicy.shouldMarkPrimed(
+            sampleEnd: time(500),
+            initialMediaTime: origin,
+            primeLead: lead,
+            submittedSampleCount: 0,
+            rendererReadyForMoreAudioData: false
+        ))
+        XCTAssertTrue(MP4AACAudioQueuePolicy.shouldMarkPrimed(
+            sampleEnd: time(500),
+            initialMediaTime: origin,
+            primeLead: lead,
+            submittedSampleCount: 10,
+            rendererReadyForMoreAudioData: true
+        ))
+    }
+
+    func testInitialAudioTimeSkipsNegativeEditListPrerollSamples() throws {
+        let samples = [
+            indexedSample(index: 0, presentationTime: time(-1_000), isInPresentationRange: false),
+            indexedSample(index: 1, presentationTime: time(-500), isInPresentationRange: false),
+            indexedSample(index: 2, presentationTime: time(0), isInPresentationRange: true),
+            indexedSample(index: 3, presentationTime: time(100), isInPresentationRange: true)
+        ]
+        let start = try XCTUnwrap(MP4AACAudioQueuePolicy.firstPresentablePresentationTime(in: samples, startingAt: 0))
+        XCTAssertEqual(CMTimeCompare(start, time(0)), 0)
+        let afterSeek = try XCTUnwrap(MP4AACAudioQueuePolicy.firstPresentablePresentationTime(in: samples, startingAt: 3))
+        XCTAssertEqual(CMTimeCompare(afterSeek, time(100)), 0)
+        XCTAssertNil(MP4AACAudioQueuePolicy.firstPresentablePresentationTime(in: samples, startingAt: 4))
     }
 
     func testPausedClockCanPrimeOnlyTheInitialBoundedAudioWindow() {

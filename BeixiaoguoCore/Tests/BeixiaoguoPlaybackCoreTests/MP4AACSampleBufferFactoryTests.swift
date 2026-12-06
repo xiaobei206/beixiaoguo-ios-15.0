@@ -55,6 +55,19 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         )
 
         XCTAssertEqual(CMSampleBufferGetNumSamples(sampleBuffer), 1)
+        var packetDescriptionsPointer: UnsafePointer<AudioStreamPacketDescription>?
+        var packetDescriptionsSize = 0
+        let packetDescriptionsStatus = CMSampleBufferGetAudioStreamPacketDescriptionsPtr(
+            sampleBuffer,
+            packetDescriptionsPointerOut: &packetDescriptionsPointer,
+            sizeOut: &packetDescriptionsSize
+        )
+        XCTAssertEqual(packetDescriptionsStatus, noErr)
+        XCTAssertEqual(packetDescriptionsSize, MemoryLayout<AudioStreamPacketDescription>.size)
+        let packetDescription = try XCTUnwrap(packetDescriptionsPointer).pointee
+        XCTAssertEqual(packetDescription.mStartOffset, 0)
+        XCTAssertEqual(packetDescription.mVariableFramesInPacket, 0)
+        XCTAssertEqual(packetDescription.mDataByteSize, UInt32(payload.count))
         XCTAssertEqual(CMTimeCompare(
             CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
             sample().presentationTime
@@ -85,6 +98,64 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         XCTAssertEqual(streamDescription.mSampleRate, 44_100)
         XCTAssertEqual(streamDescription.mChannelsPerFrame, 2)
         XCTAssertEqual(streamDescription.mFramesPerPacket, 1_024)
+    }
+
+    func testMagicCookieRetainsCompleteESDescriptorAndConfiguresAudioConverter() throws {
+        let esdsData = esds(audioSpecificConfig: [0x12, 0x10])
+        let factory = try MP4AACSampleBufferFactory(
+            sampleDescription: description([0x12, 0x10])
+        )
+        var magicCookieSize = 0
+        let magicCookiePointer = try XCTUnwrap(
+            CMAudioFormatDescriptionGetMagicCookie(
+                factory.formatDescription,
+                sizeOut: &magicCookieSize
+            )
+        )
+        let magicCookie = Data(bytes: magicCookiePointer, count: magicCookieSize)
+        XCTAssertEqual(magicCookie, Data(esdsData.dropFirst(4)))
+        XCTAssertEqual(magicCookie.first, 0x03, "AAC ES_Descriptor must start with tag 0x03")
+
+        var inputFormat = AudioStreamBasicDescription(
+            mSampleRate: 44_100,
+            mFormatID: kAudioFormatMPEG4AAC,
+            mFormatFlags: 2,
+            mBytesPerPacket: 0,
+            mFramesPerPacket: 1_024,
+            mBytesPerFrame: 0,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 0,
+            mReserved: 0
+        )
+        var outputFormat = AudioStreamBasicDescription(
+            mSampleRate: 44_100,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var converter: AudioConverterRef?
+        let converterStatus = AudioConverterNew(&inputFormat, &outputFormat, &converter)
+        guard converterStatus == noErr, let converter else {
+            XCTFail("AudioConverterNew AAC-to-PCM failed with OSStatus \(converterStatus)")
+            return
+        }
+        defer { AudioConverterDispose(converter) }
+
+        let cookieStatus = magicCookie.withUnsafeBytes { bytes -> OSStatus in
+            guard let baseAddress = bytes.baseAddress else { return kAudio_ParamError }
+            return AudioConverterSetProperty(
+                converter,
+                kAudioConverterDecompressionMagicCookie,
+                UInt32(magicCookie.count),
+                baseAddress
+            )
+        }
+        XCTAssertEqual(cookieStatus, noErr, "AudioConverter must accept the complete ES_Descriptor magic cookie")
     }
 
     func testAcceptsBoundedZeroPaddingAtEndOfAudioSpecificConfig() throws {
