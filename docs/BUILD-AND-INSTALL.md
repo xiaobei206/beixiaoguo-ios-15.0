@@ -2,7 +2,7 @@
 
 ## 当前版本：v1.0.48
 
-本版本继续修正 UI：关于页给专属对象的主寄语使用中文，副句缩小为不经意的小字，并换用独立心形装饰；收藏和历史改为可横向滑动的三张海报栏；水晶苹果 AppIcon 使用独立新资源名，明确刷新 Bundle 图标标识。未改动 SDK 或播放业务逻辑。
+本版本扩展自研 progressive MP4 音频支持：解析 HE-AAC v1（AOT 5）、HE-AAC v2（AOT 29）和隐式 SBR/PS 同步扩展，并通过 CoreAudio FormatList 协商输出 ASBD；保留完整 esds ES_Descriptor magicCookie 与 MP4 sample-table PTS/duration。v1.0.47 的首帧就绪竞态、续播 seek、AAC 起播预灌和零速 watchdog 修复继续保留。
 
 ## 固定目标
 
