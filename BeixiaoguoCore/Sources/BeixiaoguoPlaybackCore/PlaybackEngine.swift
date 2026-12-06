@@ -129,6 +129,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var videoDisplayLayer: AVSampleBufferDisplayLayer {
         videoPipeline.videoRenderer.displayLayer
     }
+    public var videoPresentationSize: CGSize { videoPipeline.videoPresentationSize }
     public var synchronizer: AVSampleBufferRenderSynchronizer {
         playbackClock.synchronizer
     }

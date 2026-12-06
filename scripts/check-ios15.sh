@@ -578,6 +578,18 @@ grep -Fq 'onDisplayTick: { player.displayTick() }' Beixiaoguo/Views/PlayerScreen
   echo "PlayerScreen display refresh must drive the custom engine displayTick."
   exit 1
 }
+grep -Fq 'sampleBufferPresentationSize: player.sampleBufferPresentationSize' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "PlayerScreen must pass real custom video dimensions to the danmaku/display geometry."
+  exit 1
+}
+grep -Fq 'CMVideoFormatDescriptionGetPresentationDimensions' BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift || {
+  echo "Custom presentation size must respect pixel aspect ratio and clean aperture."
+  exit 1
+}
+grep -Fq 'let videoAspect = presentationSize.width / presentationSize.height' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "SampleBuffer content geometry must match resizeAspect letterboxing."
+  exit 1
+}
 grep -Fq 'AVSampleBufferDisplayLayer' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "The player UI must preserve a dedicated sample-buffer rendering surface."
   exit 1

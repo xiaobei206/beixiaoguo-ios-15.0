@@ -92,6 +92,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var startupExperimentMode: PlaybackStartupExperiment = .playImmediately
     @Published public private(set) var audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault
     @Published public private(set) var sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
+    @Published public private(set) var sampleBufferPresentationSize: CGSize?
     private var holdStartedFromLock = false
 
     public let avPlayerEngine = AVPlayerEngine()
@@ -601,6 +602,7 @@ public final class PlayerManager: ObservableObject {
         engine.onFailure = nil
         customMP4Engine = nil
         sampleBufferDisplayLayer = nil
+        sampleBufferPresentationSize = nil
         isPlaying = false
         engine.stop()
 
@@ -1190,6 +1192,7 @@ public final class PlayerManager: ObservableObject {
         }
         customMP4Engine = nil
         sampleBufferDisplayLayer = nil
+        sampleBufferPresentationSize = nil
         customMetricsWindowStart = nil
         customMetricsDecodedBaseline = 0
         customMetricsEnqueueCount = 0
@@ -1261,6 +1264,7 @@ public final class PlayerManager: ObservableObject {
 
         customMP4Engine = engine
         sampleBufferDisplayLayer = engine.videoDisplayLayer
+        sampleBufferPresentationSize = engine.videoPresentationSize
         customEngineFallbackReason = nil
         customEngineFallbackDetail = nil
         engine.onFailure = { [weak self, weak engine] error in
@@ -1299,6 +1303,7 @@ public final class PlayerManager: ObservableObject {
             if customMP4Engine === engine {
                 customMP4Engine = nil
                 sampleBufferDisplayLayer = nil
+                sampleBufferPresentationSize = nil
             }
             customEngineFallbackReason = .customEngineInitializationFailed
             customEngineFallbackDetail = error.localizedDescription

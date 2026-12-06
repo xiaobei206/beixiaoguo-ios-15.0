@@ -349,6 +349,7 @@ struct PlayerScreen: View {
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
                 sampleBufferDisplayLayer: player.sampleBufferDisplayLayer,
+                sampleBufferPresentationSize: player.sampleBufferPresentationSize,
                 onDisplayTick: { player.displayTick() },
                 onDisplayFailure: { detail in
                     Task { @MainActor in
@@ -2726,12 +2727,43 @@ private final class PlayerLayerView: UIView {
     private var readyObservation: NSKeyValueObservation?
     private var sampleBufferReadyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
+    private var sampleBufferPresentationSize: CGSize?
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
     private var lastReportedVideoRect = CGRect.null
 
     func reportVideoRect() {
-        let rect = playerLayer.videoRect
+        let rect: CGRect
+        if attachedSampleBufferLayer != nil,
+           let presentationSize = sampleBufferPresentationSize,
+           presentationSize.width.isFinite,
+           presentationSize.height.isFinite,
+           presentationSize.width > 0,
+           presentationSize.height > 0,
+           bounds.width > 1,
+           bounds.height > 1 {
+            let videoAspect = presentationSize.width / presentationSize.height
+            let boundsAspect = bounds.width / bounds.height
+            if boundsAspect > videoAspect {
+                let width = bounds.height * videoAspect
+                rect = CGRect(
+                    x: bounds.midX - width / 2,
+                    y: bounds.minY,
+                    width: width,
+                    height: bounds.height
+                )
+            } else {
+                let height = bounds.width / videoAspect
+                rect = CGRect(
+                    x: bounds.minX,
+                    y: bounds.midY - height / 2,
+                    width: bounds.width,
+                    height: height
+                )
+            }
+        } else {
+            rect = playerLayer.videoRect
+        }
         guard rect.width > 1, rect.height > 1 else { return }
         guard lastReportedVideoRect.isNull ||
               abs(lastReportedVideoRect.minX - rect.minX) > 1 ||
@@ -2744,11 +2776,13 @@ private final class PlayerLayerView: UIView {
 
     func configureSampleBufferLayer(
         _ sampleBufferLayer: AVSampleBufferDisplayLayer?,
+        presentationSize: CGSize?,
         onDisplayTick: @escaping () -> Bool,
         onDisplayFailure: @escaping (String) -> Void
     ) {
         self.onDisplayTick = onDisplayTick
         self.onDisplayFailure = onDisplayFailure
+        sampleBufferPresentationSize = presentationSize
         if attachedSampleBufferLayer !== sampleBufferLayer {
             sampleBufferReadyObservation?.invalidate()
             sampleBufferReadyObservation = nil
@@ -2774,6 +2808,7 @@ private final class PlayerLayerView: UIView {
             }
         }
         attachedSampleBufferLayer?.frame = bounds
+        reportVideoRect()
     }
 
     func displayRefreshTick() {
@@ -2846,6 +2881,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pictureInPicture: PictureInPictureManager
     let sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
+    let sampleBufferPresentationSize: CGSize?
     let onDisplayTick: () -> Bool
     let onDisplayFailure: (String) -> Void
     let onReadyForDisplay: (Bool) -> Void
@@ -2860,6 +2896,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         view.playerLayer.player = sampleBufferDisplayLayer == nil ? player : nil
         view.configureSampleBufferLayer(
             sampleBufferDisplayLayer,
+            presentationSize: sampleBufferPresentationSize,
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )

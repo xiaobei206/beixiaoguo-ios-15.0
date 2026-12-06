@@ -455,6 +455,16 @@ public final class VideoToolboxMP4PlaybackPipeline {
     public var bufferedDecodedFrames: Int { outputPump.bufferedFrameCount }
     public var droppedDecodedFrames: Int { outputPump.droppedDecodedFrameCount }
 
+    /// Presentation dimensions include pixel aspect ratio and clean aperture,
+    /// matching the resizeAspect rectangle used by the SampleBuffer renderer.
+    public var videoPresentationSize: CGSize {
+        CMVideoFormatDescriptionGetPresentationDimensions(
+            sampleFactory.formatDescription,
+            usePixelAspectRatio: true,
+            useCleanAperture: true
+        )
+    }
+
     /// Starts DTS-ordered sample submission. The shared clock starts at the
     /// requested rate; callers should invoke displayTick on every display tick.
     public func start(rate: Float = 1.0, initiallyPaused: Bool = false) throws {

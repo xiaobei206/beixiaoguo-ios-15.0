@@ -221,3 +221,10 @@
 - Rechecked both player toolbar layouts after #247: landscape AirPlay already invokes AVPlayer fallback before route presentation, while portrait still used the old parameterless route picker.
 - Updated portrait to use the same explicit `airPlayVideoRequiresAVPlayer` fallback. The static gate now requires both layout instances to have pre-presentation fallback closures.
 - Output-pump code review confirms renderer backpressure retains the selected frame in `pendingEnqueue` and retries it on the next display tick. Late frames intentionally skipped by the scheduler remain counted separately as dropped decoded frames.
+
+## SampleBuffer danmaku viewport geometry — 2026-12-06
+
+- The live danmaku scheduler already reads the active `PlaybackMediaClock`, but the overlay's visible rectangle previously came only from `AVPlayerLayer.videoRect`. With AVPlayer detached during custom playback this rectangle could remain zero, hiding or misplacing danmaku.
+- Exposed video presentation dimensions from the actual CoreMedia format description using `CMVideoFormatDescriptionGetPresentationDimensions` (pixel aspect ratio and clean aperture included). PlayerManager now publishes the active custom dimensions, and PlayerLayerView computes the same `resizeAspect` letterboxed rectangle while SampleBuffer is attached. AVPlayer's original `videoRect` path remains unchanged.
+- The static gate checks the dimension data flow from playback core to PlayerScreen and the aspect-fit calculation.
+- This compatibility fix awaits the next workflow validation.
