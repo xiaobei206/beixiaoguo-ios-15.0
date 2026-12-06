@@ -1,3 +1,8 @@
+## CMTime rounding spelling correction — 2026-12-06
+
+- Run #220 (`47592322932`, commit `b3cf1f7`) passed static checks and SDK checksum, then failed SwiftPM compilation because a broad text replacement duplicated the suffix in `roundTowardPositiveInfinityInfinity`. The previous Run #219 also showed the stale `moovOffset` declaration; that parameter was removed in `b3cf1f7`.
+- This commit changes only the enum spelling to the Apple CoreMedia case `roundTowardPositiveInfinity`. Parser tests and downstream builds must run again against this exact SHA.
+
 ## MP4 parser compile follow-up — 2026-12-06
 
 - Run #218 (`47592090277`, commit `1c4faf6`) and the following Run #219 (`47592237855`, commit `ce66c7b`) failed deterministic SwiftPM compilation. The compiler output identified (1) the Swift enum case is `roundTowardPositiveInfinity`, not `roundTowardPositive`; and (2) `parseTrack` still declared a now-removed `moovOffset` argument after the call site was simplified.

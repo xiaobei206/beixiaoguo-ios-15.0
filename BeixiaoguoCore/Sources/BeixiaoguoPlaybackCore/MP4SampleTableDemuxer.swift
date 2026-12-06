@@ -726,7 +726,7 @@ private enum BoxReader {
             let durationInMediaScale = CMTimeConvertScale(
                 CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
                 timescale: mediaTimescale,
-                method: .roundTowardPositiveInfinityInfinity
+                method: .roundTowardPositiveInfinity
             )
             guard durationInMediaScale.isNumeric,
                   mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
