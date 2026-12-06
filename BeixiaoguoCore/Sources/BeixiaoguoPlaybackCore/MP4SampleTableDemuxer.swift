@@ -285,7 +285,6 @@ private enum BoxReader {
     static func parseTrack(
         _ trak: MP4Box,
         bytes data: Data,
-        moovOffset: Int64,
         fileLength: Int64,
         movieTimescale: Int32,
         mediaDataRanges: [Range<Int64>]
@@ -727,7 +726,7 @@ private enum BoxReader {
             let durationInMediaScale = CMTimeConvertScale(
                 CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
                 timescale: mediaTimescale,
-                method: .roundTowardPositiveInfinity
+                method: .roundTowardPositiveInfinityInfinity
             )
             guard durationInMediaScale.isNumeric,
                   mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {

@@ -1,3 +1,9 @@
+## MP4 parser compile follow-up — 2026-12-06
+
+- Run #218 (`47592090277`, commit `1c4faf6`) and the following Run #219 (`47592237855`, commit `ce66c7b`) failed deterministic SwiftPM compilation. The compiler output identified (1) the Swift enum case is `roundTowardPositiveInfinity`, not `roundTowardPositive`; and (2) `parseTrack` still declared a now-removed `moovOffset` argument after the call site was simplified.
+- Both compiler errors are corrected in this commit. The previous failure results remain failures; the corrected commit must independently pass its Actions run before parser status can be upgraded.
+- The parser's data-range and table tests remain unverified until that run completes.
+
 ## Progressive MP4 sample-table parser hardening — 2026-12-06
 
 - Run #216 (`47591815048`, commit `e7f4d7b`) exposed the parser's initial Data/[UInt8] mismatch at compile time. That earlier commit is superseded; byte-array conversion was corrected in `68b3d1d`.
