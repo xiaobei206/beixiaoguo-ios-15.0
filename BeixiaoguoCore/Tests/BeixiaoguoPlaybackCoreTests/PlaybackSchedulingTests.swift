@@ -207,6 +207,49 @@ final class PlaybackSchedulingTests: XCTestCase {
         // synchronizer need not expose a manually assigned layer controlTimebase.
     }
 
+    private func eosReadiness(
+        videoSamplesSubmitted: Bool = true,
+        videoDecoderDrained: Bool = true,
+        decodedVideoQueueDrained: Bool = true,
+        finalVideoFrameEnqueued: Bool = true,
+        audioSamplesSubmitted: Bool = true,
+        mediaClockReachedEnd: Bool = true,
+        playbackClockAdvancing: Bool = true
+    ) -> PlaybackEndOfStreamReadiness {
+        PlaybackEndOfStreamReadiness(
+            videoSamplesSubmitted: videoSamplesSubmitted,
+            videoDecoderDrained: videoDecoderDrained,
+            decodedVideoQueueDrained: decodedVideoQueueDrained,
+            finalVideoFrameEnqueued: finalVideoFrameEnqueued,
+            audioSamplesSubmitted: audioSamplesSubmitted,
+            mediaClockReachedEnd: mediaClockReachedEnd,
+            playbackClockAdvancing: playbackClockAdvancing
+        )
+    }
+
+    func testEndOfStreamRequiresEveryIndependentDrainAndClockCondition() {
+        var gate = PlaybackEndOfStreamGate()
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(videoSamplesSubmitted: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(videoDecoderDrained: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(decodedVideoQueueDrained: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(finalVideoFrameEnqueued: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(audioSamplesSubmitted: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(mediaClockReachedEnd: false)))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(playbackClockAdvancing: false)))
+        XCTAssertTrue(gate.shouldEmit(for: eosReadiness()))
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness()), "EOS must be emitted only once per timeline")
+        XCTAssertTrue(gate.didEmit)
+    }
+
+    func testEndOfStreamGateResetsAfterSeekAndWaitsForResumeAtPausedTail() {
+        var gate = PlaybackEndOfStreamGate()
+        XCTAssertFalse(gate.shouldEmit(for: eosReadiness(playbackClockAdvancing: false)))
+        XCTAssertTrue(gate.shouldEmit(for: eosReadiness()))
+        gate.reset()
+        XCTAssertFalse(gate.didEmit)
+        XCTAssertTrue(gate.shouldEmit(for: eosReadiness()))
+    }
+
     func testPausedFirstFrameThenResumeStartsClockExactlyOnce() {
         var state = PlaybackClockStartState(initiallyPaused: true)
         XCTAssertEqual(state.firstFrameEnqueued(), .none)

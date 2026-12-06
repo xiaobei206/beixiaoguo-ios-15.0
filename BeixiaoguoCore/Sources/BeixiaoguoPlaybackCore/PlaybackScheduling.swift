@@ -233,6 +233,58 @@ public enum PlaybackClockStartAction: Equatable {
     case resume
 }
 
+
+/// Independent conditions required before a custom MP4 timeline may emit EOS.
+/// Submission and decoder drain are deliberately separate facts.
+public struct PlaybackEndOfStreamReadiness: Equatable {
+    public let videoSamplesSubmitted: Bool
+    public let videoDecoderDrained: Bool
+    public let decodedVideoQueueDrained: Bool
+    public let finalVideoFrameEnqueued: Bool
+    public let audioSamplesSubmitted: Bool
+    public let mediaClockReachedEnd: Bool
+    public let playbackClockAdvancing: Bool
+
+    public init(
+        videoSamplesSubmitted: Bool,
+        videoDecoderDrained: Bool,
+        decodedVideoQueueDrained: Bool,
+        finalVideoFrameEnqueued: Bool,
+        audioSamplesSubmitted: Bool,
+        mediaClockReachedEnd: Bool,
+        playbackClockAdvancing: Bool
+    ) {
+        self.videoSamplesSubmitted = videoSamplesSubmitted
+        self.videoDecoderDrained = videoDecoderDrained
+        self.decodedVideoQueueDrained = decodedVideoQueueDrained
+        self.finalVideoFrameEnqueued = finalVideoFrameEnqueued
+        self.audioSamplesSubmitted = audioSamplesSubmitted
+        self.mediaClockReachedEnd = mediaClockReachedEnd
+        self.playbackClockAdvancing = playbackClockAdvancing
+    }
+
+    public var isReady: Bool {
+        videoSamplesSubmitted && videoDecoderDrained &&
+        decodedVideoQueueDrained && finalVideoFrameEnqueued &&
+        audioSamplesSubmitted && mediaClockReachedEnd && playbackClockAdvancing
+    }
+}
+
+/// Latches EOS once per engine timeline. A successful seek/rebuild resets it.
+public struct PlaybackEndOfStreamGate {
+    public private(set) var didEmit = false
+    public init() {}
+
+    @discardableResult
+    public mutating func shouldEmit(for readiness: PlaybackEndOfStreamReadiness) -> Bool {
+        guard !didEmit, readiness.isReady else { return false }
+        didEmit = true
+        return true
+    }
+
+    public mutating func reset() { didEmit = false }
+}
+
 /// Separates first-frame availability from whether the shared clock has started.
 public struct PlaybackClockStartState: Equatable {
     public private(set) var hasEnqueuedFirstFrame = false

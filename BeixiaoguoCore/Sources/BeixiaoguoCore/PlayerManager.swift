@@ -111,6 +111,7 @@ public final class PlayerManager: ObservableObject {
     private var customRendererEnqueueFPS = 0
     private var isPreparingAVPlayerForCapture = false
     private var isSwitchingToAVPlayer = false
+    private var playbackEndHandledGeneration: Int?
 
     public var activePlaybackEngine: PlaybackEngine {
         if let customMP4Engine { return customMP4Engine }
@@ -728,6 +729,7 @@ public final class PlayerManager: ObservableObject {
         let engineTime = targetTime ?? engine.mediaClock.currentTime
         let seconds = engineTime.seconds.isFinite ? max(0, engineTime.seconds) : max(0, position)
         engine.onFailure = nil
+        engine.onPlaybackEnded = nil
         customMP4Engine = nil
         if sampleBufferPiPSession == nil {
             sampleBufferPiPEngine = nil
@@ -1140,6 +1142,7 @@ public final class PlayerManager: ObservableObject {
 
         generation += 1
         let requestGeneration = generation
+        playbackEndHandledGeneration = nil
         stopCustomMP4Engine()
         customEngineFallbackReason = nil
         customEngineFallbackDetail = nil
@@ -1371,6 +1374,7 @@ public final class PlayerManager: ObservableObject {
         isCustomSampleBufferPiPActive = false
         if let engine = customMP4Engine {
             engine.onFailure = nil
+            engine.onPlaybackEnded = nil
             engine.stop()
         }
         customMP4Engine = nil
@@ -1456,6 +1460,17 @@ public final class PlayerManager: ObservableObject {
                 await self.fallbackToAVPlayer(
                     reason: "CustomMP4Engine decode/audio/render failure: \(error.localizedDescription)",
                     routeReason: .customEngineInitializationFailed
+                )
+            }
+        }
+        let observedEpisodeID = currentEpisode?.id
+        engine.onPlaybackEnded = { [weak self, weak engine] in
+            Task { @MainActor [weak self, weak engine] in
+                guard let self, let engine, let observedEpisodeID else { return }
+                self.handlePlaybackEnd(
+                    generation: requestGeneration,
+                    episodeID: observedEpisodeID,
+                    engine: engine
                 )
             }
         }
@@ -1655,7 +1670,45 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+    private func handlePlaybackEnd(
+        generation expectedGeneration: Int,
+        episodeID: String,
+        engine: CustomMP4Engine?,
+        item: AVPlayerItem? = nil
+    ) {
+        guard generation == expectedGeneration,
+              currentEpisode?.id == episodeID,
+              !isLoading else { return }
+
+        if let engine {
+            guard customMP4Engine === engine else { return }
+            let endSeconds = engine.duration.seconds
+            if endSeconds.isFinite, endSeconds > 0 {
+                duration = endSeconds
+                position = endSeconds
+            }
+        } else {
+            guard customMP4Engine == nil,
+                  let item,
+                  avPlayer.currentItem === item else { return }
+            let itemDuration = item.duration.seconds
+            if itemDuration.isFinite, itemDuration > 0 {
+                duration = itemDuration
+                position = itemDuration
+            }
+        }
+
+        // AVPlayer notification and custom callback can race; latch before nextEpisode.
+        guard playbackEndHandledGeneration != expectedGeneration else { return }
+        playbackEndHandledGeneration = expectedGeneration
+        isPlaying = false
+        onDiagnostic?("当前分集已完整结束：episode=\(episodeID)，generation=\(expectedGeneration)")
+        nextEpisode()
+    }
+
     private func installObservers(for item: AVPlayerItem) {
+        let observedGeneration = generation
+        let observedEpisodeID = currentEpisode?.id
         timeObserver = avPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
@@ -1734,7 +1787,15 @@ public final class PlayerManager: ObservableObject {
             object: item,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.nextEpisode() }
+            Task { @MainActor [weak self] in
+                guard let self, let observedEpisodeID else { return }
+                self.handlePlaybackEnd(
+                    generation: observedGeneration,
+                    episodeID: observedEpisodeID,
+                    engine: nil,
+                    item: item
+                )
+            }
         }
 
         failureObserver = NotificationCenter.default.addObserver(

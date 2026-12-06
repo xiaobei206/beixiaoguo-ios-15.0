@@ -1,3 +1,12 @@
+## P0-5 Custom MP4 end-of-stream — implementation integrated, CI pending
+
+- Added an explicit EOS readiness gate with seven independent facts: all compressed video samples accepted, VideoToolbox asynchronous callbacks drained, decoded-frame output queue drained, final presentation frame successfully enqueued, AAC samples submitted, shared media clock at video presentation end, and playback clock advancing. A paused seek at the tail cannot auto-advance.
+- Video pipeline marks compressed submission complete before calling `finishAndWait`; it reports decoder drain only after that call returns and the pending callback list is empty. Final frame enqueue and decoded output queue drain are checked independently.
+- `CustomMP4Engine.displayTick` evaluates EOS, latches once per timeline, freezes the synchronizer at the sample-table video end, and emits `onPlaybackEnded`. A successful seek/rebuild resets the gate.
+- PlayerManager routes AVPlayerItem and custom-engine end signals through one generation + episode-ID guarded handler. AVPlayer end notifications are ignored while CustomMP4Engine owns the timeline, preventing duplicate auto-next. The final episode continues through the existing `nextEpisode()` progress/completion path.
+- Fixed tail seek display cutoff: a seek within the final sample duration must retain that final frame even though its PTS precedes the requested clock position. Requested clock time and frame discard cutoff are now separate.
+- Deterministic EOS gate tests cover each missing prerequisite, duplicate suppression, reset after seek, and paused-at-tail behavior. CI and real playback validation are pending for this commit; no device EOS claim is made.
+
 ## P0-4 CI compile follow-up — fix queued after Run #259
 
 - Run #259 (`47633106619`, commit `05b483be539893b72bf67c9e23573fd828b22521`) passed the iOS 15 static gate and SDK v1.0.7 resolution, then failed in Swift compilation before tests or packaging.

@@ -292,6 +292,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private let firstPresentationTime: CMTime
     private let initialSampleIndex: Int
     private let discardDecodedFramesBefore: CMTime?
+    private let lastPresentationFrameTime: CMTime
     private let lock = NSLock()
     private let decoderLifecycleQueue = DispatchQueue(
         label: "com.beixiaoguo.playback.videotoolbox-lifecycle",
@@ -302,6 +303,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var nextSampleOrdinal = 0
     private var submittedSampleCount = 0
     private var decodedFrameCount = 0
+    private var hasSubmittedAllSamples = false
     private var hasFinishedSubmitting = false
     private var started = false
     private var clockStartState = PlaybackClockStartState()
@@ -339,6 +341,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         playbackClock: SampleBufferPlaybackClock? = nil,
         videoRenderer existingVideoRenderer: SampleBufferVideoRenderer? = nil,
         startSampleIndex: Int = 0,
+        initialMediaTime: CMTime? = nil,
         discardDecodedFramesBefore: CMTime? = nil
     ) throws {
         guard (2...64).contains(maximumQueuedFrames) else {
@@ -353,13 +356,17 @@ public final class VideoToolboxMP4PlaybackPipeline {
         guard videoTrack.samples[startSampleIndex].isSyncSample else {
             throw VideoToolboxMP4PipelineError.seekStartIsNotSyncSample
         }
-        guard discardDecodedFramesBefore?.isNumeric ?? true else {
+        guard discardDecodedFramesBefore?.isNumeric ?? true,
+              initialMediaTime?.isNumeric ?? true else {
             throw VideoToolboxMP4PipelineError.noPresentationSamples
         }
         let decodeSamples = Array(videoTrack.samples.dropFirst(startSampleIndex))
-        guard let firstDisplaySample = decodeSamples
-            .filter(\.isInPresentationRange)
-            .min(by: { CMTimeCompare($0.presentationTime, $1.presentationTime) < 0 }) else {
+        let presentationSamples = decodeSamples.filter(\.isInPresentationRange)
+        guard let firstDisplaySample = presentationSamples.min(by: {
+            CMTimeCompare($0.presentationTime, $1.presentationTime) < 0
+        }), let finalDisplaySample = presentationSamples.max(by: {
+            CMTimeCompare($0.presentationTime, $1.presentationTime) < 0
+        }) else {
             throw VideoToolboxMP4PipelineError.noPresentationSamples
         }
 
@@ -397,13 +404,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         self.videoTrack = videoTrack
         initialSampleIndex = startSampleIndex
         self.discardDecodedFramesBefore = discardDecodedFramesBefore
+        lastPresentationFrameTime = finalDisplaySample.presentationTime
         decodeWindowPlan = decodePlan
         self.maximumQueuedFrames = effectiveQueueCapacity
         maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
             wallClockSeconds: 0.34,
             playbackRate: 1.0
         ) ?? CMTime(value: 34, timescale: 100)
-        firstPresentationTime = discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
+        firstPresentationTime = initialMediaTime ?? discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
         sampleFactory = factory
         self.playbackClock = playbackClock ?? SampleBufferPlaybackClock(
             audioPitchAlgorithm: audioPitchAlgorithm
@@ -471,6 +479,32 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         defer { lock.unlock() }
         return clockStartState.isClockStarted
+    }
+
+    /// All in-range compressed video samples have been accepted by VT.
+    /// This does not imply asynchronous VideoToolbox output has drained.
+    public var hasSubmittedAllSamples: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hasSubmittedAllSamples
+    }
+
+    /// True only after FinishDelayedFrames/WaitForAsynchronousFrames returned
+    /// and every submitted sample has produced its callback.
+    public var hasDrainedDecoder: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hasFinishedSubmitting && pendingSamples.isEmpty
+    }
+
+    public var isPresentationQueueDrained: Bool {
+        outputPump.bufferedFrameCount == 0
+    }
+
+    /// This is an enqueue fact, not a claim about physical display presentation.
+    public var hasEnqueuedFinalPresentationFrame: Bool {
+        guard let frame = outputPump.lastEnqueuedFrame else { return false }
+        return CMTimeCompare(frame.presentationTime, lastPresentationFrameTime) >= 0
     }
 
     public var isFinishedSubmitting: Bool {
@@ -680,6 +714,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
         guard !Task.isCancelled else { return }
         guard canFinishSubmitting() else { return }
+        markAllSamplesSubmitted()
+        // Input EOF is not decoder drain: wait for every asynchronous VT callback.
         decoderLifecycleQueue.sync {
             decoder.finishAndWait()
         }
@@ -742,11 +778,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return !stopped
     }
 
+    private func markAllSamplesSubmitted() {
+        lock.lock()
+        if !stopped { hasSubmittedAllSamples = true }
+        lock.unlock()
+    }
+
     private func markFinishedSubmitting() {
         lock.lock()
-        if !stopped {
-            hasFinishedSubmitting = true
-        }
+        if !stopped { hasFinishedSubmitting = true }
         lock.unlock()
     }
 

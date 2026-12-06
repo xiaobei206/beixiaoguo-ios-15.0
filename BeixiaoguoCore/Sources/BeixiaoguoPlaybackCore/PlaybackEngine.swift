@@ -159,10 +159,13 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var seeking = false
     private var audioRecoveryGeneration = 0
     private var requestedRate: Float = 1.0
+    private var endOfStreamGate = PlaybackEndOfStreamGate()
 
     /// Host should keep AVPlayer active and restore it from the current episode
     /// and position when this callback fires.
     public var onFailure: ((Error) -> Void)?
+    /// Fired once after video/AAC drain and the shared media clock reaches duration.
+    public var onPlaybackEnded: (() -> Void)?
 
     public static func open(
         source: any MP4ByteSource,
@@ -244,6 +247,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         started = true
         requestedRate = rate
         userPaused = initiallyPaused
+        endOfStreamGate.reset()
         lock.unlock()
 
         do {
@@ -332,7 +336,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 playbackClock: playbackClock,
                 videoRenderer: oldVideo.videoRenderer,
                 startSampleIndex: seekPlan.decodeStartSampleIndex,
-                discardDecodedFramesBefore: time
+                initialMediaTime: time,
+                discardDecodedFramesBefore: seekPlan.discardDecodedFramesBefore
             )
             var nextAudio: MP4AACAudioPlaybackPipeline?
             if let audioTrack = demuxer.audioTrack,
@@ -358,6 +363,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             }
             videoPipeline = nextVideo
             audioPipeline = nextAudio
+            endOfStreamGate.reset()
             let rate = requestedRate
             lock.unlock()
 
@@ -451,7 +457,33 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public func displayTick() throws -> PlaybackVideoOutputTick {
         let tick = try videoPipeline.displayTick()
         startPlaybackClockIfReady(videoPipeline)
+        reportPlaybackEndIfReady()
         return tick
+    }
+
+    private func reportPlaybackEndIfReady() {
+        guard duration.isNumeric else { return }
+        let endTime = duration
+        let currentTime = mediaClock.currentTime
+
+        lock.lock()
+        let readiness = PlaybackEndOfStreamReadiness(
+            videoSamplesSubmitted: videoPipeline.hasSubmittedAllSamples,
+            videoDecoderDrained: videoPipeline.hasDrainedDecoder,
+            decodedVideoQueueDrained: videoPipeline.isPresentationQueueDrained,
+            finalVideoFrameEnqueued: videoPipeline.hasEnqueuedFinalPresentationFrame,
+            audioSamplesSubmitted: audioPipeline?.isFinished ?? true,
+            mediaClockReachedEnd: currentTime.isNumeric && CMTimeCompare(currentTime, endTime) >= 0,
+            playbackClockAdvancing: !stopped && !userPaused && !seeking && playbackClock.rate > 0
+        )
+        let shouldNotify = endOfStreamGate.shouldEmit(for: readiness)
+        let callback = shouldNotify ? onPlaybackEnded : nil
+        lock.unlock()
+
+        guard shouldNotify else { return }
+        // Freeze at the sample-table presentation boundary; don't let position grow forever.
+        playbackClock.pause(at: endTime)
+        callback?()
     }
 
     private func startPlaybackClockIfReady(_ video: VideoToolboxMP4PlaybackPipeline) {

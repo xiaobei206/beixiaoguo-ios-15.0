@@ -128,12 +128,17 @@ public struct MP4SampleTableTrack {
         }
 
         let decodeEnd = targetSample.index
+        // A seek inside the final sample's duration must retain that frame,
+        // although its PTS precedes the requested media-clock position.
+        let displayCutoff = CMTimeCompare(target, targetSample.presentationTime) > 0
+            ? targetSample.presentationTime
+            : target
         return MP4SeekPlan(
             requestedTime: target,
             decodeStartSampleIndex: decodeStart,
             targetSampleIndex: decodeEnd,
             samplesToDecode: Array(samples[decodeStart...decodeEnd]),
-            discardDecodedFramesBefore: target
+            discardDecodedFramesBefore: displayCutoff
         )
     }
 }
