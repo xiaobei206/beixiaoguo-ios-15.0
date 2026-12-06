@@ -119,11 +119,11 @@ public final class AVPlayerEngine: PlaybackSeekableEngine {
 /// must attach videoDisplayLayer to its view and drive displayTick() from a
 /// display refresh callback. Seeking is deliberately not advertised until
 /// decoder-generation rebuild and audio repreroll are integrated end to end.
-public final class CustomMP4Engine: DisplayTickPlaybackEngine {
+public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackEngine {
     public let kind: PlaybackEngineKind = .beixiaoguoPlaybackCore
     public let demuxer: MP4SampleTableDemuxer
-    public let videoPipeline: VideoToolboxMP4PlaybackPipeline
-    public let audioPipeline: MP4AACAudioPlaybackPipeline?
+    public private(set) var videoPipeline: VideoToolboxMP4PlaybackPipeline
+    public private(set) var audioPipeline: MP4AACAudioPlaybackPipeline?
     public let playbackClock: SampleBufferPlaybackClock
 
     public var mediaClock: PlaybackMediaClock { playbackClock.mediaClock }
@@ -137,6 +137,9 @@ public final class CustomMP4Engine: DisplayTickPlaybackEngine {
     private let lock = NSLock()
     private var started = false
     private var stopped = false
+    private var userPaused = false
+    private var seeking = false
+    private var requestedRate: Float = 1.0
 
     /// Host should keep AVPlayer active and restore it from the current episode
     /// and position when this callback fires.
@@ -207,6 +210,8 @@ public final class CustomMP4Engine: DisplayTickPlaybackEngine {
             throw CustomMP4EngineError.stopped
         }
         started = true
+        requestedRate = rate
+        userPaused = false
         lock.unlock()
 
         do {
@@ -219,7 +224,12 @@ public final class CustomMP4Engine: DisplayTickPlaybackEngine {
     }
 
     public func pause() {
-        playbackClock.pause()
+        lock.lock()
+        userPaused = true
+        let currentVideo = videoPipeline
+        let isSeeking = seeking
+        lock.unlock()
+        if !isSeeking { currentVideo.pause() }
     }
 
     public func resume() throws {
@@ -228,8 +238,11 @@ public final class CustomMP4Engine: DisplayTickPlaybackEngine {
             lock.unlock()
             throw CustomMP4EngineError.stopped
         }
+        userPaused = false
+        let currentVideo = videoPipeline
+        let isSeeking = seeking
         lock.unlock()
-        try videoPipeline.resume()
+        if !isSeeking { try currentVideo.resume() }
     }
 
     public func setRate(_ rate: Float) throws {
@@ -238,8 +251,84 @@ public final class CustomMP4Engine: DisplayTickPlaybackEngine {
             lock.unlock()
             throw CustomMP4EngineError.stopped
         }
+        requestedRate = rate
+        let currentVideo = videoPipeline
+        let isSeeking = seeking
         lock.unlock()
-        try videoPipeline.setRate(rate)
+        if !isSeeking { try currentVideo.setRate(rate) }
+    }
+
+    public func seek(to time: CMTime) async -> Bool {
+        guard time.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
+        let seekPlan: MP4TrackSeekPlan
+        do {
+            seekPlan = try videoTrack.seekPlan(to: time)
+        } catch {
+            return false
+        }
+
+        lock.lock()
+        guard started, !stopped, !seeking else {
+            lock.unlock()
+            return false
+        }
+        seeking = true
+        let oldVideo = videoPipeline
+        let oldAudio = audioPipeline
+        lock.unlock()
+        defer {
+            lock.lock()
+            seeking = false
+            lock.unlock()
+        }
+
+        await oldVideo.stopAndWait()
+        await oldAudio?.stopAndFlush(from: time)
+
+        do {
+            let nextVideo = try VideoToolboxMP4PlaybackPipeline(
+                demuxer: demuxer,
+                videoTrack: videoTrack,
+                playbackClock: playbackClock,
+                videoRenderer: oldVideo.videoRenderer,
+                startSampleIndex: seekPlan.decodeStartSampleIndex,
+                discardDecodedFramesBefore: time
+            )
+            var nextAudio: MP4AACAudioPlaybackPipeline?
+            if let audioTrack = demuxer.audioTrack,
+               let audioStart = audioTrack.samples.firstIndex(where: {
+                   $0.isInPresentationRange && CMTimeCompare($0.presentationTime, time) >= 0
+               }) {
+                nextAudio = try MP4AACAudioPlaybackPipeline(
+                    demuxer: demuxer,
+                    audioTrack: audioTrack,
+                    playbackClock: playbackClock,
+                    startSampleIndex: audioStart
+                )
+            }
+            nextVideo.onFailure = { [weak self] error in self?.handleFailure(error) }
+            nextAudio?.onFailure = { [weak self] error in self?.handleFailure(error) }
+
+            lock.lock()
+            guard !stopped else {
+                lock.unlock()
+                nextVideo.stop()
+                nextAudio?.stop()
+                return false
+            }
+            videoPipeline = nextVideo
+            audioPipeline = nextAudio
+            let rate = requestedRate
+            let initiallyPaused = userPaused
+            lock.unlock()
+
+            try nextVideo.start(rate: rate, initiallyPaused: initiallyPaused)
+            try nextAudio?.start()
+            return true
+        } catch {
+            handleFailure(error)
+            return false
+        }
     }
 
     @discardableResult

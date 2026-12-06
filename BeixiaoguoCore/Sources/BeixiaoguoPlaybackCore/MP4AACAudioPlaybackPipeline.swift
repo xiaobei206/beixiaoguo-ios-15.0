@@ -8,6 +8,7 @@ public enum MP4AACAudioPipelineError: Error, Equatable, LocalizedError {
     case alreadyStarted
     case stopped
     case invalidLeadWindow
+    case invalidStartSampleIndex
 
     public var errorDescription: String? {
         switch self {
@@ -21,6 +22,8 @@ public enum MP4AACAudioPipelineError: Error, Equatable, LocalizedError {
             return "The AAC sample pipeline has been stopped."
         case .invalidLeadWindow:
             return "The AAC decode-ahead window must be a positive numeric CMTime."
+        case .invalidStartSampleIndex:
+            return "The requested AAC start sample index is outside the track."
         }
     }
 }
@@ -71,6 +74,7 @@ public final class MP4AACAudioPlaybackPipeline {
     private var submittedSampleCount = 0
     private var skippedPrerollSampleCount = 0
     private var audioTask: Task<Void, Never>?
+    private let startSampleIndex: Int
 
     /// Called once after a terminal range, sample, descriptor or renderer error.
     /// The host should stop the video pipeline and fall back to AVPlayer.
@@ -80,13 +84,17 @@ public final class MP4AACAudioPlaybackPipeline {
         demuxer: MP4SampleTableDemuxer,
         audioTrack: MP4SampleTableTrack,
         playbackClock: SampleBufferPlaybackClock,
-        maximumLead: CMTime = CMTime(value: 1, timescale: 4)
+        maximumLead: CMTime = CMTime(value: 1, timescale: 4),
+        startSampleIndex: Int = 0
     ) throws {
         guard audioTrack.kind == .audio, audioTrack.sampleDescription.isAAC else {
             throw MP4AACAudioPipelineError.wrongTrackKind
         }
         guard !audioTrack.samples.isEmpty else {
             throw MP4AACAudioPipelineError.emptyTrack
+        }
+        guard startSampleIndex >= 0, startSampleIndex <= audioTrack.samples.count else {
+            throw MP4AACAudioPipelineError.invalidStartSampleIndex
         }
         guard maximumLead.isNumeric, CMTimeCompare(maximumLead, .zero) > 0 else {
             throw MP4AACAudioPipelineError.invalidLeadWindow
@@ -96,6 +104,7 @@ public final class MP4AACAudioPlaybackPipeline {
         self.audioTrack = audioTrack
         self.playbackClock = playbackClock
         self.maximumLead = maximumLead
+        self.startSampleIndex = startSampleIndex
         sampleFactory = try MP4AACSampleBufferFactory(
             sampleDescription: audioTrack.sampleDescription
         )
@@ -156,25 +165,36 @@ public final class MP4AACAudioPlaybackPipeline {
     /// Stops future enqueueing and optionally flushes audio at a new timeline.
     /// For ordinary pause/rate changes, control the shared playback clock.
     public func stop(flushFrom time: CMTime? = nil) {
-        lock.lock()
-        guard !stopped else {
-            lock.unlock()
-            return
-        }
-        stopped = true
-        let task = audioTask
-        audioTask = nil
-        lock.unlock()
-
+        let task = markStoppedAndTakeTask()
         task?.cancel()
         if let time {
             let clock = playbackClock
-            Task { await clock.flushAudio(from: time) }
+            Task {
+                await task?.value
+                await clock.flushAudio(from: time)
+            }
         }
     }
 
+    public func stopAndFlush(from time: CMTime) async {
+        let task = markStoppedAndTakeTask()
+        task?.cancel()
+        await task?.value
+        await playbackClock.flushAudio(from: time)
+    }
+
+    private func markStoppedAndTakeTask() -> Task<Void, Never>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return nil }
+        stopped = true
+        let task = audioTask
+        audioTask = nil
+        return task
+    }
+
     private func submitSamplesInDecodeOrder() async {
-        for sample in audioTrack.samples {
+        for sample in audioTrack.samples.dropFirst(startSampleIndex) {
             if Task.isCancelled { return }
             if !sample.isInPresentationRange {
                 incrementSkippedPrerollCount()

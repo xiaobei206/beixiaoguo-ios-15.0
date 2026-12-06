@@ -10,6 +10,9 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case invalidQueueCapacity(Int)
     case reorderDepthExceedsQueue(required: Int, capacity: Int)
     case noPresentationSamples
+    case invalidStartSampleIndex
+    case seekStartIsNotSyncSample
+    case rendererSynchronizerMismatch
     case unmatchedDecoderOutput
 
     public var errorDescription: String? {
@@ -28,6 +31,12 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
             return "The decoded-frame queue requires at least \(required) slots for this track's reorder depth; configured capacity is \(capacity)."
         case .noPresentationSamples:
             return "The progressive MP4 video track has no sample inside its presentation edit."
+        case .invalidStartSampleIndex:
+            return "The requested decode start sample index is outside the video track."
+        case .seekStartIsNotSyncSample:
+            return "The requested decode start sample is not a sync sample."
+        case .rendererSynchronizerMismatch:
+            return "A reused video renderer belongs to a different synchronizer."
         case .unmatchedDecoderOutput:
             return "VideoToolbox returned a PTS that does not match an outstanding MP4 sample."
         }
@@ -268,6 +277,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private let decodeWindowPlan: PlaybackDecodeOrderWindowPlan
     private let maximumDecodeAhead: CMTime
     private let firstPresentationTime: CMTime
+    private let initialSampleIndex: Int
+    private let discardDecodedFramesBefore: CMTime?
     private let lock = NSLock()
     private let decoderLifecycleQueue = DispatchQueue(
         label: "com.beixiaoguo.playback.videotoolbox-lifecycle",
@@ -313,7 +324,10 @@ public final class VideoToolboxMP4PlaybackPipeline {
         videoTrack: MP4SampleTableTrack,
         maximumQueuedFrames: Int = 12,
         audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain,
-        playbackClock: SampleBufferPlaybackClock? = nil
+        playbackClock: SampleBufferPlaybackClock? = nil,
+        videoRenderer existingVideoRenderer: SampleBufferVideoRenderer? = nil,
+        startSampleIndex: Int = 0,
+        discardDecodedFramesBefore: CMTime? = nil
     ) throws {
         guard (2...64).contains(maximumQueuedFrames) else {
             throw VideoToolboxMP4PipelineError.invalidQueueCapacity(maximumQueuedFrames)
@@ -321,14 +335,24 @@ public final class VideoToolboxMP4PlaybackPipeline {
         guard !videoTrack.samples.isEmpty else {
             throw VideoToolboxMP4PipelineError.emptyVideoTrack
         }
-        guard let firstDisplaySample = videoTrack.samples
+        guard startSampleIndex >= 0, startSampleIndex < videoTrack.samples.count else {
+            throw VideoToolboxMP4PipelineError.invalidStartSampleIndex
+        }
+        guard videoTrack.samples[startSampleIndex].isSyncSample else {
+            throw VideoToolboxMP4PipelineError.seekStartIsNotSyncSample
+        }
+        guard discardDecodedFramesBefore?.isNumeric ?? true else {
+            throw VideoToolboxMP4PipelineError.noPresentationSamples
+        }
+        let decodeSamples = Array(videoTrack.samples.dropFirst(startSampleIndex))
+        guard let firstDisplaySample = decodeSamples
             .filter(\.isInPresentationRange)
             .min(by: { CMTimeCompare($0.presentationTime, $1.presentationTime) < 0 }) else {
             throw VideoToolboxMP4PipelineError.noPresentationSamples
         }
 
         let decodePlan = try PlaybackDecodeOrderWindowPlan(
-            presentationTimes: videoTrack.samples.map(\.presentationTime)
+            presentationTimes: decodeSamples.map(\.presentationTime)
         )
         let decoderInFlightLimit = min(4, maximumQueuedFrames)
         let minimumQueueCapacity = decodePlan.maximumRequiredReorderFrames + decoderInFlightLimit + 1
@@ -341,26 +365,31 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let decodeAheadSlots = maximumQueuedFrames
             - decodePlan.maximumRequiredReorderFrames
             - decoderInFlightLimit
-        let minimumSampleDuration = videoTrack.samples
+        let minimumSampleDuration = decodeSamples
             .map(\.duration)
             .filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
             .min(by: { CMTimeCompare($0, $1) < 0 }) ?? CMTime(value: 1, timescale: 30)
 
         self.demuxer = demuxer
         self.videoTrack = videoTrack
+        initialSampleIndex = startSampleIndex
+        self.discardDecodedFramesBefore = discardDecodedFramesBefore
         decodeWindowPlan = decodePlan
         maximumDecodeAhead = CMTimeMultiply(
             minimumSampleDuration,
             multiplier: Int32(decodeAheadSlots)
         )
-        firstPresentationTime = firstDisplaySample.presentationTime
+        firstPresentationTime = discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
         let factory = try MP4VideoSampleBufferFactory(sampleDescription: videoTrack.sampleDescription)
         sampleFactory = factory
         self.playbackClock = playbackClock ?? SampleBufferPlaybackClock(
             audioPitchAlgorithm: audioPitchAlgorithm
         )
         let synchronizer = self.playbackClock.synchronizer
-        let renderer = SampleBufferVideoRenderer(synchronizer: synchronizer)
+        let renderer = existingVideoRenderer ?? SampleBufferVideoRenderer(synchronizer: synchronizer)
+        guard renderer.synchronizer === synchronizer else {
+            throw VideoToolboxMP4PipelineError.rendererSynchronizerMismatch
+        }
         videoRenderer = renderer
 
         // Bound VT work in flight independently from the bounded decoded-frame
@@ -421,7 +450,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
     /// Starts DTS-ordered sample submission. The shared clock starts at the
     /// requested rate; callers should invoke displayTick on every display tick.
-    public func start(rate: Float = 1.0) throws {
+    public func start(rate: Float = 1.0, initiallyPaused: Bool = false) throws {
         guard rate.isFinite, (0.5...5.0).contains(rate) else {
             throw SampleBufferPlaybackError.invalidRate
         }
@@ -437,7 +466,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         started = true
         requestedRate = rate
-        userPaused = false
+        userPaused = initiallyPaused
         playbackClockStarted = false
         playbackClock.pause(at: firstPresentationTime)
         lock.unlock()
@@ -533,8 +562,17 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
     }
 
+    public func stopAndWait() async {
+        stop()
+        await withCheckedContinuation { continuation in
+            decoderLifecycleQueue.async {
+                continuation.resume()
+            }
+        }
+    }
+
     private func submitSamplesInDecodeOrder() async {
-        for (ordinal, sample) in videoTrack.samples.enumerated() {
+        for (ordinal, sample) in videoTrack.samples.dropFirst(initialSampleIndex).enumerated() {
             if Task.isCancelled { return }
             guard await waitForDecodeWindow(at: ordinal) else { return }
             guard await framePermitGate.acquire() else { return }
@@ -667,11 +705,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
             }
 
             let completedSample = pendingSamples[pendingIndex]
-            if completedSample.isInPresentationRange {
+            let meetsSeekTarget = discardDecodedFramesBefore.map {
+                CMTimeCompare(frame.presentationTime, $0) >= 0
+            } ?? true
+            if completedSample.isInPresentationRange && meetsSeekTarget {
                 do {
-                    // Insert before removing the outstanding input PTS. The
-                    // same lock also protects displayTick's watermark snapshot,
-                    // preventing a tick from advancing past a frame not yet queued.
                     try outputPump.receive(frame)
                 } catch {
                     lock.unlock()
@@ -683,9 +721,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
             pendingSamples.remove(at: pendingIndex)
             decodedFrameCount += 1
             lock.unlock()
-
-            // Once VT has completed this input, its in-flight permit is free.
-            // The decoded image now consumes the separate bounded reorder queue.
+            // Pre-target seek preroll is decoded for references but not displayed.
             Task { await framePermitGate.release() }
         }
     }

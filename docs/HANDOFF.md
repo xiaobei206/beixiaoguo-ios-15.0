@@ -1,3 +1,11 @@
+## CustomMP4Engine sync-sample seek/rebuild — 2026-12-06
+
+- VideoToolbox pipeline now supports starting from a selected sync sample, rebuilding its reorder/lookahead plan from that point, and decoding preroll while suppressing presentation timestamps before the seek target.
+- Rebuild reuses the same SampleBufferVideoRenderer only when its synchronizer is identical to the shared clock synchronizer. stopAndWait drains the serial decoder lifecycle queue after invalidation.
+- AAC pipeline supports starting from a selected sample index and async stopAndFlush, awaiting its worker before flushing the old timeline.
+- CustomMP4Engine seek rebuilds VT from the parser's preceding sync sample plan, restarts AAC from the first in-range sample at/after target, reuses the display layer/synchronizer, and preserves current rate/paused state. Single-flight seek prevents overlapping timeline flushes.
+- New seek/rebuild code is not yet covered by commit-specific CI; no real device seek acceptance is claimed.
+
 ## PlaybackEngine CI failure — 2026-12-06
 
 - Commit `d9ad467b9e0bab17f15d02a7da3b8eb7d4298c95` triggered Run #233 (`47599586442`). iOS 15 static checks and SDK v1.0.7 dependency resolution passed; SwiftPM compilation failed before tests, and smoke/Simulator/Archive/IPA steps were skipped.

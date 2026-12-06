@@ -69,7 +69,7 @@ public final class SampleBufferPlaybackClock {
 /// keep the original display-layer enqueue API behind the same adapter.
 public final class SampleBufferVideoRenderer {
     public let displayLayer: AVSampleBufferDisplayLayer
-    private let synchronizer: AVSampleBufferRenderSynchronizer
+    public let synchronizer: AVSampleBufferRenderSynchronizer
 
     public init(synchronizer: AVSampleBufferRenderSynchronizer) {
         self.synchronizer = synchronizer
