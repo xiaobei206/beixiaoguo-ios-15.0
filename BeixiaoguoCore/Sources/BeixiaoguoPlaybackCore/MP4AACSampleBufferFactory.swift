@@ -39,7 +39,7 @@ public enum MP4AACSampleBufferError: Error, Equatable, LocalizedError {
         case let .unsupportedChannelConfiguration(value):
             return "AAC channel configuration \(value) is unsupported."
         case .unsupportedAACProfileFeature:
-            return "This AAC-LC AudioSpecificConfig uses a core-coder or extension feature outside the supported subset."
+            return "This AAC AudioSpecificConfig uses a core-coder, PCE or extension feature outside the supported subset."
         case let .audioSpecificConfigRejected(hex, reason):
             return "AAC AudioSpecificConfig [\(hex)] was rejected: \(reason)"
         case .emptySample:
