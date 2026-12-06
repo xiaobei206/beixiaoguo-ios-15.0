@@ -803,7 +803,7 @@ assert "cancelAllCGImageGeneration()" in preview
 
 # Diagnostics observe the current player/loader only; do not add a render-path output tap.
 assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames when available."
-assert "player.avPlayer.rate" in screen, "Diagnostics must expose the actual AVPlayer rate."
+assert "avPlayerRate=" in manager, "Diagnostics must expose the actual AVPlayer rate independently of the active engine rate."
 assert "reasonForWaitingToPlay" in screen, "Diagnostics must expose the AVPlayer wait reason."
 assert manager.count("AVPlayerItemVideoOutput(") == 2, "Diagnostics must not add a third AVPlayerItemVideoOutput."
 stream = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()

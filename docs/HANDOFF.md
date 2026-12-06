@@ -209,3 +209,9 @@
 - The static gate now inspects the activation function itself and requires `PlaybackEngineRouter.route`, the custom-engine selection branch, and the RAM-backed `source: loader` argument. It can no longer pass merely because diagnostics call the router.
 - Runtime codec/queue/render/hardware diagnostics remain explicitly distinct from unmeasured physical presentation FPS, A/V offset and device disk-write observation.
 - The next run is the first one expected to reach SwiftPM after the P0 registration path and strengthened static checks; compiler results will determine any further fixes.
+
+## Diagnostic gate follows active-engine reporting — 2026-12-06
+
+- Run #246 (`d98519e`) passed the newly added active-router checks and the iOS 15 static/UI compatibility gates, then stopped at a legacy diagnostic assertion requiring `player.avPlayer.rate` to be read directly inside PlayerScreen.
+- The UI now correctly displays the active engine clock; the complete diagnostic snapshot keeps the actual compatibility AVPlayer rate separately as `avPlayerRate=` alongside `activeEngineRate=`. Updated the static check to validate that manager-owned diagnostic field instead of requiring an inactive-engine read in UI.
+- No diagnostics were removed. The integrated commit still needs a successful static + compile + test + build Actions run.
