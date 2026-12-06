@@ -4,7 +4,7 @@ import Foundation
 public enum MP4VideoSampleBufferError: Error, Equatable, LocalizedError {
     case unsupportedCodec(String)
     case missingCodecConfiguration
-    case malformedCodecConfiguration
+    case malformedCodecConfiguration(format: String, configurationCount: Int, reason: String, prefixHex: String)
     case unsupportedNALLengthSize(Int)
     case malformedAccessUnit
     case sampleSizeMismatch(expected: Int, actual: Int)
@@ -18,8 +18,8 @@ public enum MP4VideoSampleBufferError: Error, Equatable, LocalizedError {
             return "Unsupported MP4 video sample entry: \(codec)."
         case .missingCodecConfiguration:
             return "The MP4 video sample entry has no decoder configuration."
-        case .malformedCodecConfiguration:
-            return "The MP4 AVCDecoderConfigurationRecord or HEVCDecoderConfigurationRecord is malformed."
+        case let .malformedCodecConfiguration(format, configurationCount, reason, prefixHex):
+            return "Malformed MP4 codec configuration (format=\(format), configuration.count=\(configurationCount), reason=\(reason), first 32 bytes hex=\(prefixHex))."
         case let .unsupportedNALLengthSize(size):
             return "The MP4 NAL length field size \(size) is unsupported; expected 1, 2, or 4 bytes."
         case .malformedAccessUnit:
@@ -51,10 +51,10 @@ public struct MP4VideoCodecConfiguration: Equatable {
         switch sampleDescription.format {
         case "avc1", "avc3":
             codec = "h264"
-            (nalUnitHeaderLength, parameterSets) = try Self.parseAVCConfiguration(configuration)
+            (nalUnitHeaderLength, parameterSets) = try Self.parseAVCConfiguration(configuration, format: sampleDescription.format)
         case "hvc1", "hev1":
             codec = "hevc"
-            (nalUnitHeaderLength, parameterSets) = try Self.parseHEVCConfiguration(configuration)
+            (nalUnitHeaderLength, parameterSets) = try Self.parseHEVCConfiguration(configuration, format: sampleDescription.format)
         default:
             throw MP4VideoSampleBufferError.unsupportedCodec(sampleDescription.format)
         }
@@ -91,14 +91,29 @@ public struct MP4VideoCodecConfiguration: Equatable {
         }
     }
 
-    private static func parseAVCConfiguration(_ data: Data) throws -> (Int, [Data]) {
+    private static func parseAVCConfiguration(
+        _ data: Data,
+        format: String
+    ) throws -> (Int, [Data]) {
         let bytes = [UInt8](data)
-        guard bytes.count >= 7, bytes[0] == 1,
-              bytes[4] & 0xfc == 0xfc,
-              bytes[5] & 0xe0 == 0xe0 else {
-            throw MP4VideoSampleBufferError.malformedCodecConfiguration
+        let diagnosticFormat = "avcC[\(format)]"
+        guard bytes.count >= 7 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "AVCDecoderConfigurationRecord header is shorter than 7 bytes"
+            )
+        }
+        guard bytes[0] == 1 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "configurationVersion is \(bytes[0]); expected 1"
+            )
         }
 
+        // Only the low two bits encode lengthSizeMinusOne. Some muxers leave
+        // the nominal reserved bits clear, so do not reject them.
         let lengthSize = Int(bytes[4] & 0x03) + 1
         guard [1, 2, 4].contains(lengthSize) else {
             throw MP4VideoSampleBufferError.unsupportedNALLengthSize(lengthSize)
@@ -106,27 +121,65 @@ public struct MP4VideoCodecConfiguration: Equatable {
 
         var offset = 6
         let spsCount = Int(bytes[5] & 0x1f)
-        guard spsCount > 0 else { throw MP4VideoSampleBufferError.malformedCodecConfiguration }
+        guard spsCount > 0 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "numOfSequenceParameterSets is zero"
+            )
+        }
         var parameterSets: [Data] = []
         parameterSets.reserveCapacity(spsCount + 2)
 
-        for _ in 0..<spsCount {
-            let nal = try readLengthPrefixedNAL(bytes, offset: &offset, minimumSize: 1)
+        for index in 0..<spsCount {
+            let nal = try readLengthPrefixedNAL(
+                bytes,
+                offset: &offset,
+                minimumSize: 1,
+                format: diagnosticFormat,
+                field: "SPS[\(index)]"
+            )
             guard nal[0] & 0x1f == 7 else {
-                throw MP4VideoSampleBufferError.malformedCodecConfiguration
+                throw malformedConfiguration(
+                    diagnosticFormat,
+                    bytes: bytes,
+                    reason: "SPS[\(index)] has NAL unit type \(nal[0] & 0x1f); expected 7"
+                )
             }
             parameterSets.append(nal)
         }
 
-        guard offset < bytes.count else { throw MP4VideoSampleBufferError.malformedCodecConfiguration }
+        guard offset < bytes.count else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "missing numOfPictureParameterSets after SPS arrays"
+            )
+        }
         let ppsCount = Int(bytes[offset])
         offset += 1
-        guard ppsCount > 0 else { throw MP4VideoSampleBufferError.malformedCodecConfiguration }
+        guard ppsCount > 0 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "numOfPictureParameterSets is zero"
+            )
+        }
 
-        for _ in 0..<ppsCount {
-            let nal = try readLengthPrefixedNAL(bytes, offset: &offset, minimumSize: 1)
+        for index in 0..<ppsCount {
+            let nal = try readLengthPrefixedNAL(
+                bytes,
+                offset: &offset,
+                minimumSize: 1,
+                format: diagnosticFormat,
+                field: "PPS[\(index)]"
+            )
             guard nal[0] & 0x1f == 8 else {
-                throw MP4VideoSampleBufferError.malformedCodecConfiguration
+                throw malformedConfiguration(
+                    diagnosticFormat,
+                    bytes: bytes,
+                    reason: "PPS[\(index)] has NAL unit type \(nal[0] & 0x1f); expected 8"
+                )
             }
             parameterSets.append(nal)
         }
@@ -134,13 +187,29 @@ public struct MP4VideoCodecConfiguration: Equatable {
         return (lengthSize, parameterSets)
     }
 
-    private static func parseHEVCConfiguration(_ data: Data) throws -> (Int, [Data]) {
+    private static func parseHEVCConfiguration(
+        _ data: Data,
+        format: String
+    ) throws -> (Int, [Data]) {
         let bytes = [UInt8](data)
-        guard bytes.count >= 23, bytes[0] == 1,
-              bytes[21] & 0xfc == 0xfc else {
-            throw MP4VideoSampleBufferError.malformedCodecConfiguration
+        let diagnosticFormat = "hvcC[\(format)]"
+        guard bytes.count >= 23 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "HEVCDecoderConfigurationRecord header is shorter than 23 bytes"
+            )
+        }
+        guard bytes[0] == 1 else {
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "configurationVersion is \(bytes[0]); expected 1"
+            )
         }
 
+        // hvcC byte 21 also stores constantFrameRate, numTemporalLayers and
+        // temporalIdNested. Only the low two bits select the NAL length width.
         let lengthSize = Int(bytes[21] & 0x03) + 1
         guard [1, 2, 4].contains(lengthSize) else {
             throw MP4VideoSampleBufferError.unsupportedNALLengthSize(lengthSize)
@@ -152,32 +221,62 @@ public struct MP4VideoCodecConfiguration: Equatable {
         var sps: [Data] = []
         var pps: [Data] = []
 
-        for _ in 0..<arrayCount {
-            guard offset + 3 <= bytes.count else {
-                throw MP4VideoSampleBufferError.malformedCodecConfiguration
+        for arrayIndex in 0..<arrayCount {
+            guard offset <= bytes.count, bytes.count - offset >= 3 else {
+                throw malformedConfiguration(
+                    diagnosticFormat,
+                    bytes: bytes,
+                    reason: "NAL array \(arrayIndex) header is truncated at offset \(offset)"
+                )
             }
             let nalType = Int(bytes[offset] & 0x3f)
             offset += 1
             let count = (Int(bytes[offset]) << 8) | Int(bytes[offset + 1])
             offset += 2
 
-            for _ in 0..<count {
-                let nal = try readLengthPrefixedNAL(bytes, offset: &offset, minimumSize: 2)
-                let actualType = Int((nal[0] >> 1) & 0x3f)
-                guard actualType == nalType else {
-                    throw MP4VideoSampleBufferError.malformedCodecConfiguration
-                }
-                switch nalType {
-                case 32: vps.append(nal)
-                case 33: sps.append(nal)
-                case 34: pps.append(nal)
-                default: break
+            for nalIndex in 0..<count {
+                if nalType == 32 || nalType == 33 || nalType == 34 {
+                    let field = "parameter-set array \(arrayIndex), NAL[\(nalIndex)]"
+                    let nal = try readLengthPrefixedNAL(
+                        bytes,
+                        offset: &offset,
+                        minimumSize: 2,
+                        format: diagnosticFormat,
+                        field: field
+                    )
+                    let actualType = Int((nal[0] >> 1) & 0x3f)
+                    guard actualType == nalType else {
+                        throw malformedConfiguration(
+                            diagnosticFormat,
+                            bytes: bytes,
+                            reason: "\(field) declares NAL type \(nalType) but contains type \(actualType)"
+                        )
+                    }
+                    switch nalType {
+                    case 32: vps.append(nal)
+                    case 33: sps.append(nal)
+                    case 34: pps.append(nal)
+                    default: break
+                    }
+                } else {
+                    // SEI and all other non-parameter-set arrays are skipped
+                    // after validating only their 16-bit length prefix.
+                    try skipLengthPrefixedNAL(
+                        bytes,
+                        offset: &offset,
+                        format: diagnosticFormat,
+                        field: "non-parameter-set array \(arrayIndex), NAL[\(nalIndex)] (type \(nalType))"
+                    )
                 }
             }
         }
 
         guard !vps.isEmpty, !sps.isEmpty, !pps.isEmpty else {
-            throw MP4VideoSampleBufferError.malformedCodecConfiguration
+            throw malformedConfiguration(
+                diagnosticFormat,
+                bytes: bytes,
+                reason: "required HEVC parameter sets are missing (VPS=\(vps.count), SPS=\(sps.count), PPS=\(pps.count))"
+            )
         }
         return (lengthSize, vps + sps + pps)
     }
@@ -185,20 +284,74 @@ public struct MP4VideoCodecConfiguration: Equatable {
     private static func readLengthPrefixedNAL(
         _ bytes: [UInt8],
         offset: inout Int,
-        minimumSize: Int
+        minimumSize: Int,
+        format: String,
+        field: String
     ) throws -> Data {
-        guard offset <= bytes.count - 2 else {
-            throw MP4VideoSampleBufferError.malformedCodecConfiguration
+        guard offset <= bytes.count, bytes.count - offset >= 2 else {
+            throw malformedConfiguration(
+                format,
+                bytes: bytes,
+                reason: "\(field) length prefix is truncated at offset \(offset)"
+            )
         }
         let length = (Int(bytes[offset]) << 8) | Int(bytes[offset + 1])
         offset += 2
-        guard length >= minimumSize, length <= bytes.count - offset else {
-            throw MP4VideoSampleBufferError.malformedCodecConfiguration
+        let remaining = bytes.count - offset
+        guard length >= minimumSize, length <= remaining else {
+            throw malformedConfiguration(
+                format,
+                bytes: bytes,
+                reason: "\(field) length \(length) is invalid (minimum=\(minimumSize), remaining=\(remaining))"
+            )
         }
         let result = Data(bytes[offset..<(offset + length)])
         offset += length
         return result
     }
+
+    private static func skipLengthPrefixedNAL(
+        _ bytes: [UInt8],
+        offset: inout Int,
+        format: String,
+        field: String
+    ) throws {
+        guard offset <= bytes.count, bytes.count - offset >= 2 else {
+            throw malformedConfiguration(
+                format,
+                bytes: bytes,
+                reason: "\(field) length prefix is truncated at offset \(offset)"
+            )
+        }
+        let length = (Int(bytes[offset]) << 8) | Int(bytes[offset + 1])
+        offset += 2
+        let remaining = bytes.count - offset
+        guard length <= remaining else {
+            throw malformedConfiguration(
+                format,
+                bytes: bytes,
+                reason: "\(field) length \(length) exceeds remaining payload \(remaining)"
+            )
+        }
+        offset += length
+    }
+
+    private static func malformedConfiguration(
+        _ format: String,
+        bytes: [UInt8],
+        reason: String
+    ) -> MP4VideoSampleBufferError {
+        let prefixHex = bytes.prefix(32)
+            .map { String(format: "%02X", $0) }
+            .joined(separator: " ")
+        return .malformedCodecConfiguration(
+            format: format,
+            configurationCount: bytes.count,
+            reason: reason,
+            prefixHex: prefixHex.isEmpty ? "<empty>" : prefixHex
+        )
+    }
+
 }
 
 /// Produces the compressed CMSampleBuffers consumed by VideoToolbox. Timing

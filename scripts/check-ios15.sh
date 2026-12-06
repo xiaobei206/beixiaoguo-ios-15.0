@@ -881,3 +881,30 @@ if grep -Fq 'AVSynchronizedLayer(playerItem:' Beixiaoguo/Views/PlayerScreen.swif
   echo "DanmakuDrawingView must not bind its timeline to AVPlayerItem."
   exit 1
 fi
+
+
+# ProMotion danmaku is rendered by Core Animation, not per-frame Swift mutations.
+grep -Fq '<key>CADisableMinimumFrameDurationOnPhone</key><true/>' Beixiaoguo/Info.plist || {
+  echo "The iPhone target must opt in to ProMotion frame durations."
+  exit 1
+}
+python3 - <<'PY'
+from pathlib import Path
+
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+start = screen.index("private final class DanmakuDrawingView")
+end = screen.index("private enum DoubleSpeedHoldPromptState", start)
+danmaku = screen[start:end]
+assert "private let animationContainer = CALayer()" in danmaku
+assert "animationContainer.speed = Float(max(0, rate))" in danmaku
+assert "animationContainer.timeOffset = mediaTime" in danmaku
+assert "animationContainer.beginTime = hostTime" in danmaku
+assert 'CABasicAnimation(keyPath: "position.x")' in danmaku
+assert "animation.beginTime = flight.enteredAt" in danmaku
+assert "link.targetTimestamp" in danmaku
+assert "CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)" in danmaku
+assert "private func update(_ textLayer" not in danmaku
+advance = danmaku[danmaku.index("private func advance(to mediaTime: Double)"):danmaku.index("private func addLayer(for flight: Flight)")]
+assert "position =" not in advance and "update(" not in advance
+print("ProMotion render-server danmaku animation checks passed.")
+PY

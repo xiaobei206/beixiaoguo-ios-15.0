@@ -1,3 +1,13 @@
+## v1.0.45 · HEVC 自研引擎初始化修复与 ProMotion 原生弹幕动画（Build 45 · iOS 15.0+）
+
+- 修复 hvcC byte 21 解析：只读取低两位 lengthSizeMinusOne，不再把 constantFrameRate、numTemporalLayers、temporalIdNested 误判为保留位；使用 0x0F、0x07、0x4F 三种 temporal 字段值建立回归测试。
+- HEVC 非 VPS/SPS/PPS 数组（包括 SEI 39/40）仅验证长度边界并跳过，不做参数集类型校验；AVC 配置解析不再强制 avcC 保留位为 1，兼容保留位为 0 的第三方封装器。
+- malformedCodecConfiguration 诊断现在附带 avcC/hvcC 与 sample entry format、配置字节数、具体失败原因，以及前 32 字节十六进制内容。
+- 弹幕改为共享 CALayer 时间容器：CAMediaTiming 的 speed/timeOffset/beginTime 对齐活动 PlaybackMediaClock，每条弹幕仅提交一次 position.x CABasicAnimation，由 Core Animation 渲染服务独立插值；CADisplayLink 只负责调度与时钟锚点维护，使用 targetTimestamp 和 60–120Hz preferredFrameRateRange。
+- Info.plist 加入 CADisableMinimumFrameDurationOnPhone=true，允许支持 ProMotion 的 iPhone 使用最高 120Hz 刷新周期。保留 iOS 15.0 部署兼容与 AVPlayer 安全回退路径。
+
+验收边界：CI 的 iOS 15 静态门禁、SwiftPM 单测、真实匿名 SDK smoke test、Simulator Release Build、iOS Device Archive 和 SideStore IPA 打包通过不等于 iPhone 13 Pro Max / iOS 16.1 真机已确认 HEVC 红果资源接管、120Hz 弹幕观感或音画同步；这些仍需安装本版本进行设备复测。
+
 ## v1.0.44 · CENC 解密 MP4 自研引擎接管与平滑弹幕时钟（Build 44 · iOS 15.0+）
 
 - 通过实际 CENC 内存解密输出进入 MP4 sample-table demuxer；仅在解析验证成功时接管，未知保护方案、未归一化 sample entry、未知 codec 与不支持 sample table 继续安全回退 AVPlayer。

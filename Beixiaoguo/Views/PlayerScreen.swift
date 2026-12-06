@@ -2989,6 +2989,7 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private weak var sourceClock: PlaybackMediaClock?
+    private let animationContainer = CALayer()
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: DanmakuDisplayLinkProxy?
     private var lastMediaTime: Double?
@@ -3017,6 +3018,8 @@ private final class DanmakuDrawingView: UIView {
         isOpaque = false
         isUserInteractionEnabled = false
         clipsToBounds = true
+        animationContainer.frame = bounds
+        layer.addSublayer(animationContainer)
     }
 
     required init?(coder: NSCoder) {
@@ -3038,7 +3041,11 @@ private final class DanmakuDrawingView: UIView {
             stopDisplayLink()
             sourceClock = clock
             lastMediaTime = nil
-            resetClockAnchor(to: currentMediaSeconds, hostTime: CACurrentMediaTime(), rate: Double(clock.rate))
+            synchronizeAnimationClock(
+                to: currentMediaSeconds,
+                hostTime: CACurrentMediaTime(),
+                rate: max(0, Double(clock.rate))
+            )
             startDisplayLink()
         }
 
@@ -3094,6 +3101,11 @@ private final class DanmakuDrawingView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        animationContainer.frame = bounds
+        CATransaction.commit()
+
         guard abs(bounds.width - lastBoundsSize.width) > 1 ||
               abs(bounds.height - lastBoundsSize.height) > 1 else { return }
         lastBoundsSize = bounds.size
@@ -3110,7 +3122,7 @@ private final class DanmakuDrawingView: UIView {
         let proxy = DanmakuDisplayLinkProxy()
         proxy.target = self
         let link = CADisplayLink(target: proxy, selector: #selector(DanmakuDisplayLinkProxy.tick(_:)))
-        link.preferredFramesPerSecond = 60
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLinkProxy = proxy
         displayLink = link
@@ -3125,16 +3137,31 @@ private final class DanmakuDrawingView: UIView {
 
     @objc fileprivate func displayLinkDidFire(_ link: CADisplayLink) {
         guard enabled, let sourceClock else { return }
-        let now = CACurrentMediaTime()
+        let hostNow = CACurrentMediaTime()
+        let targetHostTime = max(link.targetTimestamp, hostNow)
         let observedTime = currentMediaSeconds
-        let observedRate = Double(sourceClock.rate)
-        let predictedTime = anchorMediaTime.map { $0 + max(0, now - anchorHostTime) * anchorRate }
-        let rateChanged = abs(observedRate - anchorRate) > 0.001
-        let clockJumped = predictedTime.map { abs(observedTime - $0) > maximumClockDrift } ?? true
-        if rateChanged || clockJumped || anchorMediaTime == nil {
-            resetClockAnchor(to: observedTime, hostTime: now, rate: observedRate)
+        let observedRate = max(0, Double(sourceClock.rate))
+        let predictedTime = anchorMediaTime.map {
+            $0 + (hostNow - anchorHostTime) * anchorRate
         }
-        let mediaTime = (anchorMediaTime ?? observedTime) + max(0, now - anchorHostTime) * anchorRate
+        let rateChanged = abs(observedRate - anchorRate) > 0.001
+        let clockDrifted = predictedTime.map {
+            abs(observedTime - $0) > maximumClockDrift
+        } ?? true
+
+        if rateChanged || clockDrifted || anchorMediaTime == nil {
+            let mediaTimeAtTarget = observedTime + max(0, targetHostTime - hostNow) * observedRate
+            synchronizeAnimationClock(
+                to: mediaTimeAtTarget,
+                hostTime: targetHostTime,
+                rate: observedRate
+            )
+        }
+
+        // This callback only schedules comments and maintains the clock.
+        // Existing comments are never repositioned or snapped here.
+        let mediaTime = (anchorMediaTime ?? observedTime) +
+            max(0, targetHostTime - anchorHostTime) * anchorRate
         if let previous = lastMediaTime, mediaTime < previous - 0.05 {
             rebuildSchedule(at: mediaTime)
         } else {
@@ -3143,11 +3170,24 @@ private final class DanmakuDrawingView: UIView {
         lastMediaTime = mediaTime
     }
 
-    private func resetClockAnchor(to mediaTime: Double, hostTime: CFTimeInterval, rate: Double) {
+    /// The parent layer runs in host time; this container's local time is
+    /// the media timeline shared by AVPlayer and Sample Buffer playback.
+    private func synchronizeAnimationClock(
+        to mediaTime: Double,
+        hostTime: CFTimeInterval,
+        rate: Double
+    ) {
         guard mediaTime.isFinite, mediaTime >= 0, rate.isFinite else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        animationContainer.speed = Float(max(0, rate))
+        animationContainer.timeOffset = mediaTime
+        animationContainer.beginTime = hostTime
+        CATransaction.commit()
+
         anchorMediaTime = mediaTime
         anchorHostTime = hostTime
-        anchorRate = rate
+        anchorRate = max(0, rate)
     }
 
     private func removeActiveLayers() {
@@ -3230,10 +3270,6 @@ private final class DanmakuDrawingView: UIView {
         guard enabled, sourceClock != nil, bounds.width > 1,
               mediaTime.isFinite, mediaTime >= 0 else { return }
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-
         let expired = activeLayers.compactMap { id, value in
             value.flight.enteredAt + value.flight.duration <= mediaTime ? id : nil
         }
@@ -3248,16 +3284,20 @@ private final class DanmakuDrawingView: UIView {
             nextFlightIndex += 1
             guard flight.enteredAt + flight.duration > mediaTime,
                   activeLayers[flight.id] == nil else { continue }
-            addLayer(for: flight, at: mediaTime)
-        }
-
-        for entry in activeLayers.values {
-            update(entry.layer, for: entry.flight, at: mediaTime)
+            addLayer(for: flight)
         }
     }
 
-    private func addLayer(for flight: Flight, at mediaTime: Double) {
+    private func addLayer(for flight: Flight) {
         let textHeight = font.lineHeight + 6
+        let laneHeight = font.lineHeight + 8
+        let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
+        let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
+        let laneStartY = min(maxStartY, max(10, bounds.height * 0.12))
+        let y = laneStartY + CGFloat(flight.lane) * laneHeight
+        let startX = bounds.width + flight.width / 2
+        let endX = -flight.width / 2
+
         let textLayer = CATextLayer()
         textLayer.string = flight.text
         textLayer.font = font
@@ -3271,32 +3311,19 @@ private final class DanmakuDrawingView: UIView {
         textLayer.shadowRadius = 1.2
         textLayer.shadowOffset = CGSize(width: 0.5, height: 0.8)
         textLayer.bounds = CGRect(x: 0, y: 0, width: flight.width + 2, height: textHeight)
-        layer.addSublayer(textLayer)
+        textLayer.position = CGPoint(x: endX, y: y + textHeight / 2)
+        animationContainer.addSublayer(textLayer)
+
+        let animation = CABasicAnimation(keyPath: "position.x")
+        animation.fromValue = startX
+        animation.toValue = endX
+        animation.beginTime = flight.enteredAt
+        animation.duration = flight.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        textLayer.add(animation, forKey: "danmaku.position.x")
         activeLayers[flight.id] = (textLayer, flight)
-        update(textLayer, for: flight, at: mediaTime)
-    }
-
-    private func update(_ textLayer: CATextLayer, for flight: Flight, at mediaTime: Double) {
-        let elapsed = mediaTime - flight.enteredAt
-        let progress = min(1, max(0, elapsed / flight.duration))
-        let screenWidth = bounds.width
-        let textHeight = font.lineHeight + 6
-        let laneHeight = font.lineHeight + 8
-        let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
-        let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
-        let danmakuStartRatio: CGFloat = 0.12
-        let laneStartY = min(maxStartY, max(10, bounds.height * danmakuStartRatio))
-        let y = laneStartY + CGFloat(flight.lane) * laneHeight
-
-        let x = screenWidth + flight.width / 2 - (screenWidth + flight.width) * CGFloat(progress)
-        textLayer.position = CGPoint(x: x, y: y + textHeight / 2)
-
-        let totalTravelWidth = max(1, screenWidth + flight.width)
-        let fadeInFraction = max(0.001, Double(screenWidth * 0.10 / totalTravelWidth))
-        let fadeOutFraction = max(0.001, Double(screenWidth * 0.16 / totalTravelWidth))
-        let fadeIn = min(1, progress / fadeInFraction)
-        let fadeOut = min(1, (1 - progress) / fadeOutFraction)
-        textLayer.opacity = Float(max(0, min(fadeIn, fadeOut)))
     }
 }
 
