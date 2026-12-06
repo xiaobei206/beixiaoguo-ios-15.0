@@ -179,9 +179,16 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         XCTAssertEqual(asbd.mSampleRate, 44_100)
         XCTAssertEqual(asbd.mChannelsPerFrame, 2)
         XCTAssertEqual(asbd.mFramesPerPacket, 2_048)
+        var cookieSize = 0
+        let cookiePointer = try XCTUnwrap(
+            CMAudioFormatDescriptionGetMagicCookie(
+                factory.formatDescription,
+                sizeOut: &cookieSize
+            )
+        )
+        let cookie = Data(bytes: cookiePointer, count: cookieSize)
         XCTAssertEqual(
-            Data(bytes: try XCTUnwrap(CMAudioFormatDescriptionGetMagicCookie(factory.formatDescription, sizeOut: nil)),
-                 count: esdsData.count - 4),
+            cookie,
             Data(esdsData.dropFirst(4)),
             "HE-AAC must retain the complete ES_Descriptor as its CoreMedia magic cookie"
         )
@@ -211,6 +218,45 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         XCTAssertEqual(asbd.mSampleRate, 44_100)
         XCTAssertEqual(asbd.mChannelsPerFrame, 2)
         XCTAssertEqual(asbd.mFramesPerPacket, 2_048)
+
+        var pcmDescription = AudioStreamBasicDescription(
+            mSampleRate: 44_100,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var inputDescription = asbd
+        var converter: AudioConverterRef?
+        let converterStatus = AudioConverterNew(&inputDescription, &pcmDescription, &converter)
+        guard converterStatus == noErr, let converter else {
+            XCTFail("AudioConverterNew HE-AAC v2 to PCM failed with OSStatus \\(converterStatus)")
+            return
+        }
+        defer { AudioConverterDispose(converter) }
+
+        var cookieSize = 0
+        let cookiePointer = try XCTUnwrap(
+            CMAudioFormatDescriptionGetMagicCookie(
+                factory.formatDescription,
+                sizeOut: &cookieSize
+            )
+        )
+        let cookie = Data(bytes: cookiePointer, count: cookieSize)
+        let cookieStatus = cookie.withUnsafeBytes { bytes -> OSStatus in
+            guard let baseAddress = bytes.baseAddress else { return kAudio_ParamError }
+            return AudioConverterSetProperty(
+                converter,
+                kAudioConverterDecompressionMagicCookie,
+                UInt32(cookie.count),
+                baseAddress
+            )
+        }
+        XCTAssertEqual(cookieStatus, noErr, "AudioConverter must accept the HE-AAC v2 ES_Descriptor cookie")
     }
 
     func testParsesImplicitHEAACv2SyncExtensionsAfterGASpecificConfig() throws {
