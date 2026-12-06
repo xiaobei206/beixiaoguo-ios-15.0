@@ -186,7 +186,7 @@
 - PlayerScreen diagnostics now display PlayerManager's actual custom-engine metrics when active, including codec, decode/enqueue rates, dropped frames, queue depth, runtime hardware state and A/V offset explicitly marked UNKNOWN. Enqueue FPS is explicitly not called physical panel presentation FPS.
 - Audio pitch diagnostics now report the active shared SampleBuffer audio renderer algorithm instead of the inactive AVPlayer item's setting. AVPlayer-only buffer and auto-wait values are labeled as fallback-engine values.
 - App transition readiness and sleep timer now use the active engine state/control interface rather than querying or pausing a background AVPlayer while the custom engine is active.
-- The SampleBuffer display layer reports ready only from its own `isReadyForDisplay` observation, not merely because a frame was queued.
+- The SampleBuffer display layer reports ready only after its iOS 15-compatible renderer status becomes `.rendering` after frame enqueue; this is a renderer-state signal, not a physical panel-presentation measurement.
 
 ## Static gate formatting correction — 2026-12-06
 
@@ -228,3 +228,9 @@
 - Exposed video presentation dimensions from the actual CoreMedia format description using `CMVideoFormatDescriptionGetPresentationDimensions` (pixel aspect ratio and clean aperture included). PlayerManager now publishes the active custom dimensions, and PlayerLayerView computes the same `resizeAspect` letterboxed rectangle while SampleBuffer is attached. AVPlayer's original `videoRect` path remains unchanged.
 - The static gate checks the dimension data flow from playback core to PlayerScreen and the aspect-fit calculation.
 - This compatibility fix awaits the next workflow validation.
+
+## iOS 15 SampleBuffer readiness compatibility correction — 2026-12-06
+
+- Run #247 passed static compatibility, all 62 SwiftPM tests and the anonymous SDK Smoke Test, but its Simulator Release Build caught two compile errors: the portrait AirPlay call had no callback closure in that SHA, and `AVSampleBufferDisplayLayer.isReadyForDisplay` is only available from iOS 17.4.
+- The portrait AirPlay call is corrected in #248. This commit removes the unavailable SampleBuffer KVO and uses `AVSampleBufferDisplayLayer.status == .rendering` after the first successful display tick as the iOS 15-compatible readiness signal. The existing `AVPlayerLayer.isReadyForDisplay` KVO remains untouched for the fallback path.
+- This signal reports renderer state, not physical panel presentation; diagnostic text and documentation do not label it as measured screen FPS or true display latency.

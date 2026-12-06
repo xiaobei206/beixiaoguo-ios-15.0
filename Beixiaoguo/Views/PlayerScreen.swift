@@ -2725,8 +2725,8 @@ private final class PlayerLayerView: UIView {
     var onDisplayTick: (() -> Bool)?
     var onDisplayFailure: ((String) -> Void)?
     private var readyObservation: NSKeyValueObservation?
-    private var sampleBufferReadyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
+    private var didReportSampleBufferReady = false
     private var sampleBufferPresentationSize: CGSize?
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
@@ -2784,23 +2784,18 @@ private final class PlayerLayerView: UIView {
         self.onDisplayFailure = onDisplayFailure
         sampleBufferPresentationSize = presentationSize
         if attachedSampleBufferLayer !== sampleBufferLayer {
-            sampleBufferReadyObservation?.invalidate()
-            sampleBufferReadyObservation = nil
+            didReportSampleBufferReady = false
             attachedSampleBufferLayer?.removeFromSuperlayer()
             attachedSampleBufferLayer = sampleBufferLayer
             if let sampleBufferLayer {
                 sampleBufferLayer.videoGravity = .resizeAspect
                 sampleBufferLayer.frame = bounds
                 layer.addSublayer(sampleBufferLayer)
-                sampleBufferReadyObservation = sampleBufferLayer.observe(
-                    \.isReadyForDisplay,
-                    options: [.initial, .new]
-                ) { [weak self] layer, _ in
-                    let ready = layer.isReadyForDisplay
-                    DispatchQueue.main.async {
-                        guard let self, self.attachedSampleBufferLayer === layer else { return }
-                        self.onReadyForDisplay?(ready)
-                    }
+                DispatchQueue.main.async { [weak self, weak sampleBufferLayer] in
+                    guard let self,
+                          let sampleBufferLayer,
+                          self.attachedSampleBufferLayer === sampleBufferLayer else { return }
+                    self.onReadyForDisplay?(false)
                 }
                 startDisplayLink()
             } else {
@@ -2821,6 +2816,13 @@ private final class PlayerLayerView: UIView {
             return
         }
         _ = onDisplayTick?()
+        // AVSampleBufferDisplayLayer.isReadyForDisplay is only available on
+        // newer OS versions. On the iOS 15 baseline, .rendering is the
+        // supported renderer-state signal after the first frame was enqueued.
+        if !didReportSampleBufferReady, sampleBufferLayer.status == .rendering {
+            didReportSampleBufferReady = true
+            onReadyForDisplay?(true)
+        }
     }
 
     private func startDisplayLink() {
@@ -2871,7 +2873,6 @@ private final class PlayerLayerView: UIView {
 
     deinit {
         readyObservation?.invalidate()
-        sampleBufferReadyObservation?.invalidate()
         displayLink?.invalidate()
         attachedSampleBufferLayer?.removeFromSuperlayer()
     }
