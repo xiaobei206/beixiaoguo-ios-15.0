@@ -1,3 +1,10 @@
+## AAC-LC sample construction — 2026-12-06
+
+- Added `MP4AACSampleBufferFactory` to extract DecoderSpecificInfo from the MP4 `esds` descriptor hierarchy, parse AAC-LC AudioSpecificConfig (object type, indexed or explicit sample rate, channel configuration and 960/1024 frame length), create `CMAudioFormatDescription`, copy the compressed access unit into a `CMBlockBuffer`, and create a `CMSampleBuffer` preserving sample-table DTS/PTS/duration.
+- Supports a deliberately limited AAC-LC subset. HE-AAC/SBR/PS, PCE channel layouts, core-coder dependent and extension configurations are rejected; descriptor nesting/lengths and payload size are bounded and validated.
+- `SampleBufferPlaybackClock.enqueueAudio` now reports renderer readiness/backpressure and callers must retain/retry a sample when it returns false. The actual MP4 AAC read/pacing/enqueue task and long-running A/V sync measurement are not yet connected.
+- New AAC factory tests cover AAC-LC 44.1 kHz stereo, 960-frame AAC-LC, timing/payload preservation, malformed descriptors and unsupported profiles. This commit's tests have not yet run in GitHub Actions; record the actual result after the workflow finishes.
+
 ## CI validation update — 2026-12-06
 
 - Commit `6a4746519ec08b5d28d3c24abd0ec49f5997b8a5` was validated by Actions Run #229 (`47597891001`): full run conclusion SUCCESS. Job `test-and-build` completed all steps: iOS 15.0 static gate, SDK v1.0.7 resolution, SwiftPM tests (50 tests, 1 skipped, 0 failures), anonymous SDK smoke, Simulator Release, iOS Device Archive, unsigned SideStore IPA packaging/zip verification and artifact upload. `publish-release` was SKIPPED by the workflow's commit-message trigger rule.

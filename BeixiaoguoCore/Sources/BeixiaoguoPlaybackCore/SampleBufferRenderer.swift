@@ -25,6 +25,13 @@ public final class SampleBufferPlaybackClock {
 
     public var timebase: CMTimebase? { synchronizer.timebase }
     public var rate: Float { synchronizer.rate }
+    public var audioPitchAlgorithm: AVAudioTimePitchAlgorithm {
+        get { audioRenderer.audioTimePitchAlgorithm }
+        set { audioRenderer.audioTimePitchAlgorithm = newValue }
+    }
+    public var isReadyForMoreAudioData: Bool {
+        audioRenderer.isReadyForMoreMediaData
+    }
 
     public func setRate(_ rate: Float) throws {
         guard rate.isFinite, (0.5...5.0).contains(rate) else {
@@ -43,8 +50,13 @@ public final class SampleBufferPlaybackClock {
         synchronizer.setRate(0, time: time)
     }
 
-    public func enqueueAudio(_ sampleBuffer: CMSampleBuffer) {
+    /// Returns false under AVSampleBufferAudioRenderer backpressure. The
+    /// caller must retain and retry the sample rather than silently dropping it.
+    @discardableResult
+    public func enqueueAudio(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        guard audioRenderer.isReadyForMoreMediaData else { return false }
         audioRenderer.enqueue(sampleBuffer)
+        return true
     }
 
     public func flushAudio(from time: CMTime) async {
