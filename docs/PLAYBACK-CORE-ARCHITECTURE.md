@@ -19,7 +19,7 @@
 | 主 App 集成 | AVPlayerEngine + CustomMP4Engine 双引擎 | 先不替换 PlayerManager，不改现有 HLS/AirPlay |
 | 弹幕 | 从 AVSynchronizedLayer / AVPlayerItem 解耦到 MediaClock | 不让弹幕知道底层引擎类型 |
 
-不以“代码已经能播放”为完成标准。M0 必须在目标 iOS 15.6 真机验证 1× 至 5×、音画同步、Sample Buffer PiP、热量与内存后才允许进入主 App。
+不以“代码已经能播放”为完成标准。Gate A/B/C 的人工审批不再阻塞连续开发或主 App 集成；自动化测试、静态门禁与构建仍须通过。iPhone 13 Pro Max / iOS 15.6、16.1 的真实设备测试仍是最终验收必做项，未经测试不得宣称设备验收或把 UNKNOWN 诊断写成实测值；设备验收未完成时可以继续集成，但交付状态必须明确标记。
 
 ## 1. 为什么选这条路线
 

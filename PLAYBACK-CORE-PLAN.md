@@ -31,9 +31,11 @@
 
 - **M0**：独立验证 App/测试素材；AVAssetReader 压缩样本读取；VideoToolbox 硬解与真实硬件状态；DTS/PTS 与 B 帧重排；显示帧调度；AVSampleBuffer 音频/统一时钟；Sample Buffer PiP。
 - **M1–M2**：完善 H.264/HEVC 样本、回调代次、资源有界、iOS 15/16/17 renderer availability、错误恢复和确定性测试。
-- **M3–M4**：已新增 MP4ByteSource 精确范围协议并由 StreamLoader 提供 RAM Range/CENC 解密数据；本地 Range 集成测试覆盖非零偏移读取、64 KiB 前缀复用和有限缓存。已新增 progressive MP4 sample-table parser（stts/ctts/stss/stsz/stsc/stco/co64/elst）并接入 MP4ByteSource；扫描顶层 mdat，校验 sample data range，解码时间轴保留 DTS/PTS，支持 B 帧 composition offset、简单 rate=1 edit list 映射及 seek 前序 sync sample 回溯；fragmented MP4、非支持 codec/edit 结构或样本越界均拒绝并供 AVPlayer fallback。合成 MP4 单测覆盖 stco/co64、B 帧、elst、mdat 范围与 seek。Run #218–#220 的编译依次暴露 Data/[UInt8]、parseTrack 遗留参数和 CMTime rounding 枚举拼写问题，均已按编译日志修正；Run #221（dd91208）编译出测试构造器把 chunkOffsetOverride 错传给 makeMovieBox 的参数标签错误，已改成 chunkOffset: 0 的占位 offset；最新 commit 需独立通过 SwiftPM 单测与后续构建。下一步需实际把 sample payload 转成 VideoToolbox 输入并连接 sample-buffer renderer/audio clock，再接主播放器双引擎。
+- **M3–M4**：StreamLoader 的 MP4ByteSource 精确 RAM Range/CENC 解密、progressive MP4 sample-table parser、AVC/HEVC 压缩样本工厂、image-backed renderer bridge 已在 Run #227（commit 889e275）通过完整 CI：SwiftPM 46 tests、1 skipped、0 failures；SDK smoke retry 最终成功；Simulator Release、Device Archive、无签名 IPA 校验和 artifact upload 均成功。commit b8fbb70 新增 VideoToolboxMP4PlaybackPipeline 和 PTS 输出 pump，但 Run #228（47597602425）在 SwiftPM 编译阶段因 Task 可选返回类型不匹配失败（Task<()?, Never> / Task<Void, Never>）；测试、SDK smoke、模拟器构建、Archive 和 IPA 步骤均跳过。修复提交后的重新验证尚待结果。音频 AAC sample factory/enqueue、实际显示刷新回调连接、seek decoder generation/lifecycle、PiP 和 PlayerManager 双引擎接入仍待实现。
 - **M5–M6**：PlaybackEngine/AVPlayerEngine/CustomMP4Engine 接入；弹幕统一由 MediaClock 驱动；HLS/AirPlay/异常回退；播放实验室持久化引擎策略和实时诊断；保留所有现有 UI/业务能力。
 - **M7**：测试、iOS 15 静态门禁、模拟器构建、设备 Archive、无签名 IPA、Release Notes、正式 GitHub Release。每项结果分别记录，不混为一谈。
+
+> 启动规则文件状态：当前 main 未找到 `docs/GPT_HANDOFF_PROMPT.md` 和仓库根目录 `AGENTS.md`（GitHub 404）；不得假称已读取。每轮以现存 `docs/HANDOFF.md`、本文件、架构文档、工作流和用户当前指令为准，直到这两个文件实际加入仓库。
 
 ## 每轮启动
 

@@ -243,10 +243,11 @@ private final class VideoToolboxMP4OutputRelay {
 /// guessing codec reorder depth and prevents an early callback from releasing
 /// a frame while a lower-PTS B-frame is still pending.
 ///
-/// displayTick() is driven by the host's display refresh callback. The
-/// decoded-frame permit gate bounds the combined in-flight + queued + pending
-/// renderer frames. This is a video-only pipeline; audio, seeking and
-/// PlayerManager engine selection remain separate integration work.
+/// displayTick() is driven by the host's display refresh callback. Concurrent
+/// VT submissions are limited separately from the bounded decoded-image PTS
+/// queue, avoiding a B-frame reorder deadlock while retaining a hard memory
+/// ceiling. This is a video-only pipeline; audio, seeking and PlayerManager
+/// engine selection remain separate integration work.
 public final class VideoToolboxMP4PlaybackPipeline {
     public let demuxer: MP4SampleTableDemuxer
     public let videoTrack: MP4SampleTableTrack
@@ -414,7 +415,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.unlock()
 
         let task = Task { [weak self] in
-            await self?.submitSamplesInDecodeOrder()
+            guard let self else { return }
+            await self.submitSamplesInDecodeOrder()
         }
         lock.lock()
         if stopped {

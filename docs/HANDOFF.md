@@ -1,5 +1,11 @@
+## CI follow-up — 2026-12-06
+
+- Commit b8fbb703599079df93a8f3c95a09571afa085626 triggered Run #228 (`47597602425`). The iOS 15 static gate and SDK v1.0.7 resolution passed. SwiftPM compilation then failed before tests ran: a weak optional-self task closure inferred `Task<()?, Never>` while the stored task requires `Task<Void, Never>`. All later smoke/build/archive/IPA steps were skipped. This is a real failed run and is not to be reported as a test failure or success; the immediate fix is an explicit `guard let self else { return }` in the task closure.
+- Run #227 remains the last green end-to-end workflow for the prior commit 889e275 (46 tests, 1 skipped, 0 failures; all later build/archive/IPA artifact steps succeeded).
+
 ## Progressive MP4 VideoToolbox output pipeline — 2026-12-06
 
+- Startup instruction files: `docs/GPT_HANDOFF_PROMPT.md` and repository-root `AGENTS.md` both returned GitHub 404 on current main; neither was available to read. Continue from existing HANDOFF, PLAYBACK-CORE-PLAN, architecture, CI workflow and the user's current instructions; do not claim either missing file was read.
 - Main HEAD at start of this work: 889e27551bd26e3b5f8eac2d1e5d139206fb188f.
 - Latest authoritative validation before this change: Actions Run #227 (47593560548) for 889e275 completed successfully. test-and-build passed static iOS 15 checks, SDK dependency resolution, deterministic SwiftPM tests, anonymous SDK smoke test, Simulator Release build, iOS Device Archive, unsigned IPA verification and artifact upload. publish-release was skipped because the push commit message did not contain publish-release.
 - The parser, StreamLoader RAM Range, AVC/HEVC sample factory, image-backed renderer bridge and their current tests are validated by Run #227. This supersedes older paragraphs below that say Run #224 or earlier results are still pending; historical failed runs remain historical failures.
