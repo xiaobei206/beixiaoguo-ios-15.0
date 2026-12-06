@@ -7,7 +7,7 @@ import Foundation
 /// Sample Buffer engine have different display and seek lifecycles.
 public protocol PlaybackEngine: AnyObject {
     var kind: PlaybackEngineKind { get }
-    var mediaClock: PlaybackMediaClock { get }
+    var mediaClock: any PlaybackMediaClock { get }
 
     func start(rate: Float) throws
     func pause()
@@ -51,7 +51,7 @@ public enum CustomMP4EngineError: Error, Equatable, LocalizedError {
 /// while shared UI/diagnostics consume this engine interface.
 public final class AVPlayerEngine: PlaybackSeekableEngine {
     public let player: AVPlayer
-    public let mediaClock: AVPlayerMediaClock
+    public let mediaClock: any PlaybackMediaClock
     public let kind: PlaybackEngineKind = .avPlayer
 
     private var requestedRate: Float = 1.0
@@ -126,7 +126,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public private(set) var audioPipeline: MP4AACAudioPlaybackPipeline?
     public let playbackClock: SampleBufferPlaybackClock
 
-    public var mediaClock: PlaybackMediaClock { playbackClock.mediaClock }
+    public var mediaClock: any PlaybackMediaClock { playbackClock.mediaClock }
     public var videoDisplayLayer: AVSampleBufferDisplayLayer {
         videoPipeline.videoRenderer.displayLayer
     }
@@ -260,7 +260,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
     public func seek(to time: CMTime) async -> Bool {
         guard time.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
-        let seekPlan: MP4TrackSeekPlan
+        let seekPlan: MP4SeekPlan
         do {
             seekPlan = try videoTrack.seekPlan(to: time)
         } catch {
