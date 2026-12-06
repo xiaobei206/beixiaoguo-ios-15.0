@@ -1,3 +1,9 @@
+## Edit-list fixture correction — 2026-12-06
+
+- Run #222 (`47592796727`, commit `8325c30`) compiled the parser and ran all 41 tests. 40 passed, 1 existing test was skipped, and one new edit-list test failed because its fixture incorrectly encoded two media edits instead of the single 1.5-second rate=1 media edit the parser currently supports.
+- The fixture now encodes one media segment. This preserves the explicit fail-closed policy for unsupported multi-media edit layouts rather than weakening parser validation.
+- The parser's stco/co64, signed B-frame ctts, sync-frame seek backtrack, mdat range rejection, fragmented-MP4 rejection, StreamLoader random byte-range test and existing core tests passed in Run #222. The corrected fixture requires a fresh Actions pass.
+
 ## Synthetic MP4 test-builder fix — 2026-12-06
 
 - Run #221 (`47592494391`, commit `dd91208`) compiled the parser itself but failed while compiling the new synthetic MP4 test builder. The local helper parameter was correctly renamed to `chunkOffsetOverride`, but its placeholder `makeMovieBox` call incorrectly used that label and passed nil even though `makeMovieBox` expects a concrete `chunkOffset: Int64`. It now supplies a zero placeholder; the final box is regenerated with the actual or intentionally overridden sample offset.

@@ -87,7 +87,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             use64BitChunkOffsets: false,
             includeSyncTable: false,
             compositionOffsets: nil,
-            editList: [(0, 0), (1_500, 0)]
+            editList: [(1_500, 0)]
         )
         let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
         let track = try XCTUnwrap(demuxer.videoTrack)
