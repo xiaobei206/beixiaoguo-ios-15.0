@@ -1,3 +1,13 @@
+## P0-4 AAC dual-renderer startup and flush serialization — integrated, CI pending
+
+- Reviewed the five dangling AAC candidate blobs against the actual `db79ef68ddaf9fab23b9d87ed10fc6372b2ff6c9` main sources. They were not committed blindly; the candidate changes were merged with additional lifecycle and concurrency corrections.
+- `SampleBufferPlaybackClock` now serializes audio enqueue, full flush, partial flush, and automatic-flush recovery on one renderer operation queue. An asynchronous partial flush blocks enqueue and defers subsequent flush operations until completion; automatic-flush notifications are converted to a serialized full flush before the recovery callback runs.
+- Seek/stop/rebuild now use a full audio flush. The source-time partial flush remains available only for a caller intentionally preserving earlier queued audio.
+- `MP4AACAudioPlaybackPipeline` now supports a bounded paused-clock initial preroll, rate-scaled media lead derived from a 340 ms wall-clock target, renderer backpressure retry, and a shared idempotent stop/full-flush task. Repeated recovery/stop callers await the same flush rather than issuing a later flush that could erase a replacement pipeline's samples.
+- `CustomMP4Engine` starts the shared synchronizer only after a video frame is enqueued and AAC has reached its initial preroll target (or EOF); automatic audio flush recovery restarts at the supplied flush PTS, falling back to shared-clock time.
+- Deterministic tests cover 0.5×–5× wall-clock lead conversion, invalid rate/window rejection, paused preroll bounds, full flush, and automatic-flush timestamp handling (including missing-key fallback). The new tests and compile/build results are pending the Actions run for this exact commit.
+- This does not claim measured A/V drift, complete edit-list priming behavior, uninterrupted device audio, real 3×/5× playback, or hardware PiP acceptance.
+
 ## v1.0.42 / Build 42 release gate — 2026-12-06
 
 - Release candidate parent main: `2fff684a999d9430a1f42c66633d83b1adc8086e`; the preceding 20-commit history was checked before this atomic version commit.

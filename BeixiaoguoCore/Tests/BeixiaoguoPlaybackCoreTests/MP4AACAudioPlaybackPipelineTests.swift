@@ -45,4 +45,50 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
             maximumLead: .zero
         ))
     }
+    func testInitialAudioLeadScalesWithWallClockAndPlaybackRate() {
+        for rate: Float in [0.5, 1.0, 2.0, 3.0, 4.0, 5.0] {
+            let lead = MP4AACAudioQueuePolicy.mediaLead(
+                wallClockSeconds: 0.34,
+                playbackRate: rate
+            )
+            XCTAssertNotNil(lead)
+            XCTAssertEqual(
+                CMTimeGetSeconds(lead!),
+                0.34 * Double(rate),
+                accuracy: 0.0001
+            )
+        }
+    }
+
+    func testMediaLeadRejectsInvalidWallClockAndPlaybackRates() {
+        XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: 0, playbackRate: 1))
+        XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: .infinity, playbackRate: 1))
+        XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: 0.34, playbackRate: 0.49))
+        XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: 0.34, playbackRate: 5.01))
+        XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: .nan, playbackRate: 1))
+    }
+
+    func testPausedClockCanPrimeOnlyTheInitialBoundedAudioWindow() {
+        let origin = time(10_000)
+        let lead = time(1_020)
+        XCTAssertTrue(MP4AACAudioQueuePolicy.canPrimeWhilePaused(
+            samplePresentationTime: time(11_020),
+            initialMediaTime: origin,
+            maximumLead: lead,
+            alreadyPrimed: false
+        ))
+        XCTAssertFalse(MP4AACAudioQueuePolicy.canPrimeWhilePaused(
+            samplePresentationTime: time(11_021),
+            initialMediaTime: origin,
+            maximumLead: lead,
+            alreadyPrimed: false
+        ))
+        XCTAssertFalse(MP4AACAudioQueuePolicy.canPrimeWhilePaused(
+            samplePresentationTime: time(10_100),
+            initialMediaTime: origin,
+            maximumLead: lead,
+            alreadyPrimed: true
+        ))
+    }
+
 }

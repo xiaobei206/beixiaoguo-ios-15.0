@@ -31,6 +31,29 @@ public enum MP4AACAudioPipelineError: Error, Equatable, LocalizedError {
 /// Small deterministic policy helper; AAC samples are queued only within a
 /// bounded media-time lead, independent of wall-clock speed.
 public enum MP4AACAudioQueuePolicy {
+    public static func canPrimeWhilePaused(
+        samplePresentationTime: CMTime,
+        initialMediaTime: CMTime,
+        maximumLead: CMTime,
+        alreadyPrimed: Bool
+    ) -> Bool {
+        guard !alreadyPrimed else { return false }
+        return isWithinLead(
+            samplePresentationTime: samplePresentationTime,
+            mediaTime: initialMediaTime,
+            maximumLead: maximumLead
+        )
+    }
+
+    public static func mediaLead(wallClockSeconds: Double, playbackRate: Float) -> CMTime? {
+        guard wallClockSeconds.isFinite, wallClockSeconds > 0,
+              playbackRate.isFinite, (0.5...5.0).contains(playbackRate) else { return nil }
+        return CMTime(
+            seconds: wallClockSeconds * Double(playbackRate),
+            preferredTimescale: 60_000
+        )
+    }
+
     public static func isWithinLead(
         samplePresentationTime: CMTime,
         mediaTime: CMTime,
@@ -64,16 +87,20 @@ public final class MP4AACAudioPlaybackPipeline {
 
     private let demuxer: MP4SampleTableDemuxer
     private let sampleFactory: MP4AACSampleBufferFactory
-    private let maximumLead: CMTime
+    private var maximumLead: CMTime
+    private let initialBufferWallClockSeconds: Double = 0.34
+    private let initialMediaTime: CMTime
     private let lock = NSLock()
 
     private var started = false
     private var stopped = false
     private var finished = false
+    private var primed = false
     private var terminalError: Error?
     private var submittedSampleCount = 0
     private var skippedPrerollSampleCount = 0
     private var audioTask: Task<Void, Never>?
+    private var stopFlushTask: Task<Void, Never>?
     private let startSampleIndex: Int
 
     /// Called once after a terminal range, sample, descriptor or renderer error.
@@ -105,6 +132,10 @@ public final class MP4AACAudioPlaybackPipeline {
         self.playbackClock = playbackClock
         self.maximumLead = maximumLead
         self.startSampleIndex = startSampleIndex
+        self.initialMediaTime = startSampleIndex < audioTrack.samples.count
+            ? audioTrack.samples[startSampleIndex].presentationTime
+            : .zero
+        primed = startSampleIndex == audioTrack.samples.count
         sampleFactory = try MP4AACSampleBufferFactory(
             sampleDescription: audioTrack.sampleDescription
         )
@@ -128,13 +159,29 @@ public final class MP4AACAudioPlaybackPipeline {
         return finished
     }
 
+    /// True once a bounded initial audio lead has been committed to the renderer.
+    public var isPrimed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return primed
+    }
+
+    public var leadWindow: CMTime {
+        lock.lock()
+        defer { lock.unlock() }
+        return maximumLead
+    }
+
     public var failureDescription: String? {
         lock.lock()
         defer { lock.unlock() }
         return terminalError?.localizedDescription
     }
 
-    public func start() throws {
+    public func start(rate: Float = 1.0) throws {
+        guard rate.isFinite, (0.5...5.0).contains(rate) else {
+            throw SampleBufferPlaybackError.invalidRate
+        }
         lock.lock()
         guard !started else {
             lock.unlock()
@@ -145,6 +192,10 @@ public final class MP4AACAudioPlaybackPipeline {
             throw MP4AACAudioPipelineError.stopped
         }
         started = true
+        maximumLead = MP4AACAudioQueuePolicy.mediaLead(
+            wallClockSeconds: initialBufferWallClockSeconds,
+            playbackRate: rate
+        ) ?? maximumLead
         lock.unlock()
 
         let task = Task { [weak self] in
@@ -162,35 +213,51 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.unlock()
     }
 
-    /// Stops future enqueueing and optionally flushes audio at a new timeline.
-    /// For ordinary pause/rate changes, control the shared playback clock.
-    public func stop(flushFrom time: CMTime? = nil) {
-        let task = markStoppedAndTakeTask()
-        task?.cancel()
-        if let time {
-            let clock = playbackClock
-            Task {
-                await task?.value
-                await clock.flushAudio(from: time)
-            }
+    /// Stops future enqueueing and completely clears the old audio timeline.
+    /// Every concurrent stop/seek/recovery caller awaits the same flush task.
+    public func stop(flushFrom _: CMTime? = nil) {
+        _ = beginStopAndFlush()
+    }
+
+    public func stopAndFlush(from _: CMTime) async {
+        await beginStopAndFlush().value
+    }
+
+    public func setRate(_ rate: Float) throws {
+        guard rate.isFinite, (0.5...5.0).contains(rate) else {
+            throw SampleBufferPlaybackError.invalidRate
         }
-    }
-
-    public func stopAndFlush(from time: CMTime) async {
-        let task = markStoppedAndTakeTask()
-        task?.cancel()
-        await task?.value
-        await playbackClock.flushAudio(from: time)
-    }
-
-    private func markStoppedAndTakeTask() -> Task<Void, Never>? {
         lock.lock()
-        defer { lock.unlock() }
-        guard !stopped else { return nil }
+        guard !stopped else {
+            lock.unlock()
+            throw MP4AACAudioPipelineError.stopped
+        }
+        maximumLead = MP4AACAudioQueuePolicy.mediaLead(
+            wallClockSeconds: initialBufferWallClockSeconds,
+            playbackRate: rate
+        ) ?? maximumLead
+        lock.unlock()
+    }
+
+    private func beginStopAndFlush() -> Task<Void, Never> {
+        lock.lock()
+        if let existing = stopFlushTask {
+            lock.unlock()
+            return existing
+        }
+
         stopped = true
-        let task = audioTask
+        let worker = audioTask
         audioTask = nil
-        return task
+        let clock = playbackClock
+        let completion = Task<Void, Never> {
+            worker?.cancel()
+            await worker?.value
+            await clock.flushAudio()
+        }
+        stopFlushTask = completion
+        lock.unlock()
+        return completion
     }
 
     private func submitSamplesInDecodeOrder() async {
@@ -215,7 +282,7 @@ public final class MP4AACAudioPlaybackPipeline {
                     return
                 }
 
-                incrementSubmittedSampleCount()
+                incrementSubmittedSampleCount(sample: sample)
             } catch {
                 fail(error)
                 return
@@ -237,9 +304,15 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.unlock()
     }
 
-    private func incrementSubmittedSampleCount() {
+    private func incrementSubmittedSampleCount(sample: MP4IndexedSample) {
         lock.lock()
         submittedSampleCount += 1
+        let sampleEnd = CMTimeAdd(sample.presentationTime, sample.duration)
+        let primingEnd = CMTimeAdd(initialMediaTime, maximumLead)
+        if sampleEnd.isNumeric, primingEnd.isNumeric,
+           CMTimeCompare(sampleEnd, primingEnd) >= 0 {
+            primed = true
+        }
         lock.unlock()
     }
 
@@ -247,6 +320,7 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.lock()
         if !stopped {
             finished = true
+            primed = true
         }
         lock.unlock()
     }
@@ -256,11 +330,28 @@ public final class MP4AACAudioPlaybackPipeline {
             guard !pipelineIsStopped() else { return false }
 
             let mediaTime = playbackClock.mediaClock.currentTime
+            lock.lock()
+            let currentLead = maximumLead
+            let isPrimed = primed
+            lock.unlock()
+
             if playbackClock.rate > 0,
                MP4AACAudioQueuePolicy.isWithinLead(
                     samplePresentationTime: presentationTime,
                     mediaTime: mediaTime,
-                    maximumLead: maximumLead
+                    maximumLead: currentLead
+               ) {
+                return true
+            }
+
+            // A paused synchronizer may still receive only the bounded initial
+            // queue. This makes audio ready before video starts the shared clock.
+            if playbackClock.rate == 0,
+               MP4AACAudioQueuePolicy.canPrimeWhilePaused(
+                    samplePresentationTime: presentationTime,
+                    initialMediaTime: initialMediaTime,
+                    maximumLead: currentLead,
+                    alreadyPrimed: isPrimed
                ) {
                 return true
             }

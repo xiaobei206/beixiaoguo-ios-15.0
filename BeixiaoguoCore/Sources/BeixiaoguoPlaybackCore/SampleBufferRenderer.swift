@@ -12,15 +12,67 @@ public enum SampleBufferPlaybackError: Error, Equatable {
 /// The audio renderer is attached first so the synchronizer can use its audio
 /// clock as the timebase for the video display layer.
 public final class SampleBufferPlaybackClock {
+    private enum PendingAudioOperation {
+        case fullFlush(CheckedContinuation<Void, Never>)
+        case partialFlush(CMTime, CheckedContinuation<Bool, Never>)
+        case automaticFlush(CMTime)
+    }
+
     public let synchronizer: AVSampleBufferRenderSynchronizer
     public let audioRenderer: AVSampleBufferAudioRenderer
     public lazy var mediaClock = RenderSynchronizerMediaClock(synchronizer: synchronizer)
+
+    private let audioSerializationQueue = DispatchQueue(
+        label: "com.beixiaoguo.playback.audio-renderer-serialization",
+        qos: .userInitiated
+    )
+    private var partialFlushInProgress = false
+    private var pendingAudioOperations: [PendingAudioOperation] = []
+    private var automaticFlushObserver: NSObjectProtocol?
+
+    /// Called on the renderer serialization queue after an automatic flush has
+    /// been converted into an explicit full flush. The time is the first flushed
+    /// sample PTS, falling back to the shared clock when the key is unavailable.
+    public var onAutomaticAudioFlush: ((CMTime) -> Void)?
 
     public init(audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain) {
         synchronizer = AVSampleBufferRenderSynchronizer()
         audioRenderer = AVSampleBufferAudioRenderer()
         audioRenderer.audioTimePitchAlgorithm = audioPitchAlgorithm
         synchronizer.addRenderer(audioRenderer)
+
+        automaticFlushObserver = NotificationCenter.default.addObserver(
+            forName: .AVSampleBufferAudioRendererWasFlushedAutomatically,
+            object: audioRenderer,
+            queue: nil
+        ) { [weak self] notification in
+            guard let self else { return }
+            self.audioSerializationQueue.async {
+                // The notification arrives on an arbitrary thread. Preserve its
+                // recovery point, then serialize the full flush with enqueue and
+                // any in-flight partial flush before notifying the engine.
+                let suppliedTime = (notification.userInfo?[AVSampleBufferAudioRendererFlushTimeKey] as? NSValue)?.timeValue
+                let restartTime: CMTime
+                if let suppliedTime, suppliedTime.isNumeric {
+                    restartTime = suppliedTime
+                } else {
+                    restartTime = self.mediaClock.currentTime
+                }
+
+                if self.partialFlushInProgress {
+                    self.pendingAudioOperations.append(.automaticFlush(restartTime))
+                } else {
+                    self.audioRenderer.flush()
+                    self.onAutomaticAudioFlush?(restartTime)
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let automaticFlushObserver {
+            NotificationCenter.default.removeObserver(automaticFlushObserver)
+        }
     }
 
     public var timebase: CMTimebase? { synchronizer.timebase }
@@ -30,7 +82,15 @@ public final class SampleBufferPlaybackClock {
         set { audioRenderer.audioTimePitchAlgorithm = newValue }
     }
     public var isReadyForMoreAudioData: Bool {
-        audioRenderer.isReadyForMoreMediaData
+        audioSerializationQueue.sync {
+            !partialFlushInProgress && audioRenderer.isReadyForMoreMediaData
+        }
+    }
+    public var audioRendererErrorDescription: String? {
+        audioRenderer.error?.localizedDescription
+    }
+    public var audioRendererStatusDescription: String {
+        String(describing: audioRenderer.status)
     }
 
     public func setRate(_ rate: Float) throws {
@@ -50,17 +110,89 @@ public final class SampleBufferPlaybackClock {
         synchronizer.setRate(0, time: time)
     }
 
-    /// Returns false under AVSampleBufferAudioRenderer backpressure. The
-    /// caller must retain and retry the sample rather than silently dropping it.
+    /// Returns false under renderer backpressure or a serialized flush.
     @discardableResult
     public func enqueueAudio(_ sampleBuffer: CMSampleBuffer) -> Bool {
-        guard audioRenderer.isReadyForMoreMediaData else { return false }
-        audioRenderer.enqueue(sampleBuffer)
-        return true
+        audioSerializationQueue.sync {
+            guard !partialFlushInProgress,
+                  audioRenderer.isReadyForMoreMediaData else { return false }
+            audioRenderer.enqueue(sampleBuffer)
+            return true
+        }
     }
 
-    public func flushAudio(from time: CMTime) async {
-        await audioRenderer.flush(fromSourceTime: time)
+    /// Completely discards the audio timeline. Used by seek, stop and renderer
+    /// replacement. The operation completes before a later enqueue can proceed.
+    public func flushAudio() async {
+        await withCheckedContinuation { continuation in
+            audioSerializationQueue.async {
+                if self.partialFlushInProgress {
+                    self.pendingAudioOperations.append(.fullFlush(continuation))
+                } else {
+                    self.audioRenderer.flush()
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    /// Partial flush is only for replacing future samples while deliberately
+    /// preserving queued samples before the supplied source time.
+    @discardableResult
+    public func flushAudio(from time: CMTime) async -> Bool {
+        await withCheckedContinuation { continuation in
+            audioSerializationQueue.async {
+                guard time.isNumeric else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                if self.partialFlushInProgress {
+                    self.pendingAudioOperations.append(.partialFlush(time, continuation))
+                } else {
+                    self.beginPartialFlush(from: time, continuation: continuation)
+                }
+            }
+        }
+    }
+
+    // All calls to this helper are made on audioSerializationQueue.
+    private func beginPartialFlush(
+        from time: CMTime,
+        continuation: CheckedContinuation<Bool, Never>
+    ) {
+        partialFlushInProgress = true
+        Task { [weak self] in
+            guard let self else {
+                continuation.resume(returning: false)
+                return
+            }
+            let succeeded = await self.audioRenderer.flush(fromSourceTime: time)
+            self.audioSerializationQueue.async {
+                self.partialFlushInProgress = false
+                continuation.resume(returning: succeeded)
+                self.drainPendingAudioOperations()
+            }
+        }
+    }
+
+    // Drain deferred flushes in arrival order, stopping when another partial
+    // flush suspends. This prevents full/partial flush overlap as well as
+    // enqueue/flush overlap.
+    private func drainPendingAudioOperations() {
+        while !partialFlushInProgress, !pendingAudioOperations.isEmpty {
+            let operation = pendingAudioOperations.removeFirst()
+            switch operation {
+            case .fullFlush(let continuation):
+                audioRenderer.flush()
+                continuation.resume()
+            case .automaticFlush(let restartTime):
+                audioRenderer.flush()
+                onAutomaticAudioFlush?(restartTime)
+            case .partialFlush(let time, let continuation):
+                beginPartialFlush(from: time, continuation: continuation)
+                return
+            }
+        }
     }
 }
 

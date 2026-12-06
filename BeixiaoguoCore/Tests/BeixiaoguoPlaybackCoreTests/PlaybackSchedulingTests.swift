@@ -1,7 +1,6 @@
 import AVFoundation
 import CoreMedia
 import CoreVideo
-import CoreMedia
 import XCTest
 @testable import BeixiaoguoPlaybackCore
 
@@ -287,5 +286,44 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertNil(tooSmallMemory)
     }
 
+
+    func testFullAudioFlushRunsOnSharedClock() async {
+        let clock = SampleBufferPlaybackClock()
+        await clock.flushAudio()
+        XCTAssertEqual(clock.rate, 0)
+        XCTAssertFalse(clock.audioRendererStatusDescription.isEmpty)
+    }
+
+    func testAutomaticAudioFlushNotificationFallsBackToSharedClockTime() {
+        let clock = SampleBufferPlaybackClock()
+        let expected = CMTime(value: 12_345, timescale: 1_000)
+        clock.pause(at: expected)
+        let expectation = expectation(description: "automatic audio flush fallback time")
+        clock.onAutomaticAudioFlush = { actual in
+            XCTAssertEqual(CMTimeCompare(actual, expected), 0)
+            expectation.fulfill()
+        }
+        NotificationCenter.default.post(
+            name: .AVSampleBufferAudioRendererWasFlushedAutomatically,
+            object: clock.audioRenderer
+        )
+        wait(for: [expectation], timeout: 1.0)
+    }
+
+    func testAutomaticAudioFlushNotificationIsSerializedAndUsesItsFlushTime() {
+        let clock = SampleBufferPlaybackClock()
+        let expectation = expectation(description: "automatic audio flush callback")
+        let expected = CMTime(value: 3_600, timescale: 1_000)
+        clock.onAutomaticAudioFlush = { actual in
+            XCTAssertEqual(CMTimeCompare(actual, expected), 0)
+            expectation.fulfill()
+        }
+        NotificationCenter.default.post(
+            name: .AVSampleBufferAudioRendererWasFlushedAutomatically,
+            object: clock.audioRenderer,
+            userInfo: [AVSampleBufferAudioRendererFlushTimeKey: NSValue(time: expected)]
+        )
+        wait(for: [expectation], timeout: 1.0)
+    }
 
 }

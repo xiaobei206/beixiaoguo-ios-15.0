@@ -149,12 +149,15 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var droppedDecodedVideoFrames: Int { videoPipeline.droppedDecodedFrames }
     public var submittedAudioSamples: Int { audioPipeline?.submittedSamples ?? 0 }
     public var latestEnqueuedVideoFrame: DecodedVideoFrame? { videoPipeline.latestEnqueuedFrame }
+    public var audioRendererStatusDescription: String { playbackClock.audioRendererStatusDescription }
+    public var audioRendererErrorDescription: String? { playbackClock.audioRendererErrorDescription }
 
     private let lock = NSLock()
     private var started = false
     private var stopped = false
     private var userPaused = false
     private var seeking = false
+    private var audioRecoveryGeneration = 0
     private var requestedRate: Float = 1.0
 
     /// Host should keep AVPlayer active and restore it from the current episode
@@ -214,6 +217,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         audioPipeline?.onFailure = { [weak self] error in
             self?.handleFailure(error)
         }
+        clock.onAutomaticAudioFlush = { [weak self] time in
+            self?.scheduleAutomaticAudioRecovery(at: time)
+        }
     }
 
     public func start(rate: Float = 1.0) throws {
@@ -241,8 +247,11 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         lock.unlock()
 
         do {
-            try videoPipeline.start(rate: rate, initiallyPaused: initiallyPaused)
-            try audioPipeline?.start()
+            // Hold the shared clock while both renderers reach their initial
+            // bounded lead. The host resumes it only after video has accepted a
+            // first frame and AAC has primed (or reached EOF).
+            try videoPipeline.start(rate: rate, initiallyPaused: true)
+            try audioPipeline?.start(rate: rate)
         } catch {
             stop()
             throw error
@@ -268,7 +277,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let currentVideo = videoPipeline
         let isSeeking = seeking
         lock.unlock()
-        if !isSeeking { try currentVideo.resume() }
+        if !isSeeking { startPlaybackClockIfReady(currentVideo) }
     }
 
     public func setRate(_ rate: Float) throws {
@@ -279,9 +288,13 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
         requestedRate = rate
         let currentVideo = videoPipeline
+        let currentAudio = audioPipeline
         let isSeeking = seeking
         lock.unlock()
-        if !isSeeking { try currentVideo.setRate(rate) }
+        if !isSeeking {
+            try currentVideo.setRate(rate)
+            try currentAudio?.setRate(rate)
+        }
     }
 
     public func seek(to time: CMTime) async -> Bool {
@@ -299,6 +312,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return false
         }
         seeking = true
+        audioRecoveryGeneration += 1
         let oldVideo = videoPipeline
         let oldAudio = audioPipeline
         lock.unlock()
@@ -345,11 +359,11 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             videoPipeline = nextVideo
             audioPipeline = nextAudio
             let rate = requestedRate
-            let initiallyPaused = userPaused
             lock.unlock()
 
-            try nextVideo.start(rate: rate, initiallyPaused: initiallyPaused)
-            try nextAudio?.start()
+            try nextVideo.start(rate: rate, initiallyPaused: true)
+            try nextAudio?.start(rate: rate)
+            startPlaybackClockIfReady(nextVideo)
             return true
         } catch {
             handleFailure(error)
@@ -357,9 +371,100 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
     }
 
+    private func scheduleAutomaticAudioRecovery(at requestedTime: CMTime) {
+        lock.lock()
+        guard started, !stopped, !seeking else {
+            lock.unlock()
+            return
+        }
+        audioRecoveryGeneration += 1
+        let recovery = audioRecoveryGeneration
+        let oldAudio = audioPipeline
+        let rate = requestedRate
+        lock.unlock()
+
+        Task { [weak self] in
+            await self?.recoverAudioAfterAutomaticFlush(
+                at: requestedTime,
+                replacing: oldAudio,
+                generation: recovery
+            )
+        }
+    }
+
+    private func recoverAudioAfterAutomaticFlush(
+        at requestedTime: CMTime,
+        replacing oldAudio: MP4AACAudioPlaybackPipeline?,
+        generation recovery: Int
+    ) async {
+        guard let oldAudio else { return }
+        let restartTime = requestedTime.isNumeric ? requestedTime : mediaClock.currentTime
+        guard restartTime.isNumeric else { return }
+
+        // Stop the prior cursor and fully clear its timeline before installing
+        // the replacement reader. Renderer flush/enqueue are serialized by the
+        // shared SampleBufferPlaybackClock.
+        await oldAudio.stopAndFlush(from: restartTime)
+
+        guard let audioTrack = demuxer.audioTrack else { return }
+        let nextIndex = audioTrack.samples.firstIndex(where: {
+            $0.isInPresentationRange && CMTimeCompare($0.presentationTime, restartTime) >= 0
+        }) ?? audioTrack.samples.count
+
+        guard nextIndex < audioTrack.samples.count else {
+            lock.lock()
+            if !stopped, !seeking, audioRecoveryGeneration == recovery {
+                audioPipeline = nil
+            }
+            lock.unlock()
+            return
+        }
+
+        do {
+            let nextAudio = try MP4AACAudioPlaybackPipeline(
+                demuxer: demuxer,
+                audioTrack: audioTrack,
+                playbackClock: playbackClock,
+                startSampleIndex: nextIndex
+            )
+            nextAudio.onFailure = { [weak self] error in self?.handleFailure(error) }
+
+            lock.lock()
+            guard !stopped, !seeking, audioRecoveryGeneration == recovery else {
+                lock.unlock()
+                // This replacement has not started and has not enqueued audio.
+                // Do not flush the shared renderer: a newer generation may
+                // already be feeding it.
+                return
+            }
+            audioPipeline = nextAudio
+            let currentRate = requestedRate
+            lock.unlock()
+
+            try nextAudio.start(rate: currentRate)
+        } catch {
+            handleFailure(error)
+        }
+    }
+
     @discardableResult
     public func displayTick() throws -> PlaybackVideoOutputTick {
-        try videoPipeline.displayTick()
+        let tick = try videoPipeline.displayTick()
+        startPlaybackClockIfReady(videoPipeline)
+        return tick
+    }
+
+    private func startPlaybackClockIfReady(_ video: VideoToolboxMP4PlaybackPipeline) {
+        lock.lock()
+        let mayStart = !stopped && !userPaused && !seeking
+        let audioReady = audioPipeline?.isPrimed ?? true
+        lock.unlock()
+        guard mayStart, audioReady, video.hasEnqueuedFirstFrame, !video.isClockStarted else { return }
+        do {
+            try video.resume()
+        } catch {
+            handleFailure(error)
+        }
     }
 
     public func stop() {
@@ -369,10 +474,12 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return
         }
         stopped = true
+        audioRecoveryGeneration += 1
+        let audio = audioPipeline
         lock.unlock()
 
         playbackClock.pause()
-        audioPipeline?.stop(flushFrom: mediaClock.currentTime)
+        audio?.stop(flushFrom: mediaClock.currentTime)
         videoPipeline.stop()
     }
 
@@ -383,11 +490,13 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return
         }
         stopped = true
+        audioRecoveryGeneration += 1
+        let audio = audioPipeline
         let handler = onFailure
         lock.unlock()
 
         playbackClock.pause()
-        audioPipeline?.stop(flushFrom: mediaClock.currentTime)
+        audio?.stop(flushFrom: mediaClock.currentTime)
         videoPipeline.stop()
         handler?(error)
     }
