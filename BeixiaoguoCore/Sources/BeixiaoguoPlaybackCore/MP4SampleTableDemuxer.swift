@@ -483,6 +483,7 @@ private enum BoxReader {
     private static func parseSampleSizes(_ box: MP4Box, bytes b: [UInt8]) throws -> [UInt32] {
         let p = box.payloadStart
         guard p + 12 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stsz") }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported stsz version") }
         let fixedSize = UInt32(bigEndianBytes: b, at: p + 4)
         let countValue = UInt32(bigEndianBytes: b, at: p + 8)
         guard countValue <= 500_000 else {
@@ -534,6 +535,7 @@ private enum BoxReader {
         guard let box else { return Set(0..<sampleCount) }
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stss") }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported stss version") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count <= 500_000, p + 8 + count * 4 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stss") }
         var set = Set<Int>()
@@ -550,6 +552,7 @@ private enum BoxReader {
     private static func parseChunkOffsets(_ box: MP4Box, bytes b: [UInt8]) throws -> [Int64] {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported \\(box.type) version") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count <= 500_000 else { throw MP4DemuxerError.invalidSampleTable("too many chunk offsets") }
         let width = box.type == "co64" ? 8 : 4
@@ -568,6 +571,7 @@ private enum BoxReader {
     private static func parseSampleToChunk(_ box: MP4Box, bytes b: [UInt8]) throws -> [(firstChunk: UInt32, samplesPerChunk: UInt32, descriptionIndex: UInt32)] {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stsc") }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported stsc version") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count > 0, count <= 500_000, p + 8 + count * 12 <= box.end else {
             throw MP4DemuxerError.invalidSampleTable("stsc has no valid entries")
@@ -661,6 +665,12 @@ private enum BoxReader {
     private static func readRunTable(_ box: MP4Box, type: String, bytes b: [UInt8], signedValues: Bool) throws -> [(Int, Int64)] {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: type) }
+        if type == "stts", b[p] != 0 {
+            throw MP4DemuxerError.invalidSampleTable("unsupported stts version")
+        }
+        if type == "ctts", b[p] > 1 {
+            throw MP4DemuxerError.invalidSampleTable("unsupported ctts version")
+        }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count <= 500_000, p + 8 + count * 8 <= box.end else {
             throw MP4DemuxerError.boxOutOfBounds(type: type)
@@ -717,7 +727,7 @@ private enum BoxReader {
             let durationInMediaScale = CMTimeConvertScale(
                 CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
                 timescale: mediaTimescale,
-                method: .roundTowardPositive
+                method: .roundTowardPositiveInfinity
             )
             guard durationInMediaScale.isNumeric,
                   mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {

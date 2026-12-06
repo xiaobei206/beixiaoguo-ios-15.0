@@ -1,3 +1,10 @@
+## Progressive MP4 sample-table parser hardening — 2026-12-06
+
+- Run #216 (`47591815048`, commit `e7f4d7b`) exposed the parser's initial Data/[UInt8] mismatch at compile time. That earlier commit is superseded; byte-array conversion was corrected in `68b3d1d`.
+- The current parser scans the full top-level box sequence rather than stopping at moov, detects `moof` / `mvex` fragmented files, records mdat payload ranges, and rejects every sample whose full byte range does not reside in an mdat payload. It bounds the sample index to 500,000 entries and rejects malformed table versions, overflowed PTS, unsupported sample-description indexes, and unsupported edit rates.
+- Edit-list mapping accounts for leading empty edits, clips presentation samples to the media edit interval while retaining decode preroll, and chooses the preceding sync sample for a seek. Synthetic progressive-MP4 tests cover signed B-frame ctts, stts, stss, stsz, stsc, stco, co64, elst, sample byte reads, IDR backtrack, absent-stss defaults, mdat range rejection and fragmented-MP4 fallback.
+- Run #217 for the previous code is still being validated; the newest hardening commit's Actions must pass before this parser is considered validated. No VT/renderer or player-engine end-to-end integration is claimed yet.
+
 ## M3 RAM byte-source integration — 2026-12-06
 
 - CI Run #215 (`47589845602`, commit `348535a`) completed successfully: iOS 15 static compatibility checks, SDK v1.0.7 checksum, deterministic SwiftPM tests, real anonymous SDK smoke test, Simulator Release build, device Archive, unsigned IPA packaging/verification, and artifact upload all passed. The publish-release job was skipped by design because the commit did not carry the `publish-release` trigger.
