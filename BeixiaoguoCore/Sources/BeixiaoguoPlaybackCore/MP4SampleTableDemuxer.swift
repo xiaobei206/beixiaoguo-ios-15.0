@@ -152,22 +152,23 @@ public final class MP4SampleTableDemuxer {
 
         var offset: Int64 = 0
         var movieBox: Data?
-        var movieOffset: Int64 = 0
-        var movieTimescale: Int32 = 0
+        var mediaDataRanges: [Range<Int64>] = []
 
+        // Scan every top-level box, including boxes after moov. Progressive MP4
+        // commonly places mdat before or after moov; sample offsets are only
+        // accepted when their complete payload lies inside an mdat.
         while offset <= fileLength - 8 {
-            let header = try await source.read(offset: offset, length: 8)
-            let headerBytes = [UInt8](header)
-            let size32 = UInt32(bigEndianBytes: headerBytes, at: 0)
-            let type = fourCC(headerBytes, at: 4)
+            let header = [UInt8](try await source.read(offset: offset, length: 8))
+            let size32 = UInt32(bigEndianBytes: header, at: 0)
+            let type = fourCC(header, at: 4)
             var headerSize: Int64 = 8
             var boxSize: Int64
             if size32 == 1 {
                 guard offset <= fileLength - 16 else {
                     throw MP4DemuxerError.invalidBox(offset: offset)
                 }
-                let large = try await source.read(offset: offset + 8, length: 8)
-                let value = UInt64(bigEndianBytes: [UInt8](large), at: 0)
+                let large = [UInt8](try await source.read(offset: offset + 8, length: 8))
+                let value = UInt64(bigEndianBytes: large, at: 0)
                 guard value <= UInt64(Int64.max) else {
                     throw MP4DemuxerError.invalidBox(offset: offset)
                 }
@@ -185,20 +186,24 @@ public final class MP4SampleTableDemuxer {
             if type == "moof" {
                 throw MP4DemuxerError.unsupportedFragmentedMP4
             }
-            if type == "moov" {
+            if type == "mdat" {
+                mediaDataRanges.append((offset + headerSize)..<(offset + boxSize))
+            } else if type == "moov" {
+                guard movieBox == nil else {
+                    throw MP4DemuxerError.invalidSampleTable("multiple moov boxes")
+                }
                 guard boxSize <= Int64(maximumMovieBoxBytes),
                       boxSize <= Int64(Int.max) else {
                     throw MP4DemuxerError.invalidSampleTable("moov exceeds configured parser memory limit")
                 }
-                movieOffset = offset
                 movieBox = try await source.read(offset: offset, length: Int(boxSize))
-                break
             }
             offset += boxSize
-            if boxSize == 0 { break }
+            if size32 == 0 { break }
         }
 
         guard let movieBox else { throw MP4DemuxerError.missingBox("moov") }
+        guard !mediaDataRanges.isEmpty else { throw MP4DemuxerError.missingBox("mdat") }
         let root = try BoxReader.parseRoot(movieBox, expectedType: "moov")
         let movieChildren = try BoxReader.children(of: root, in: movieBox)
         guard !movieChildren.contains(where: { $0.type == "mvex" }) else {
@@ -207,16 +212,16 @@ public final class MP4SampleTableDemuxer {
         guard let mvhd = movieChildren.first(where: { $0.type == "mvhd" }) else {
             throw MP4DemuxerError.missingBox("mvhd")
         }
-        movieTimescale = try BoxReader.movieTimescale(mvhd, bytes: movieBox)
+        let movieTimescale = try BoxReader.movieTimescale(mvhd, bytes: movieBox)
 
         var tracks: [MP4SampleTableTrack] = []
         for trak in movieChildren where trak.type == "trak" {
             if let track = try BoxReader.parseTrack(
                 trak,
                 bytes: movieBox,
-                moovOffset: movieOffset,
                 fileLength: fileLength,
-                movieTimescale: movieTimescale
+                movieTimescale: movieTimescale,
+                mediaDataRanges: mediaDataRanges
             ) {
                 tracks.append(track)
             }
@@ -265,7 +270,9 @@ private enum BoxReader {
 
     static func movieTimescale(_ box: MP4Box, bytes data: Data) throws -> Int32 {
         let b = [UInt8](data)
+        guard box.payloadStart < box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "mvhd") }
         let version = b[box.payloadStart]
+        guard version == 0 || version == 1 else { throw MP4DemuxerError.invalidSampleTable("unsupported mvhd version") }
         let offset = box.payloadStart + (version == 1 ? 20 : 12)
         guard offset + 4 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "mvhd") }
         let value = UInt32(bigEndianBytes: b, at: offset)
@@ -280,7 +287,8 @@ private enum BoxReader {
         bytes data: Data,
         moovOffset: Int64,
         fileLength: Int64,
-        movieTimescale: Int32
+        movieTimescale: Int32,
+        mediaDataRanges: [Range<Int64>]
     ) throws -> MP4SampleTableTrack? {
         let b = [UInt8](data)
         let trakChildren = try children(of: trak, in: data)
@@ -347,8 +355,7 @@ private enum BoxReader {
         let trackID = try parseTrackID(trakChildren, bytes: b)
         let editList = try parseEditList(
             trakChildren.first(where: { $0.type == "edts" }),
-            bytes: b,
-            movieTimescale: movieTimescale
+            bytes: b
         )
         let editMapping = try EditMapping(editList: editList, mediaTimescale: mediaTimescale, movieTimescale: movieTimescale)
 
@@ -361,12 +368,21 @@ private enum BoxReader {
             guard duration >= 0, dts <= Int64.max - duration else {
                 throw MP4DemuxerError.invalidSampleTable("decode time overflow")
             }
-            let basePTS = dts + compositionOffsets[index]
+            let (basePTS, ptsOverflow) = dts.addingReportingOverflow(compositionOffsets[index])
+            guard !ptsOverflow else {
+                throw MP4DemuxerError.invalidSampleTable("composition timestamp overflow")
+            }
             let mapped = try editMapping.map(mediaPTS: basePTS)
             let size = Int(sampleSizes[index])
+            let size64 = Int64(size)
             let sampleOffset = sampleOffsets[index]
-            guard sampleOffset >= 0, sampleOffset <= fileLength - Int64(size),
-                  Int64(size) >= 0 else {
+            guard size > 0,
+                  sampleOffset >= 0,
+                  sampleOffset <= Int64.max - size64,
+                  sampleOffset + size64 <= fileLength,
+                  mediaDataRanges.contains(where: {
+                      sampleOffset >= $0.lowerBound && sampleOffset + size64 <= $0.upperBound
+                  }) else {
                 throw MP4DemuxerError.sampleOutOfBounds(index: index)
             }
             samples.append(MP4IndexedSample(
@@ -394,7 +410,9 @@ private enum BoxReader {
     }
 
     private static func mediaTimescaleValue(_ box: MP4Box, bytes b: [UInt8]) throws -> Int32 {
+        guard box.payloadStart < box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "mdhd") }
         let version = b[box.payloadStart]
+        guard version == 0 || version == 1 else { throw MP4DemuxerError.invalidSampleTable("unsupported mdhd version") }
         let offset = box.payloadStart + (version == 1 ? 20 : 12)
         guard offset + 4 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "mdhd") }
         let value = UInt32(bigEndianBytes: b, at: offset)
@@ -408,7 +426,9 @@ private enum BoxReader {
         guard let tkhd = children.first(where: { $0.type == "tkhd" }) else {
             throw MP4DemuxerError.missingBox("tkhd")
         }
+        guard tkhd.payloadStart < tkhd.end else { throw MP4DemuxerError.boxOutOfBounds(type: "tkhd") }
         let version = b[tkhd.payloadStart]
+        guard version == 0 || version == 1 else { throw MP4DemuxerError.invalidSampleTable("unsupported tkhd version") }
         let offset = tkhd.payloadStart + (version == 1 ? 20 : 12)
         guard offset + 4 <= tkhd.end else { throw MP4DemuxerError.boxOutOfBounds(type: "tkhd") }
         return UInt32(bigEndianBytes: b, at: offset)
@@ -515,7 +535,7 @@ private enum BoxReader {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stss") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
-        guard p + 8 + count * 4 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stss") }
+        guard count <= 500_000, p + 8 + count * 4 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stss") }
         var set = Set<Int>()
         for i in 0..<count {
             let sampleNumber = Int(UInt32(bigEndianBytes: b, at: p + 8 + i * 4))
@@ -531,6 +551,7 @@ private enum BoxReader {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
+        guard count <= 500_000 else { throw MP4DemuxerError.invalidSampleTable("too many chunk offsets") }
         let width = box.type == "co64" ? 8 : 4
         guard p + 8 + count * width <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
         return try (0..<count).map { index in
@@ -548,7 +569,7 @@ private enum BoxReader {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stsc") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
-        guard count > 0, p + 8 + count * 12 <= box.end else {
+        guard count > 0, count <= 500_000, p + 8 + count * 12 <= box.end else {
             throw MP4DemuxerError.invalidSampleTable("stsc has no valid entries")
         }
         var result: [(UInt32, UInt32, UInt32)] = []
@@ -604,7 +625,7 @@ private enum BoxReader {
         return result
     }
 
-    private static func parseEditList(_ edts: MP4Box?, bytes b: [UInt8], movieTimescale: Int32) throws -> [MP4EditSegment] {
+    private static func parseEditList(_ edts: MP4Box?, bytes b: [UInt8]) throws -> [MP4EditSegment] {
         guard let edts else { return [] }
         let children = try children(of: edts, in: Data(b))
         guard let elst = children.first(where: { $0.type == "elst" }) else { return [] }
@@ -641,7 +662,7 @@ private enum BoxReader {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: type) }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
-        guard count <= 5_000_000, p + 8 + count * 8 <= box.end else {
+        guard count <= 500_000, p + 8 + count * 8 <= box.end else {
             throw MP4DemuxerError.boxOutOfBounds(type: type)
         }
         return (0..<count).map { index in

@@ -1,3 +1,4 @@
+import CoreMedia
 import XCTest
 @testable import BeixiaoguoPlaybackCore
 
@@ -30,7 +31,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     func testProgressiveSampleTablesMapBFramePTSSeekBackToSyncAndReadSampleBytes() async throws {
         let mediaBytes = Data((0..<16).map(UInt8.init))
         let file = Self.progressiveMP4(
-            chunkOffset: 0,
+            chunkOffsetOverride: nil,
             samplePayload: mediaBytes,
             use64BitChunkOffsets: false,
             includeSyncTable: true,
@@ -64,7 +65,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     func testCo64AndAbsentStssUseAllSamplesAsSync() async throws {
         let mediaBytes = Data(repeating: 0x7a, count: 16)
         let file = Self.progressiveMP4(
-            chunkOffset: 0,
+            chunkOffsetOverride: nil,
             samplePayload: mediaBytes,
             use64BitChunkOffsets: true,
             includeSyncTable: false,
@@ -81,7 +82,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
 
     func testEditListExcludesSamplesBeyondItsMediaSegment() async throws {
         let file = Self.progressiveMP4(
-            chunkOffset: 0,
+            chunkOffsetOverride: nil,
             samplePayload: Data(repeating: 0x31, count: 16),
             use64BitChunkOffsets: false,
             includeSyncTable: false,
@@ -94,13 +95,30 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         XCTAssertThrowsError(try track.seekPlan(to: CMTime(value: 3_000, timescale: 1_000)))
     }
 
+    func testSampleOffsetsOutsideMdatAreRejected() async throws {
+        let file = Self.progressiveMP4(
+            chunkOffsetOverride: 0,
+            samplePayload: Data(repeating: 0x21, count: 16),
+            use64BitChunkOffsets: false,
+            includeSyncTable: true,
+            compositionOffsets: nil,
+            editList: []
+        )
+        do {
+            _ = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
+            XCTFail("A sample offset pointing into ftyp/moov must be rejected.")
+        } catch {
+            XCTAssertEqual(error as? MP4DemuxerError, .sampleOutOfBounds(index: 0))
+        }
+    }
+
     private struct BuiltFile {
         let data: Data
         let mediaOffset: Int64
     }
 
     private static func progressiveMP4(
-        chunkOffset: Int64,
+        chunkOffsetOverride: Int64?,
         samplePayload: Data,
         use64BitChunkOffsets: Bool,
         includeSyncTable: Bool,
@@ -109,15 +127,16 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     ) -> BuiltFile {
         let ftyp = box("ftyp", payload: Data([105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]))
         let placeholderMoov = makeMovieBox(
-            chunkOffset: 0,
+            chunkOffsetOverride: nil,
             use64BitChunkOffsets: use64BitChunkOffsets,
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
             editList: editList
         )
         let mediaOffset = Int64(ftyp.count + placeholderMoov.count + 8)
+        let actualChunkOffset = chunkOffsetOverride ?? mediaOffset
         let moov = makeMovieBox(
-            chunkOffset: mediaOffset,
+            chunkOffset: actualChunkOffset,
             use64BitChunkOffsets: use64BitChunkOffsets,
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
