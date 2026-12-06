@@ -1,3 +1,7 @@
+## SwiftPM compile repair — 2026-12-06
+
+- Run #214 (47589668734, commit 1e85bfc) passed the static iOS 15 guard and SDK v1.0.7 resolution, then failed deterministic package compilation. The compiler reported that AVSampleBufferRenderSynchronizer.timebase is a non-optional CMTimebase in the macOS SwiftPM target; RenderSynchronizerMediaClock incorrectly optional-bound it. The adapter now reads the non-optional timebase directly. No unit-test or build pass is claimed for Run #214.
+
 ## Follow-up static guard alignment — 2026-12-06
 
 - Run #213 (47589518902, commit 940735c) passed the earlier danmaku guard after restoring the named 12% ratio, but the static script then failed because it still required the removed iOS 17-only Require hardware key.

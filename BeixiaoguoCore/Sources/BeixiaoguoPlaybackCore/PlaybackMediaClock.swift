@@ -25,8 +25,7 @@ public final class RenderSynchronizerMediaClock: PlaybackMediaClock {
     private let synchronizer: AVSampleBufferRenderSynchronizer
     public init(synchronizer: AVSampleBufferRenderSynchronizer) { self.synchronizer = synchronizer }
     public var currentTime: CMTime {
-        guard let timebase = synchronizer.timebase else { return .invalid }
-        return CMTimebaseGetTime(timebase)
+        CMTimebaseGetTime(synchronizer.timebase)
     }
     public var rate: Float { synchronizer.rate }
     public var isPaused: Bool { synchronizer.rate == 0 }
