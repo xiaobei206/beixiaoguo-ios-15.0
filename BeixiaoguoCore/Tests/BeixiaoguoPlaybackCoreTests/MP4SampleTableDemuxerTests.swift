@@ -1,4 +1,5 @@
 import CoreMedia
+import CommonCrypto
 import CENC
 import XCTest
 @testable import BeixiaoguoPlaybackCore
@@ -20,16 +21,23 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     }
 
     func testCENCDecryptedProgressiveMP4IsAcceptedByTheRealDemuxer() async throws {
+        let clearSamples = Data((0..<16).map { UInt8($0 & 0xff) })
+        let key = (0..<16).map(UInt8.init)
+        let ivs = (0..<4).map { sample in (0..<8).map { UInt8(sample * 8 + $0) } }
+        var encryptedSamples = Data()
+        for sample in 0..<4 {
+            let clearSample = clearSamples.subdata(in: (sample * 4)..<(sample * 4 + 4))
+            encryptedSamples.append(try Self.crypt(clearSample, iv: ivs[sample], key: key))
+        }
         let protected = Self.progressiveMP4(
             chunkOffsetOverride: nil,
-            samplePayload: Data((0..<16).map { UInt8($0 & 0xff) }),
+            samplePayload: encryptedSamples,
             use64BitChunkOffsets: false,
             includeSyncTable: true,
             compositionOffsets: nil,
             editList: [],
             protected: true
         )
-        let key = (0..<16).map(UInt8.init)
         let layout = try await Layout.open(total: Int64(protected.data.count), key: key) { offset, count in
             Array(protected.data[Int(offset)..<Int(offset + count)])
         }
@@ -42,6 +50,10 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         XCTAssertEqual(video.sampleDescription.codecConfiguration, Data([1, 100, 0, 31]))
         XCTAssertEqual(video.samples.count, 4)
         XCTAssertEqual(video.samples.map(\.offset), (0..<4).map { protected.mediaOffset + Int64($0 * 4) })
+        let firstSample = try await demuxer.readSample(video.samples[0])
+        let lastSample = try await demuxer.readSample(video.samples[3])
+        XCTAssertEqual(firstSample, clearSamples.subdata(in: 0..<4))
+        XCTAssertEqual(lastSample, clearSamples.subdata(in: 12..<16))
     }
 
     func testOpenRejectsFragmentedMP4BeforeCreatingAnIndex() async throws {
@@ -197,7 +209,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             editList: editList,
             rotationDegrees: rotationDegrees,
             protected: protected
-        
+        )
+
         var file = ftyp
         file.append(moov)
         file.append(box("mdat", payload: samplePayload))
@@ -331,6 +344,28 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         return values.reduce(into: Data()) { data, value in
             data.append(be32(UInt32(bitPattern: value)))
         }
+    }
+
+    private static func crypt(_ input: Data, iv: [UInt8], key: [UInt8]) throws -> Data {
+        var cryptor: CCCryptorRef?
+        let counterIV = iv + [UInt8](repeating: 0, count: 8)
+        let createStatus = CCCryptorCreateWithMode(
+            CCOperation(kCCEncrypt), CCMode(kCCModeCTR), CCAlgorithm(kCCAlgorithmAES),
+            CCPadding(ccNoPadding), counterIV, key, key.count, nil, 0, 0,
+            CCModeOptions(kCCModeOptionCTR_BE), &cryptor
+        )
+        guard createStatus == kCCSuccess, let cryptor else {
+            throw NSError(domain: "CENCFixture", code: Int(createStatus))
+        }
+        defer { CCCryptorRelease(cryptor) }
+        var output = [UInt8](repeating: 0, count: input.count)
+        var moved = 0
+        let inputBytes = [UInt8](input)
+        let status = CCCryptorUpdate(cryptor, inputBytes, inputBytes.count, &output, output.count, &moved)
+        guard status == kCCSuccess, moved == input.count else {
+            throw NSError(domain: "CENCFixture", code: Int(status))
+        }
+        return Data(output)
     }
 
     private static func fullBox(version: UInt8 = 0) -> Data {

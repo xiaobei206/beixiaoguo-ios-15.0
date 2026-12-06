@@ -1,3 +1,9 @@
+## CENC integration fixture correction
+
+- The prior fixture commit had a missing closing parenthesis in the second MP4 movie-box construction call; fixed before release.
+- The CENC fixture now encrypts each sample with AES-CTR and the exact per-sample IVs encoded in senc, then verifies Layout.decrypt restores the original payload through MP4SampleTableDemuxer, not just the normalized stsd header.
+- The earlier Runs #271/#272 failed during Swift compilation due the missing parenthesis and an over-complex Data concatenation expression. They are preserved as failed history; the new release-triggered CI must pass from scratch.
+
 ## v1.0.44 CENC fixture CI correction
 
 - Run #272 (`47644027862`) failed at compile time in the new protected MP4 fixture: both `makeMovieBox` calls were missing closing parentheses, and one concatenated `Data` expression exceeded Swift's type-checker budget.
