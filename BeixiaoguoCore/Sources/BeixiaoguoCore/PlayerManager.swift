@@ -93,10 +93,13 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault
     private var holdStartedFromLock = false
 
-    public let avPlayer = AVPlayer()
-    private lazy var avPlayerMediaClock = AVPlayerMediaClock(player: avPlayer)
+    public let avPlayerEngine = AVPlayerEngine()
+    public var avPlayer: AVPlayer { avPlayerEngine.player }
+    /// The active manager engine remains AVPlayer until CustomMP4Engine has
+    /// seek/rebuild, UI surface, lifecycle, PiP and fallback integration.
+    public var activePlaybackEngine: PlaybackEngine { avPlayerEngine }
     /// Shared engine-independent clock used by synchronized overlays.
-    public var playbackMediaClock: PlaybackMediaClock { avPlayerMediaClock }
+    public var playbackMediaClock: PlaybackMediaClock { activePlaybackEngine.mediaClock }
     public var onProgress: ((ProgressSnapshot) -> Void)?
     public var onDiagnostic: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }
@@ -183,7 +186,7 @@ public final class PlayerManager: ObservableObject {
             "playbackEngine=\(playbackEngineDiagnostic)",
             "customCodec=UNKNOWN(not-active), resolution=UNKNOWN(not-active), sourceFPS=UNKNOWN(not-active), VT_hardwareDecode=UNKNOWN(not-active)",
             "customDecodeFPS=UNKNOWN(not-active), actualDisplayFPS=UNKNOWN(not-measured), droppedDecodedDisplayFrames=UNKNOWN(not-active), AV_sync_offset_ms=UNKNOWN(not-active)",
-            "mediaBodyDiskWrites=0(intentional RAM-only policy; verify via device instrumentation)",
+            "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, actualRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
             "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
             "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",

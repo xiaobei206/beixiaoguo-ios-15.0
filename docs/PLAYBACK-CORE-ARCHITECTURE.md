@@ -327,3 +327,8 @@ Gate C 的人工审批不再作为开始代码集成的前置条件；PlaybackEn
 ### AAC CI 验证状态（2026-12-06）
 
 AAC-LC ESDS/AudioSpecificConfig factory 的首次 CI（Run #231 / commit 69121da）在 SwiftPM compile 失败，原因为 CMAudioFormatDescriptionCreate 的 Swift API 参数标签不匹配；自动化测试未运行。修复提交使用 asbd/layoutSize/layout 标签，并加入共享 synchronizer AAC sample worker，其 CI 尚未完成。AAC 真机输出、长时间音画同步与中断恢复仍未验收。
+
+
+### PlaybackEngine contract（2026-12-06）
+
+当前已添加 `PlaybackEngine`、`PlaybackSeekableEngine` 与 `DisplayTickPlaybackEngine` 能力协议；`AVPlayerEngine` 包装现有 AVPlayer，`CustomMP4Engine` 组建共享 synchronizer 上的 VT 视频与 AAC 音频 pipeline。PlayerManager 通过 AVPlayerEngine 暴露当前默认引擎，但路由器 eligibility 仍为 false，因此主播放器 active engine 未切换。CustomMP4Engine 当前不实现 seek 能力；在 decoder generation/rebuild 与 audio repreroll 完成前不得路由实际 seek。UI display surface、CADisplayLink、PiP、背景/音频中断恢复和 AVPlayer 无感回退仍需完成。

@@ -1,3 +1,10 @@
+## PlaybackEngine contract and AVPlayer-safe manager adapter — 2026-12-06
+
+- Added `PlaybackEngine`, `PlaybackSeekableEngine`, and `DisplayTickPlaybackEngine` capability protocols. Added `AVPlayerEngine` and `CustomMP4Engine` facades; the custom facade constructs the progressive MP4 demuxer, shared SampleBufferPlaybackClock, VT video pipeline and optional AAC audio pipeline, and exposes the display layer plus displayTick hook.
+- PlayerManager now owns AVPlayer through AVPlayerEngine while retaining its existing public AVPlayer access and all existing playback business logic. `activePlaybackEngine` deliberately remains AVPlayer; `PlaybackEngineRouter` still receives `customEngineEligible: false`.
+- Corrected disk diagnostics: policy says no intentional media-body write via RAM Range, but actual observed writes are UNKNOWN until device file-system instrumentation.
+- This engine facade commit still needs its own SwiftPM/iOS15/Simulator/Archive validation. CustomMP4Engine does not yet conform to PlaybackSeekableEngine; seek rebuild, UI display-layer attachment, display-link callback wiring, PiP and lifecycle recovery remain outstanding and are not advertised as supported capabilities.
+
 ## Shared-clock AAC playback worker — 2026-12-06
 
 - VideoToolboxMP4PlaybackPipeline now accepts an optional caller-owned SampleBufferPlaybackClock; its display layer registers with that clock's synchronizer.
