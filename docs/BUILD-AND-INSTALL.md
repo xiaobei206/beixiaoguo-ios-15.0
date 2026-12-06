@@ -1,8 +1,8 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.11
+## 当前版本：v1.0.48
 
-本版本继续修正 UI：关于页给专属对象的主寄语使用中文，副句缩小为不经意的小字，并换用独立心形装饰；收藏和历史改为可横向滑动的三张海报栏；水晶苹果 AppIcon 使用独立新资源名，明确刷新 Bundle 图标标识。未改动 SDK 或播放业务逻辑。
+本版本扩展自研 progressive MP4 音频支持：解析 HE-AAC v1（AOT 5）、HE-AAC v2（AOT 29）和隐式 SBR/PS 同步扩展，并通过 CoreAudio FormatList 协商输出 ASBD；保留完整 esds ES_Descriptor magicCookie 与 MP4 sample-table PTS/duration。v1.0.47 的首帧就绪竞态、续播 seek、AAC 起播预灌和零速 watchdog 修复继续保留。
 
 ## 固定目标
 
@@ -11,7 +11,7 @@
 - 显示名称：`贝小果`
 - UI 状态管理：Combine（`ObservableObject`、`@StateObject`），不使用 iOS 17 才提供的 Observation SwiftUI 环境注入。
 - 底部导航：iOS 13+ 的 `TabView` + `tabItem`。
-- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.0.0**。
+- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.0.7**。
 
 ## 本地构建（macOS + Xcode）
 
@@ -45,7 +45,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.11.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.48.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 

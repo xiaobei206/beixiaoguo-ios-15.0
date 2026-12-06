@@ -158,6 +158,129 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         XCTAssertEqual(cookieStatus, noErr, "AudioConverter must accept the complete ES_Descriptor magic cookie")
     }
 
+    func testParsesHEAACv1AndUsesCoreAudioResolvedFormat() throws {
+        let esdsData = esds(audioSpecificConfig: [0x2B, 0x92, 0x08, 0x00])
+        let factory = try MP4AACSampleBufferFactory(sampleDescription: description([0x2B, 0x92, 0x08, 0x00]))
+
+        XCTAssertEqual(factory.audioSpecificConfig.audioObjectType, 5)
+        XCTAssertEqual(factory.audioSpecificConfig.coreAudioObjectType, 2)
+        XCTAssertTrue(factory.audioSpecificConfig.isSBRPresent)
+        XCTAssertFalse(factory.audioSpecificConfig.isPSPresent)
+        XCTAssertEqual(factory.audioSpecificConfig.coreSampleRate, 22_050)
+        XCTAssertEqual(factory.audioSpecificConfig.sampleRate, 44_100)
+        XCTAssertEqual(factory.audioSpecificConfig.coreChannelCount, 2)
+        XCTAssertEqual(factory.audioSpecificConfig.channelCount, 2)
+        XCTAssertEqual(factory.audioSpecificConfig.framesPerPacket, 2_048)
+
+        let asbd = try XCTUnwrap(
+            CMAudioFormatDescriptionGetStreamBasicDescription(factory.formatDescription)?.pointee
+        )
+        XCTAssertEqual(asbd.mFormatID, kAudioFormatMPEG4AAC_HE)
+        XCTAssertEqual(asbd.mSampleRate, 44_100)
+        XCTAssertEqual(asbd.mChannelsPerFrame, 2)
+        XCTAssertEqual(asbd.mFramesPerPacket, 2_048)
+        var cookieSize = 0
+        let cookiePointer = try XCTUnwrap(
+            CMAudioFormatDescriptionGetMagicCookie(
+                factory.formatDescription,
+                sizeOut: &cookieSize
+            )
+        )
+        let cookie = Data(bytes: cookiePointer, count: cookieSize)
+        XCTAssertEqual(
+            cookie,
+            Data(esdsData.dropFirst(4)),
+            "HE-AAC must retain the complete ES_Descriptor as its CoreMedia magic cookie"
+        )
+    }
+
+    func testParsesHEAACv2AOT29AndResolvesPSExpandedStereo() throws {
+        // Real device report: AOT 29, 22.05 kHz mono core, SBR to 44.1 kHz,
+        // Parametric Stereo expands the decoded output to stereo.
+        let asc: [UInt8] = [0xEB, 0x8A, 0x08, 0x00]
+        let factory = try MP4AACSampleBufferFactory(sampleDescription: description(asc))
+
+        XCTAssertEqual(factory.audioSpecificConfig.audioObjectType, 29)
+        XCTAssertEqual(factory.audioSpecificConfig.coreAudioObjectType, 2)
+        XCTAssertTrue(factory.audioSpecificConfig.isSBRPresent)
+        XCTAssertTrue(factory.audioSpecificConfig.isPSPresent)
+        XCTAssertEqual(factory.audioSpecificConfig.coreSampleRate, 22_050)
+        XCTAssertEqual(factory.audioSpecificConfig.sampleRate, 44_100)
+        XCTAssertEqual(factory.audioSpecificConfig.coreChannelCount, 1)
+        XCTAssertEqual(factory.audioSpecificConfig.channelCount, 2)
+        XCTAssertEqual(factory.audioSpecificConfig.coreFramesPerPacket, 1_024)
+        XCTAssertEqual(factory.audioSpecificConfig.framesPerPacket, 2_048)
+
+        let asbd = try XCTUnwrap(
+            CMAudioFormatDescriptionGetStreamBasicDescription(factory.formatDescription)?.pointee
+        )
+        XCTAssertEqual(asbd.mFormatID, kAudioFormatMPEG4AAC_HE_V2)
+        XCTAssertEqual(asbd.mSampleRate, 44_100)
+        XCTAssertEqual(asbd.mChannelsPerFrame, 2)
+        XCTAssertEqual(asbd.mFramesPerPacket, 2_048)
+
+        var pcmDescription = AudioStreamBasicDescription(
+            mSampleRate: 44_100,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        var inputDescription = asbd
+        var converter: AudioConverterRef?
+        let converterStatus = AudioConverterNew(&inputDescription, &pcmDescription, &converter)
+        guard converterStatus == noErr, let converter else {
+            XCTFail("AudioConverterNew HE-AAC v2 to PCM failed with OSStatus \\(converterStatus)")
+            return
+        }
+        defer { AudioConverterDispose(converter) }
+
+        var cookieSize = 0
+        let cookiePointer = try XCTUnwrap(
+            CMAudioFormatDescriptionGetMagicCookie(
+                factory.formatDescription,
+                sizeOut: &cookieSize
+            )
+        )
+        let cookie = Data(bytes: cookiePointer, count: cookieSize)
+        let cookieStatus = cookie.withUnsafeBytes { bytes -> OSStatus in
+            guard let baseAddress = bytes.baseAddress else { return kAudio_ParamError }
+            return AudioConverterSetProperty(
+                converter,
+                kAudioConverterDecompressionMagicCookie,
+                UInt32(cookie.count),
+                baseAddress
+            )
+        }
+        XCTAssertEqual(cookieStatus, noErr, "AudioConverter must accept the HE-AAC v2 ES_Descriptor cookie")
+    }
+
+    func testParsesImplicitHEAACv2SyncExtensionsAfterGASpecificConfig() throws {
+        // AOT 2 + GASpecificConfig + 0x2B7/SBR + 0x548/PS.
+        let asc: [UInt8] = [0x13, 0x88, 0x56, 0xE5, 0xA5, 0x48, 0x80]
+        let factory = try MP4AACSampleBufferFactory(sampleDescription: description(asc))
+
+        XCTAssertEqual(factory.audioSpecificConfig.audioObjectType, 2)
+        XCTAssertTrue(factory.audioSpecificConfig.isSBRPresent)
+        XCTAssertTrue(factory.audioSpecificConfig.isPSPresent)
+        XCTAssertEqual(factory.audioSpecificConfig.coreSampleRate, 22_050)
+        XCTAssertEqual(factory.audioSpecificConfig.sampleRate, 44_100)
+        XCTAssertEqual(factory.audioSpecificConfig.channelCount, 2)
+        XCTAssertEqual(factory.audioSpecificConfig.framesPerPacket, 2_048)
+
+        let asbd = try XCTUnwrap(
+            CMAudioFormatDescriptionGetStreamBasicDescription(factory.formatDescription)?.pointee
+        )
+        XCTAssertEqual(asbd.mFormatID, kAudioFormatMPEG4AAC_HE_V2)
+        XCTAssertEqual(asbd.mSampleRate, 44_100)
+        XCTAssertEqual(asbd.mChannelsPerFrame, 2)
+        XCTAssertEqual(asbd.mFramesPerPacket, 2_048)
+    }
+
     func testAcceptsBoundedZeroPaddingAtEndOfAudioSpecificConfig() throws {
         let factory = try MP4AACSampleBufferFactory(
             sampleDescription: description([0x12, 0x10, 0x00])
@@ -203,7 +326,7 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         ))
     }
 
-    func testRejectsHEAACObjectTypeAndUnsupportedPCEChannelLayout() {
+    func testRejectsTruncatedHEAACAndUnsupportedPCEChannelLayout() {
         XCTAssertThrowsError(try MP4AACSampleBufferFactory(
             sampleDescription: description([0x2B, 0x92, 0x08])
         ))
