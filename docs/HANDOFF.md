@@ -187,3 +187,9 @@
 - Audio pitch diagnostics now report the active shared SampleBuffer audio renderer algorithm instead of the inactive AVPlayer item's setting. AVPlayer-only buffer and auto-wait values are labeled as fallback-engine values.
 - App transition readiness and sleep timer now use the active engine state/control interface rather than querying or pausing a background AVPlayer while the custom engine is active.
 - The SampleBuffer display layer reports ready only from its own `isReadyForDisplay` observation, not merely because a frame was queued.
+
+## Static gate formatting correction — 2026-12-06
+
+- Run #242 (`6c5a000`) stopped at the static assertion requiring `CustomMP4Engine.open(source: loader)` on one line. The implementation now passes the selected AAC pitch algorithm as a second argument and formats the same call across multiple lines.
+- Updated the gate to independently require the `CustomMP4Engine.open(` call and the `source: loader,` argument, preserving the RAM-backed source contract without assuming source formatting.
+- Run #243 for the subsequent diagnostics/transition changes is being tracked separately; no integrated code build is claimed until the new gate and compile steps succeed.

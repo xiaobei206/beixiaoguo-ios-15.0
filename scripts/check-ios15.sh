@@ -552,7 +552,8 @@ grep -Fq 'customEngineEligible: customMP4Engine != nil' BeixiaoguoCore/Sources/B
   echo "PlayerManager must route only after a live CustomMP4Engine instance is registered."
   exit 1
 }
-grep -Fq 'CustomMP4Engine.open(source: loader)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+grep -Fq 'CustomMP4Engine.open(' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'source: loader,' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
   echo "PlayerManager must construct the custom engine from the current RAM-backed StreamLoader."
   exit 1
 }
