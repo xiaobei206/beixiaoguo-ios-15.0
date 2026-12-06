@@ -2992,6 +2992,10 @@ private final class DanmakuDrawingView: UIView {
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: DanmakuDisplayLinkProxy?
     private var lastMediaTime: Double?
+    private var anchorMediaTime: Double?
+    private var anchorHostTime: CFTimeInterval = 0
+    private var anchorRate: Double = 0
+    private let maximumClockDrift: Double = 0.080
 
     private var enabled = true
     private var sourceGeneration = -1
@@ -3034,6 +3038,7 @@ private final class DanmakuDrawingView: UIView {
             stopDisplayLink()
             sourceClock = clock
             lastMediaTime = nil
+            resetClockAnchor(to: currentMediaSeconds, hostTime: CACurrentMediaTime(), rate: Double(clock.rate))
             startDisplayLink()
         }
 
@@ -3081,6 +3086,9 @@ private final class DanmakuDrawingView: UIView {
         stopDisplayLink()
         sourceClock = nil
         lastMediaTime = nil
+        anchorMediaTime = nil
+        anchorHostTime = 0
+        anchorRate = 0
         removeActiveLayers()
     }
 
@@ -3116,14 +3124,30 @@ private final class DanmakuDrawingView: UIView {
     }
 
     @objc fileprivate func displayLinkDidFire(_ link: CADisplayLink) {
-        guard enabled, sourceClock != nil else { return }
-        let mediaTime = currentMediaSeconds
+        guard enabled, let sourceClock else { return }
+        let now = CACurrentMediaTime()
+        let observedTime = currentMediaSeconds
+        let observedRate = Double(sourceClock.rate)
+        let predictedTime = anchorMediaTime.map { $0 + max(0, now - anchorHostTime) * anchorRate }
+        let rateChanged = abs(observedRate - anchorRate) > 0.001
+        let clockJumped = predictedTime.map { abs(observedTime - $0) > maximumClockDrift } ?? true
+        if rateChanged || clockJumped || anchorMediaTime == nil {
+            resetClockAnchor(to: observedTime, hostTime: now, rate: observedRate)
+        }
+        let mediaTime = (anchorMediaTime ?? observedTime) + max(0, now - anchorHostTime) * anchorRate
         if let previous = lastMediaTime, mediaTime < previous - 0.05 {
             rebuildSchedule(at: mediaTime)
         } else {
             advance(to: mediaTime)
         }
         lastMediaTime = mediaTime
+    }
+
+    private func resetClockAnchor(to mediaTime: Double, hostTime: CFTimeInterval, rate: Double) {
+        guard mediaTime.isFinite, mediaTime >= 0, rate.isFinite else { return }
+        anchorMediaTime = mediaTime
+        anchorHostTime = hostTime
+        anchorRate = rate
     }
 
     private func removeActiveLayers() {
@@ -3205,6 +3229,10 @@ private final class DanmakuDrawingView: UIView {
     private func advance(to mediaTime: Double) {
         guard enabled, sourceClock != nil, bounds.width > 1,
               mediaTime.isFinite, mediaTime >= 0 else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
 
         let expired = activeLayers.compactMap { id, value in
             value.flight.enteredAt + value.flight.duration <= mediaTime ? id : nil
