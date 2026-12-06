@@ -1,3 +1,10 @@
+## M3 RAM byte-source integration — 2026-12-06
+
+- CI Run #215 (`47589845602`, commit `348535a`) completed successfully: iOS 15 static compatibility checks, SDK v1.0.7 checksum, deterministic SwiftPM tests, real anonymous SDK smoke test, Simulator Release build, device Archive, unsigned IPA packaging/verification, and artifact upload all passed. The publish-release job was skipped by design because the commit did not carry the `publish-release` trigger.
+- Added the `MP4ByteSource` protocol to the independent PlaybackCore package and made `StreamLoader` conform. Its async exact-range read uses the existing Range pipeline and the same in-place CENC decrypt step, returns only a bounded `Data` range, and reuses the loader's existing 64 KiB RAM prefix. Cancellation tears down the matching outstanding transfer. No media-body file writing was added.
+- Added a local HTTP Range integration test that checks total byte count, an offset range beyond the prefix, prefix reuse, and that the rest of the media body is not retained by the preload cache.
+- This is the byte-source layer for the RAM ISO-BMFF parser; it does not yet parse MP4 sample tables, produce VT input, activate CustomMP4Engine, or establish zero disk writes via device filesystem instrumentation.
+
 ## SwiftPM compile repair — 2026-12-06
 
 - Run #214 (47589668734, commit 1e85bfc) passed the static iOS 15 guard and SDK v1.0.7 resolution, then failed deterministic package compilation. The compiler reported that AVSampleBufferRenderSynchronizer.timebase is a non-optional CMTimebase in the macOS SwiftPM target; RenderSynchronizerMediaClock incorrectly optional-bound it. The adapter now reads the non-optional timebase directly. No unit-test or build pass is claimed for Run #214.

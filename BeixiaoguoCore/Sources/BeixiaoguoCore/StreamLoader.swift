@@ -49,7 +49,7 @@ enum StreamRangeRequestTransition: Equatable {
 /// Its state belongs to its queue, where AVFoundation and URLSession call
 /// it. Call `invalidate` when done with it: URLSession holds its delegate
 /// until then.
-public final class StreamLoader: NSObject, @unchecked Sendable {
+public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
     static let scheme = "beixiaoguo-stream"
 
     /// The URL the asset plays.
@@ -163,6 +163,53 @@ public final class StreamLoader: NSObject, @unchecked Sendable {
         let asset = AVURLAsset(url: url)
         asset.resourceLoader.setDelegate(self, queue: queue)
         return asset
+    }
+
+    /// Returns the byte length of the source after its first range has been inspected.
+    /// The file metadata and any CENC sample layout remain in memory.
+    public func byteCount() async throws -> Int64 {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int64, Error>) in
+            size { result in continuation.resume(with: result) }
+        }
+    }
+
+    /// Reads an exact file range after StreamLoader has applied its existing
+    /// CENC decryption. The returned bytes are held only in RAM; this API does
+    /// not materialize or cache the media body on disk.
+    public func read(offset: Int64, length: Int) async throws -> Data {
+        guard offset >= 0, length >= 0,
+              let count = Int64(exactly: length),
+              offset <= Int64.max - count else {
+            throw MP4ByteSourceError.invalidRange
+        }
+        guard length > 0 else { return Data() }
+
+        let sink = MemoryRangeReadSink(expectedLength: length)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                sink.install(continuation)
+                queue.async { [self] in
+                    guard !sink.isCancelled else { return }
+                    withFile { [self] result in
+                        guard !sink.isCancelled else { return }
+                        switch result {
+                        case .failure(let error):
+                            sink.finish(error)
+                        case .success(let totalSize):
+                            let end = offset + count
+                            guard offset <= totalSize, end <= totalSize else {
+                                sink.finish(MP4ByteSourceError.rangeOutOfBounds)
+                                return
+                            }
+                            read(sink, from: offset, to: end)
+                        }
+                    }
+                }
+            }
+        } onCancel: { [weak self] in
+            sink.cancel()
+            self?.queue.async { [weak self] in self?.cancel(sink) }
+        }
     }
 
     /// Enables one-second telemetry for the active playback loader. It does not alter playback.
@@ -631,6 +678,79 @@ protocol RangeSink: AnyObject, Sendable {
     func respond(_ data: Data) -> Bool
     func whenReady(_ ready: @escaping @Sendable () -> Void)
     func finish(_ error: Error?)
+}
+
+/// A bounded in-memory RangeSink used by the playback-core byte-source API.
+private final class MemoryRangeReadSink: RangeSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private let expectedLength: Int
+    private var received = Data()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var result: Result<Data, Error>?
+
+    init(expectedLength: Int) {
+        self.expectedLength = expectedLength
+        received.reserveCapacity(expectedLength)
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return result != nil
+    }
+
+    func install(_ continuation: CheckedContinuation<Data, Error>) {
+        lock.lock()
+        if let result {
+            lock.unlock()
+            continuation.resume(with: result)
+        } else {
+            self.continuation = continuation
+            lock.unlock()
+        }
+    }
+
+    func respond(_ data: Data) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard result == nil else { return false }
+        guard received.count <= expectedLength - data.count else { return false }
+        received.append(data)
+        return true
+    }
+
+    func whenReady(_ ready: @escaping @Sendable () -> Void) {
+        ready()
+    }
+
+    func finish(_ error: Error?) {
+        lock.lock()
+        guard result == nil else {
+            lock.unlock()
+            return
+        }
+
+        let completion: Result<Data, Error>
+        if let error {
+            completion = .failure(error)
+        } else if received.count == expectedLength {
+            completion = .success(received)
+        } else {
+            completion = .failure(
+                MP4ByteSourceError.incompleteRead(expected: expectedLength, actual: received.count)
+            )
+        }
+        result = completion
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+
+        continuation?.resume(with: completion)
+    }
+
+    func cancel() {
+        finish(CancellationError())
+    }
 }
 
 /// LoadingSink passes a range to the loading request that wants it.

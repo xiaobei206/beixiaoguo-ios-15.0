@@ -404,6 +404,39 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         }
     }
 
+    func testMP4ByteSourceReadsExactRandomRangesFromRAMBackedLoader() async throws {
+        let total = 2_600_000
+        let payload = Data((0..<total).map { UInt8($0 & 0xff) })
+        let server = LocalRangeServer(payload: payload)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        let loader = StreamLoader(
+            sources: [url],
+            key: nil,
+            configuration: configuration,
+            useSharedFetchPool: false
+        )
+        defer { loader.invalidate() }
+
+        XCTAssertEqual(try await loader.byteCount(), Int64(total))
+
+        let offset = 180 * 1024
+        let length = 48 * 1024
+        let actual = try await loader.read(offset: Int64(offset), length: length)
+        XCTAssertEqual(actual, payload.subdata(in: offset..<(offset + length)))
+
+        // The file head is retained as the existing small RAM prefix. Reading
+        // later ranges must not turn the whole media body into a retained copy.
+        let prefixOffset = 1_024
+        let prefixLength = 4_096
+        let prefix = try await loader.read(offset: Int64(prefixOffset), length: prefixLength)
+        XCTAssertEqual(prefix, payload.subdata(in: prefixOffset..<(prefixOffset + prefixLength)))
+        XCTAssertEqual(await loader.preloaded(), 64 * 1024)
+        XCTAssertGreaterThanOrEqual(server.totalRequests, 2)
+    }
+
     func testChunkedRangePreloadGrowsProgressAndReleasesCleanly() async throws {
         let total = 2_600_000 // ~2.5 MiB -> 64 KiB head + 3 chunks
         let data = Data((0..<total).map { UInt8($0 & 0xff) })

@@ -31,7 +31,7 @@
 
 - **M0**：独立验证 App/测试素材；AVAssetReader 压缩样本读取；VideoToolbox 硬解与真实硬件状态；DTS/PTS 与 B 帧重排；显示帧调度；AVSampleBuffer 音频/统一时钟；Sample Buffer PiP。
 - **M1–M2**：完善 H.264/HEVC 样本、回调代次、资源有界、iOS 15/16/17 renderer availability、错误恢复和确定性测试。
-- **M3–M4**：先对当前 StreamLoader 自定义 AVURLAsset resource loader 验证 RAM-only/CENC/Range/Seek；只有 Reader 无法满足时才实现所需最小 ISO-BMFF parser；实现 IDR/合法恢复点回溯、纯内存缓存、倍速和中断恢复。
+- **M3–M4**：已新增 MP4ByteSource 精确范围协议并由 StreamLoader 提供 RAM Range/CENC 解密数据；本地 Range 集成测试覆盖非零偏移读取、64 KiB 前缀复用和有限缓存。下一步实现所需最小 ISO-BMFF sample-table index（stts/ctts/stss/stsz/stsc/stco/co64/elst）与 seek/IDR 回溯，再验证 AVAssetReader/自有 parser 方案。
 - **M5–M6**：PlaybackEngine/AVPlayerEngine/CustomMP4Engine 接入；弹幕统一由 MediaClock 驱动；HLS/AirPlay/异常回退；播放实验室持久化引擎策略和实时诊断；保留所有现有 UI/业务能力。
 - **M7**：测试、iOS 15 静态门禁、模拟器构建、设备 Archive、无签名 IPA、Release Notes、正式 GitHub Release。每项结果分别记录，不混为一谈。
 
