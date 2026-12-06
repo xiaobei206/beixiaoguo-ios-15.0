@@ -805,9 +805,39 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func applyPlaybackLab(_ config: PlaybackLabConfig) {
-        labConfig = config.normalized()
+        let previousPolicy = labConfig.enginePolicy
+        let nextConfig = config.normalized()
+        labConfig = nextConfig
         effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
         refreshPrewarmSettings()
+
+        guard previousPolicy != nextConfig.enginePolicy,
+              currentEpisode != nil,
+              !isLoading else { return }
+
+        if nextConfig.enginePolicy == .avPlayerOnly, customMP4Engine != nil {
+            Task { @MainActor [weak self] in
+                await self?.fallbackToAVPlayer(
+                    reason: "Playback Lab switched to AVPlayer-only policy",
+                    routeReason: .userSelectedAVPlayer
+                )
+            }
+        } else if nextConfig.enginePolicy == .automatic,
+                  currentStreamIsHLS == false,
+                  customMP4Engine == nil {
+            let targetPosition = position
+            let shouldResume = playbackIsActivelyPlaying
+            let targetIndex = currentIndex
+            Task { @MainActor [weak self] in
+                guard let self, !self.isLoading else { return }
+                await self.loadEpisode(
+                    at: targetIndex,
+                    resumeAt: targetPosition,
+                    saveCurrentProgress: false,
+                    shouldAutoplay: shouldResume
+                )
+            }
+        }
     }
 
     public func refreshPrewarmSettings() {
@@ -912,7 +942,12 @@ public final class PlayerManager: ObservableObject {
         prewarmedBytes = 0
     }
 
-    private func loadEpisode(at index: Int, resumeAt: Double, saveCurrentProgress: Bool = true) async {
+    private func loadEpisode(
+        at index: Int,
+        resumeAt: Double,
+        saveCurrentProgress: Bool = true,
+        shouldAutoplay: Bool = true
+    ) async {
         guard episodeList.indices.contains(index), let series = currentSeries else { return }
         guard let client else {
             errorMessage = "SDK 未初始化，无法获取播放地址"
@@ -1116,10 +1151,15 @@ public final class PlayerManager: ObservableObject {
                 using: newLoader,
                 isProtected: result.playback.protected || stream.protected,
                 resumeAt: resumeAt,
-                generation: requestGeneration
+                generation: requestGeneration,
+                shouldAutoplay: shouldAutoplay
             )
             guard requestGeneration == generation else { return }
-            if !customEngineActivated {
+            if !shouldAutoplay {
+                customMP4Engine?.pause()
+                avPlayer.pause()
+                isPlaying = false
+            } else if !customEngineActivated {
                 resumeAtSelectedSpeed(path: "resume_new_item")
             }
             onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
@@ -1160,7 +1200,8 @@ public final class PlayerManager: ObservableObject {
         using loader: StreamLoader?,
         isProtected: Bool,
         resumeAt: Double,
-        generation requestGeneration: Int
+        generation requestGeneration: Int,
+        shouldAutoplay: Bool = true
     ) async -> Bool {
         guard currentStreamIsHLS == false else { return false }
         guard labConfig.enginePolicy == .automatic else {
@@ -1181,7 +1222,16 @@ public final class PlayerManager: ObservableObject {
 
         let engine: CustomMP4Engine
         do {
-            engine = try await CustomMP4Engine.open(source: loader)
+            let audioPitchAlgorithm: AVAudioTimePitchAlgorithm
+            switch audioPitchExperimentMode {
+            case .systemDefault: audioPitchAlgorithm = audioPitchBaselineAlgorithm
+            case .spectral: audioPitchAlgorithm = .spectral
+            case .varispeed: audioPitchAlgorithm = .varispeed
+            }
+            engine = try await CustomMP4Engine.open(
+                source: loader,
+                audioPitchAlgorithm: audioPitchAlgorithm
+            )
         } catch {
             customEngineFallbackReason = .customEngineInitializationFailed
             customEngineFallbackDetail = error.localizedDescription
@@ -1208,7 +1258,7 @@ public final class PlayerManager: ObservableObject {
         }
 
         do {
-            try engine.start(rate: speed, initiallyPaused: resumeAt > 0)
+            try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !shouldAutoplay)
             if resumeAt > 0 {
                 let seeked = await engine.seek(
                     to: CMTime(seconds: resumeAt, preferredTimescale: 600)
@@ -1216,7 +1266,7 @@ public final class PlayerManager: ObservableObject {
                 guard seeked else {
                     throw AppError("自研引擎无法重建到保存的播放位置")
                 }
-                try engine.resume()
+                if shouldAutoplay { try engine.resume() }
             }
             guard requestGeneration == generation, customMP4Engine === engine else {
                 engine.stop()

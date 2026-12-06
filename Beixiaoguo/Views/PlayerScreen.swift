@@ -2854,7 +2854,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: PlayerLayerView, coordinator: ()) {
         uiView.stopDisplayLink()
-        uiView.attachedSampleBufferLayer?.removeFromSuperlayer()
+        uiView.configureSampleBufferLayer(nil, onDisplayTick: { false }, onDisplayFailure: { _ in })
     }
 }
 

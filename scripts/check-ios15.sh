@@ -198,7 +198,7 @@ s = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 start = s.index("if isLandscape {", s.index("private func topBar("))
 end = s.index("} else {", start)
 row = s[start:end]
-names = ["orientationLockButton()", "rotateButton(isLandscape: true)", "playbackRateButton()", "AirPlayRouteButton()", "moreOptionsButton()"]
+names = ["orientationLockButton()", "rotateButton(isLandscape: true)", "playbackRateButton()", "AirPlayRouteButton", "moreOptionsButton()"]
 positions = [row.index(name) for name in names]
 assert positions == sorted(positions), "Landscape toolbar order must be lock, rotate, speed, AirPlay, More"
 PY

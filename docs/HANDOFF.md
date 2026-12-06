@@ -165,3 +165,12 @@
 - Playback controls, seek and progress use the active engine clock. PiP, AirPlay route presentation and AVPlayerItemVideoOutput swipe-frame capture switch to AVPlayer first. The existing AVPlayer-backed feature paths remain available.
 - Diagnostics report the live codec, decoded/enqueued FPS windows, VideoToolbox runtime hardware state where the OS exposes it, decode queue, pending compressed samples, dropped decoded frames and AAC submission count. A/V offset and actual media-body disk writes remain UNKNOWN because this build has no independent device measurement.
 - Run #236 for `a5e56c6` completed successfully; its deterministic tests, SDK smoke test, simulator Release build, device archive and IPA packaging steps are checked separately below. Run #238 stopped at the old static assertion requiring `customEngineEligible: false`; this commit replaces that obsolete assertion with checks for live engine registration, the RAM-backed source, UI layer, display callback and safe fallback. The next run must validate the integrated commit before any Release.
+
+## A/B controls, lifecycle and compatibility follow-up — 2026-12-06
+
+- Run #240 (`b57cdae`) reached the iOS 15 static gate and failed because the toolbar-order assertion expected the literal `AirPlayRouteButton()`; the route picker now accepts a pre-presentation fallback closure. Updated the assertion to validate the stable button symbol without reverting the safe route transition.
+- The SampleBuffer player surface teardown now removes the display layer through the owning view's configuration method, avoiding access to its private layer reference.
+- Playback Lab engine-policy changes now take effect for the current progressive MP4: AVPlayer-only switches the active custom engine back to AVPlayer, and Automatic re-resolves/rebuilds the current episode while preserving its position and paused/playing state.
+- The AAC shared-clock engine receives the selected audio pitch algorithm. Custom startup honours paused playback when switching policies.
+- App resignation triggers the existing AVPlayer compatibility fallback so background/interruption audio does not remain dependent on the custom foreground renderer.
+- These are source changes awaiting Run #241 verification; no integrated engine playback or device validation is claimed yet.
