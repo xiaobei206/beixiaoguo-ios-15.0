@@ -322,3 +322,8 @@ Gate C 的人工审批不再作为开始代码集成的前置条件；PlaybackEn
 - AVPictureInPictureSampleBufferPlaybackDelegate： https://developer.apple.com/documentation/avkit/avpictureinpicturesamplebufferplaybackdelegate
 - AVSampleBufferVideoRenderer / AVVideoPerformanceMetrics： https://developer.apple.com/documentation/avfoundation/avsamplebuffervideorenderer
 - WWDC21 What's new in AVKit： https://developer.apple.com/videos/play/wwdc2021/10290/
+
+
+### AAC CI 验证状态（2026-12-06）
+
+AAC-LC ESDS/AudioSpecificConfig factory 的首次 CI（Run #231 / commit 69121da）在 SwiftPM compile 失败，原因为 CMAudioFormatDescriptionCreate 的 Swift API 参数标签不匹配；自动化测试未运行。修复提交使用 asbd/layoutSize/layout 标签，并加入共享 synchronizer AAC sample worker，其 CI 尚未完成。AAC 真机输出、长时间音画同步与中断恢复仍未验收。

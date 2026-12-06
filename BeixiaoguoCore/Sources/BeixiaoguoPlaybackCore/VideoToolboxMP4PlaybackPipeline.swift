@@ -580,12 +580,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
     private func waitForDecodeWindow(at ordinal: Int) async -> Bool {
         while !Task.isCancelled {
-            lock.lock()
-            let isStopped = stopped
-            let mediaTime = playbackClock.mediaClock.currentTime
-            lock.unlock()
-
-            guard !isStopped else { return false }
+            let snapshot = decodeWindowSnapshot()
+            guard !snapshot.isStopped else { return false }
+            let mediaTime = snapshot.mediaTime
             if decodeWindowPlan.canSubmit(
                 nextDecodeOrderIndex: ordinal,
                 mediaTime: mediaTime,
@@ -601,6 +598,12 @@ public final class VideoToolboxMP4PlaybackPipeline {
             }
         }
         return false
+    }
+
+    private func decodeWindowSnapshot() -> (isStopped: Bool, mediaTime: CMTime) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (stopped, playbackClock.mediaClock.currentTime)
     }
 
     private func registerPendingSample(_ sample: MP4IndexedSample, ordinal: Int) -> Bool {

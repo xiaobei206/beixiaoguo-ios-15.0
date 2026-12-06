@@ -1,3 +1,16 @@
+## Shared-clock AAC playback worker — 2026-12-06
+
+- VideoToolboxMP4PlaybackPipeline now accepts an optional caller-owned SampleBufferPlaybackClock; its display layer registers with that clock's synchronizer.
+- Added MP4AACAudioPlaybackPipeline draft: reads one AAC sample range at a time, builds its timed compressed CMSampleBuffer, waits for the shared clock to start, queues samples only within a default 250 ms media-time lead window, and retains/retries the same sample on audio-renderer backpressure. Inject the exact same SampleBufferPlaybackClock instance into audio and video pipelines.
+- Corrected the AAC CMAudioFormatDescriptionCreate call using the actual Swift-imported CoreMedia labels (asbd/layoutSize/layout) after Run #231's compile failure. The shared-clock worker and tests are included with that fix but remain unverified until their own Actions run completes.
+- Remaining audio validation: real AAC MP4 fixtures, 44.1/48 kHz, edit-list priming, renderer backpressure on device, long-duration A/V offset, interruption/background handling and spectral/timeDomain listening comparison. No measured A/V drift or device acceptance is claimed.
+
+## AAC-LC CI failure — 2026-12-06
+
+- Commit `69121dad029f67f5cb32cc43f429d395f2f77c2c` triggered Actions Run #231 (`47598982412`). iOS 15 static gate and SDK v1.0.7 dependency resolution passed. The deterministic SwiftPM step failed during compilation before tests ran; anonymous SDK smoke, Simulator, Archive, IPA and artifact steps were skipped.
+- Exact compiler diagnostics in `MP4AACSampleBufferFactory.swift`: `CMAudioFormatDescriptionCreate` Swift import does not accept `streamBasicDescription:`; it requires arguments `asbd:`, `layoutSize:`, and `layout:`. Corrected call uses `asbd: descriptionPointer, layoutSize: 0, layout: nil`. The failure remains a real historical failure and must not be rewritten as success.
+- Run #230 (`47598692675`) for commit `d5baed9` has passed SwiftPM tests and SDK smoke but Simulator Release is still in progress; Archive/IPA/artifact steps have not yet started.
+
 ## AAC-LC sample construction — 2026-12-06
 
 - Added `MP4AACSampleBufferFactory` to extract DecoderSpecificInfo from the MP4 `esds` descriptor hierarchy, parse AAC-LC AudioSpecificConfig (object type, indexed or explicit sample rate, channel configuration and 960/1024 frame length), create `CMAudioFormatDescription`, copy the compressed access unit into a `CMBlockBuffer`, and create a `CMSampleBuffer` preserving sample-table DTS/PTS/duration.

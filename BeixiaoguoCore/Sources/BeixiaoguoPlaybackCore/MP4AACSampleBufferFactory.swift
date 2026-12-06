@@ -129,7 +129,9 @@ public final class MP4AACSampleBufferFactory {
             withUnsafePointer(to: &streamDescription) { descriptionPointer in
                 CMAudioFormatDescriptionCreate(
                     allocator: kCFAllocatorDefault,
-                    streamBasicDescription: descriptionPointer,
+                    asbd: descriptionPointer,
+                    layoutSize: 0,
+                    layout: nil,
                     magicCookieSize: asc.count,
                     magicCookie: cookieBytes.baseAddress,
                     extensions: nil,
