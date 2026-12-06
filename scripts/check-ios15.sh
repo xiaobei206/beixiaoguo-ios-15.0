@@ -898,7 +898,7 @@ danmaku = screen[start:end]
 assert "private let animationContainer = CALayer()" in danmaku
 assert "animationContainer.speed = Float(max(0, rate))" in danmaku
 assert "animationContainer.timeOffset = mediaTime" in danmaku
-assert "animationContainer.beginTime = hostTime" in danmaku
+assert "animationContainer.beginTime = parentNow" in danmaku
 assert 'CABasicAnimation(keyPath: "position.x")' in danmaku
 assert "animation.beginTime = flight.enteredAt" in danmaku
 assert "animation.preferredFrameRateRange" in danmaku
