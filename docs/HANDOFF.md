@@ -1,3 +1,9 @@
+## VideoToolbox output to display-layer sample bridge — 2026-12-06
+
+- Run #222 (47592796727, commit 8325c30) had 40 passing tests and one existing skip; the only failure was a wrongly encoded two-media-edit fixture. Run #223 (47593099905, commit ed91f02) passed deterministic tests including the corrected sample-table fixture and StreamLoader range integration, and passed the SDK smoke test. Its Simulator Release build was still running at last poll.
+- Added MP4VideoSampleBufferFactory in commit f4fbd66: AVCC/HVCC parameter-set parsing, NAL length-prefix validation, and a compressed CMSampleBuffer factory preserving indexed DTS/PTS/duration. Run #224 (47593267364) was in deterministic tests at last poll; its own result is required.
+- This change makes SampleBufferVideoRenderer turn each DecodedVideoFrame image buffer into an image-backed, ready CMSampleBuffer, retaining its PTS/duration, and exposes enqueue backpressure as a Boolean. A unit test asserts PTS, duration and ready state. It still does not implement the decode loop, output reorder/display-tick pump, audio enqueue or the active app dual-engine route.
+
 ## Edit-list fixture correction — 2026-12-06
 
 - Run #222 (`47592796727`, commit `8325c30`) compiled the parser and ran all 41 tests. 40 passed, 1 existing test was skipped, and one new edit-list test failed because its fixture incorrectly encoded two media edits instead of the single 1.5-second rate=1 media edit the parser currently supports.

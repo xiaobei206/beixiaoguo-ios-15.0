@@ -4,6 +4,8 @@ import Foundation
 
 public enum SampleBufferPlaybackError: Error, Equatable {
     case invalidRate
+    case formatDescriptionCreationFailed(OSStatus)
+    case sampleBufferCreationFailed(OSStatus)
 }
 
 /// Shared audio/video media clock backed by AVSampleBufferRenderSynchronizer.
@@ -65,13 +67,55 @@ public final class SampleBufferVideoRenderer {
         return displayLayer.isReadyForMoreMediaData
     }
 
-    public func enqueue(_ sampleBuffer: CMSampleBuffer) {
-        guard isReadyForMoreMediaData else { return }
+    /// False indicates renderer backpressure. The caller decides whether to
+    /// retry or drop the decoded frame at the next display tick.
+    @discardableResult
+    public func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        guard isReadyForMoreMediaData else { return false }
         if #available(iOS 17.0, macOS 14.0, *) {
             displayLayer.sampleBufferRenderer.enqueue(sampleBuffer)
         } else {
             displayLayer.enqueue(sampleBuffer)
         }
+        return true
+    }
+
+    @discardableResult
+    public func enqueueDecodedFrame(_ frame: DecodedVideoFrame) throws -> Bool {
+        try enqueue(Self.makeDisplaySampleBuffer(from: frame))
+    }
+
+    /// Wrap a VideoToolbox output image buffer with its original PTS/duration.
+    public static func makeDisplaySampleBuffer(from frame: DecodedVideoFrame) throws -> CMSampleBuffer {
+        var formatDescription: CMVideoFormatDescription?
+        let formatStatus = CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: frame.imageBuffer,
+            formatDescriptionOut: &formatDescription
+        )
+        guard formatStatus == noErr, let formatDescription else {
+            throw SampleBufferPlaybackError.formatDescriptionCreationFailed(formatStatus)
+        }
+
+        var timing = CMSampleTimingInfo(
+            duration: frame.duration,
+            presentationTimeStamp: frame.presentationTime,
+            decodeTimeStamp: .invalid
+        )
+        var sampleBuffer: CMSampleBuffer?
+        let sampleStatus = withUnsafePointer(to: &timing) { timingPointer in
+            CMSampleBufferCreateReadyWithImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: frame.imageBuffer,
+                formatDescription: formatDescription,
+                sampleTiming: timingPointer,
+                sampleBufferOut: &sampleBuffer
+            )
+        }
+        guard sampleStatus == noErr, let sampleBuffer else {
+            throw SampleBufferPlaybackError.sampleBufferCreationFailed(sampleStatus)
+        }
+        return sampleBuffer
     }
 
     public func flush() {

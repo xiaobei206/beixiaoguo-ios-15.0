@@ -1,9 +1,39 @@
 import AVFoundation
 import CoreMedia
+import CoreVideo
+import CoreMedia
 import XCTest
 @testable import BeixiaoguoPlaybackCore
 
 final class PlaybackSchedulingTests: XCTestCase {
+    func testDecodedImageBecomesTimedDisplaySampleBuffer() throws {
+        var pixelBuffer: CVPixelBuffer?
+        let pixelStatus = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            16,
+            16,
+            kCVPixelFormatType_32BGRA,
+            nil,
+            &pixelBuffer
+        )
+        XCTAssertEqual(pixelStatus, kCVReturnSuccess)
+        let imageBuffer = try XCTUnwrap(pixelBuffer)
+        let pts = CMTime(value: 42, timescale: 30)
+        let duration = CMTime(value: 1, timescale: 30)
+        let frame = DecodedVideoFrame(
+            imageBuffer: imageBuffer,
+            presentationTime: pts,
+            duration: duration,
+            generation: 7
+        )
+
+        let sampleBuffer = try SampleBufferVideoRenderer.makeDisplaySampleBuffer(from: frame)
+        XCTAssertEqual(CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sampleBuffer), pts), 0)
+        XCTAssertEqual(CMTimeCompare(CMSampleBufferGetDuration(sampleBuffer), duration), 0)
+        XCTAssertTrue(CMSampleBufferDataIsReady(sampleBuffer))
+    }
+
+
     private func time(_ value: Int64, scale: Int32 = 1_000) -> CMTime {
         CMTime(value: value, timescale: scale)
     }
