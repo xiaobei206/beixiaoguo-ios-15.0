@@ -7,8 +7,6 @@ public enum VideoToolboxDecoderError: Error, Equatable, LocalizedError {
     case unsupportedCodec(UInt32)
     case missingVideoFormatDescription
     case sessionCreationFailed(OSStatus)
-    case hardwareStatusQueryFailed(OSStatus)
-    case hardwareDecoderNotActive
     case decodeSubmissionFailed(OSStatus)
     case missingOutputImage
     case decoderInvalidated
@@ -21,10 +19,6 @@ public enum VideoToolboxDecoderError: Error, Equatable, LocalizedError {
             return "The compressed sample is missing a video format description."
         case let .sessionCreationFailed(status):
             return "VTDecompressionSessionCreate failed with OSStatus \(status)."
-        case let .hardwareStatusQueryFailed(status):
-            return "Could not query the real VideoToolbox hardware-decoder state (\(status))."
-        case .hardwareDecoderNotActive:
-            return "VideoToolbox did not confirm hardware-accelerated video decoding."
         case let .decodeSubmissionFailed(status):
             return "VTDecompressionSessionDecodeFrame failed with OSStatus \(status)."
         case .missingOutputImage:
@@ -89,8 +83,9 @@ private func beixiaoguoVideoToolboxOutputCallback(
 /// Input samples are submitted in decode/DTS order exactly as supplied by the
 /// demuxer. This class never drops compressed access units. Asynchronous
 /// outputs are reported with their PTS so the caller can reorder B-frames.
-/// The decoder requests hardware acceleration and records the actual property
-/// returned by VideoToolbox; session creation alone is not treated as proof.
+/// Hardware acceleration is requested opportunistically where the SDK exposes
+/// the enable key. On iOS 15–16, the session uses the system default (nil
+/// specification) and reports codec capability without claiming runtime proof.
 public final class VideoToolboxDecoder {
     public typealias OutputHandler = (Result<DecodedVideoFrame, VideoToolboxDecoderError>) -> Void
 
@@ -101,8 +96,24 @@ public final class VideoToolboxDecoder {
     private var generation: UInt64 = 1
     private var invalidated = false
 
-    public private(set) var isHardwareAccelerated: Bool
+    /// nil means VideoToolbox does not expose a runtime hardware-status query
+    /// on this OS version; it must not be interpreted as software decoding.
+    public private(set) var isHardwareAccelerated: Bool?
     public private(set) var hardwareStatusKnown: Bool
+    public private(set) var hardwareCodecSupported: Bool
+
+    /// Codec capability is not proof that a particular session is executing in hardware.
+    public var hardwareDiagnosticDescription: String {
+        if hardwareStatusKnown {
+            return isHardwareAccelerated == true
+                ? "运行时已确认硬件解码"
+                : "运行时未确认硬件解码"
+        }
+        if #available(iOS 17.0, *) {
+            return "硬解运行时状态未知（codec 支持：\(hardwareCodecSupported ? "true" : "false")）"
+        }
+        return "系统默认硬解（codec 支持：\(hardwareCodecSupported ? "true" : "false")）"
+    }
 
     public init(
         formatDescription: CMFormatDescription,
@@ -110,22 +121,32 @@ public final class VideoToolboxDecoder {
         outputHandler: @escaping OutputHandler
     ) throws {
         self.outputHandler = outputHandler
-        self.isHardwareAccelerated = false
+        self.isHardwareAccelerated = nil
         self.hardwareStatusKnown = false
+        self.hardwareCodecSupported = false
         callbackContext.decoder = self
+
+        // Kept for source compatibility with the initial prototype. Hardware
+        // is now requested opportunistically, never made a session prerequisite.
+        _ = requireHardware
 
         let codec = CMFormatDescriptionGetMediaSubType(formatDescription)
         guard codec == kCMVideoCodecType_H264 || codec == kCMVideoCodecType_HEVC else {
             throw VideoToolboxDecoderError.unsupportedCodec(codec)
         }
 
-        let decoderSpecification: CFDictionary? = requireHardware
-            ? [
-                kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder as String: true
-              ] as CFDictionary
-            : [
+        hardwareCodecSupported = VTIsHardwareDecodeSupported(codec)
+
+        let decoderSpecification: CFDictionary?
+        if #available(iOS 17.0, *) {
+            decoderSpecification = [
                 kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder as String: true
-              ] as CFDictionary
+            ] as CFDictionary
+        } else {
+            // The Enable/Require specification keys are newer SDK APIs.
+            // On iOS 15–16, nil asks VideoToolbox to use its system default.
+            decoderSpecification = nil
+        }
 
         let pixelBufferAttributes: CFDictionary = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -149,25 +170,20 @@ public final class VideoToolboxDecoder {
             throw VideoToolboxDecoderError.sessionCreationFailed(createStatus)
         }
 
-        var hardwareValue: CFTypeRef?
-        let propertyStatus = VTSessionCopyProperty(
-            createdSession,
-            key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-            allocator: kCFAllocatorDefault,
-            valueOut: &hardwareValue
-        )
-        guard propertyStatus == noErr else {
-            VTDecompressionSessionInvalidate(createdSession)
-            throw VideoToolboxDecoderError.hardwareStatusQueryFailed(propertyStatus)
-        }
-
-        let hardware = (hardwareValue as? NSNumber)?.boolValue ?? false
-        self.isHardwareAccelerated = hardware
-        self.hardwareStatusKnown = true
-
-        guard !requireHardware || hardware else {
-            VTDecompressionSessionInvalidate(createdSession)
-            throw VideoToolboxDecoderError.hardwareDecoderNotActive
+        if #available(iOS 17.0, *) {
+            var hardwareValue: CFTypeRef?
+            let propertyStatus = VTSessionCopyProperty(
+                createdSession,
+                key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                allocator: kCFAllocatorDefault,
+                valueOut: &hardwareValue
+            )
+            if propertyStatus == noErr, let hardwareNumber = hardwareValue as? NSNumber {
+                self.isHardwareAccelerated = hardwareNumber.boolValue
+                self.hardwareStatusKnown = true
+            }
+            // A diagnostic query failure must not disable otherwise valid
+            // decoding. Keep the state unknown rather than inventing a value.
         }
 
         session = createdSession

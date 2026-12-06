@@ -1,3 +1,10 @@
+## iOS 15 VideoToolbox and danmaku guard repair — 2026-12-06
+
+- CI Run #212 (47561993642, commit 746a6f3) stopped in the static iOS 15 check because the danmaku implementation had inlined its 12% vertical ratio while the regression guard still required the named ratio constant. The renderer now keeps the 0.12 ratio constant and scales placement with bounds.height * danmakuStartRatio; the layout constraint and existing static guard remain intact.
+- The preceding compile failure was caused by iOS 17-only VideoToolbox decoder-specification/property keys being referenced by the iOS 15 target. Decoder creation now uses the Enable hardware key only inside if #available(iOS 17.0, *); iOS 15–16 pass nil. The hard Require key and hard requirement are removed.
+- VTIsHardwareDecodeSupported(codecType) records per-codec capability on the deployment versions. On iOS 15–16, runtime hardware state remains unknown and diagnostics explicitly report 系统默认硬解（codec 支持：true/false）; this capability check is not represented as proof of a particular session's runtime hardware execution. On iOS 17+, the public session property is queried opportunistically and a failed query does not block playback.
+- This commit repairs the two known CI blockers; its Actions run must still complete before the branch can be called green. No IPA or Release is claimed by this source change.
+
 ## Engine-neutral danmaku media clock — 2026-12-05
 
 - Added `PlaybackMediaClock` with two adapters: AVPlayer fallback reads `AVPlayer.currentTime()/rate`; custom output reads the exact `CMTimebase` owned by `AVSampleBufferRenderSynchronizer`.
