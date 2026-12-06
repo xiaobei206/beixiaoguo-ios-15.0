@@ -186,7 +186,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             editList: editList,
             rotationDegrees: rotationDegrees,
             protected: protected
-        
+        )
         let mediaOffset = Int64(ftyp.count + placeholderMoov.count + 8)
         let actualChunkOffset = chunkOffsetOverride ?? mediaOffset
         let moov = makeMovieBox(
@@ -291,7 +291,15 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         } else {
             senc = Data()
         }
-        let stblPayload = stsd + stts + ctts + stss + stsz + stsc + chunkOffsets + senc
+        var stblPayload = Data()
+        stblPayload.append(stsd)
+        stblPayload.append(stts)
+        stblPayload.append(ctts)
+        stblPayload.append(stss)
+        stblPayload.append(stsz)
+        stblPayload.append(stsc)
+        stblPayload.append(chunkOffsets)
+        stblPayload.append(senc)
         let minf = box("minf", payload: box("stbl", payload: stblPayload))
         let mdia = box("mdia", payload: mdhd + hdlr + minf)
 
