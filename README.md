@@ -1,9 +1,9 @@
-## v1.0.41 · iOS 15 高倍速时序诊断（iOS 15.0+）
+## v1.0.42 · 自研 progressive MP4 集成与播放诊断更新（iOS 15.0+）
 
-- Build 41 增加独立墙钟采样：选中 2× 及以上时，每秒记录目标 / 实际 AVPlayer rate、媒体时间推进倍率、bufferAhead、waiting reason、缓冲状态及可用的丢帧 / stall 信息。
-- 切换倍速后立即记录应用后的实际 rate 与 timeControlStatus。
-- 不改变默认解码、缓冲、起播、音频算法、Range / CENC 或渲染行为，不额外挂载 AVPlayerItemVideoOutput。
-- CI Run #201 已通过并正式发布；真机 iOS 15.6 诊断仍待验收。
+- 完善主 App 双引擎集成代码与播放核心：覆盖受支持的 progressive MP4 的 VideoToolbox / SampleBuffer 输出路径、AAC 与共享时钟管线、seek 重建及 renderer 生命周期处理。
+- 修正 iOS 15 兼容的 SampleBuffer 就绪状态处理与视频/弹幕显示几何；加强活动引擎高倍速诊断、音频 pitch A/B 和播放状态接线。
+- 保留安全兼容边界：HLS、受保护媒体、未知或不支持的封装/编码，以及自研引擎初始化、解码或渲染失败，必须保留 AVPlayer 回退路径。默认正式播放仍以 AVPlayer 为安全基线，不能把代码集成或 CI 构建描述为已经通过真机实播验收。
+- CI 通过只证明当前提交完成静态门禁、自动化测试、模拟器 Release 构建、设备 Archive 和无签名 SideStore IPA 打包校验；iPhone 13 Pro Max / iOS 15.6 与 16.1 的画面、声音、连续 seek、音画同步、0.5×–5×、长按 2×、弹幕、切集、后台恢复、AirPlay、PiP、自动回退及 RAM/队列压力仍待真机验证。
 
 ## v1.0.40 · 3× 卡顿诊断与默认关闭的对照实验（iOS 15.0+）
 

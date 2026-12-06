@@ -130,7 +130,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           NOTES="$(cat <<'NOTES_EOF'
-          v1.0.41 诊断版：不改变默认播放行为。选中 2× 及以上时，每秒通过独立墙钟采样记录 AVPlayer 实际速率、媒体时间推进速度、缓冲余量、等待原因、可用丢帧/卡顿统计；切速后立即记录实际应用状态。保留 1.0.40 的 Range 与媒体元数据诊断，不额外挂载 AVPlayerItemVideoOutput。最低部署目标 iOS 15.0；CI 通过仍需 iOS 15.6 / 16.1 真机验收.
+          v1.0.42（Build 42）：完善 progressive MP4 自研播放核心的主 App 集成代码、VideoToolbox / SampleBuffer 渲染、AAC 共享时钟与 seek 重建，并改进 iOS 15 renderer 就绪状态、显示几何及活动引擎高倍速诊断。AVPlayer 仍是正式播放安全基线；HLS、受保护/不支持媒体和自研引擎初始化/解码/渲染失败保留 AVPlayer 回退。最低部署 iOS 15.0。CI 成功不代表 iPhone 13 Pro Max / iOS 15.6、16.1 真机验收，实际视频/音频、seek、倍速、同步、弹幕、后台、AirPlay、PiP 与压力测试仍待完成。
           NOTES_EOF
           )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

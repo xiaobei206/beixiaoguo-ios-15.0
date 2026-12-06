@@ -1,3 +1,14 @@
+## v1.0.42 / Build 42 release gate — 2026-12-06
+
+- Release candidate parent main: `2fff684a999d9430a1f42c66633d83b1adc8086e`; the preceding 20-commit history was checked before this atomic version commit.
+- Run #254 (`47624181961`, SHA `2fff684a999d9430a1f42c66633d83b1adc8086e`) is fully `success`: static iOS 15 gate, SDK v1.0.7 resolution/checksum, deterministic SwiftPM tests, anonymous SDK smoke, Simulator Release, device Archive, unsigned SideStore IPA zip verification, and artifact upload all succeeded. This is base-commit evidence only; it is **not** v1.0.42 evidence.
+- Run #254 deterministic XCTest output: 63 tests, 1 skipped, 0 failures. The separately invoked real anonymous SDK smoke test executed 1 test with 0 failures. IPA ZIP verification passed; the base artifact's IPA was `Beixiaoguo-iOS-15.0-v1.0.41.ipa` with SHA256 `3cf980e4c25fe6ecce0f7c2a405e6b844b73858d61ee17ea5f7109bf59e5a1a3`. Artifact ZIP ID `15977590480`, not expired at verification; ZIP digest `d0d71b6b9a9fe8343a1ff9141865a2b45c60ab7ad6ae143339807856a3c307a9`. Do not reuse either hash as the v1.0.42 IPA hash.
+- Version gates are exact: `.release-version=1.0.42`, `MARKETING_VERSION=1.0.42`, `CURRENT_PROJECT_VERSION=42`; `scripts/check-ios15.sh` enforces these relationships.
+- `.github/workflows/ios.yml` publishes only when a push to `main` has a commit message containing `publish-release`; the release job depends on the full `test-and-build` job. This release commit intentionally uses that trigger. Release notes must continue to state that device playback acceptance is pending.
+- Startup instructions `docs/GPT_HANDOFF_PROMPT.md` and root `AGENTS.md` were rechecked and both returned GitHub 404 on this main; neither was read. `PLAYBACK-CORE-PLAN.md`, `docs/PLAYBACK-CORE-ARCHITECTURE.md`, `scripts/check-ios15.sh`, workflow and this handoff were reviewed.
+- Main-app safety boundary: current formal playback remains AVPlayer as the safe default until iPhone 13 Pro Max / iOS 15.6 and 16.1 device validation. Do not claim end-to-end custom-engine real-device playback, hardware-session proof, actual presented FPS, measured A/V offset, or device-level zero-write behavior without corresponding evidence.
+- This v1.0.42 commit's CI and IPA evidence must be recorded from the new run and its uploaded artifact after completion. Awaiting/queued/in-progress is not success.
+
 ## CustomMP4Engine sync-sample seek/rebuild — 2026-12-06
 
 - VideoToolbox pipeline now supports starting from a selected sync sample, rebuilding its reorder/lookahead plan from that point, and decoding preroll while suppressing presentation timestamps before the seek target.
