@@ -3293,7 +3293,8 @@ private final class DanmakuDrawingView: UIView {
         let laneHeight = font.lineHeight + 8
         let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
         let maxStartY = max(0, bounds.height - laneBlockHeight - 8)
-        let laneStartY = min(maxStartY, max(10, bounds.height * 0.12))
+        let danmakuStartRatio: CGFloat = 0.12
+        let laneStartY = min(maxStartY, max(10, bounds.height * danmakuStartRatio))
         let y = laneStartY + CGFloat(flight.lane) * laneHeight
         let startX = bounds.width + flight.width / 2
         let endX = -flight.width / 2
