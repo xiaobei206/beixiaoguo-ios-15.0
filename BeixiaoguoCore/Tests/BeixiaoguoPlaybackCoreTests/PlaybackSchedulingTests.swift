@@ -161,6 +161,20 @@ final class PlaybackSchedulingTests: XCTestCase {
         )
     }
 
+    func testPictureInPictureUsesAVPlayerCompatibilityFallback() {
+        XCTAssertEqual(
+            PlaybackEngineRouter.route(
+                contentType: .progressiveMP4,
+                customEngineEligible: true,
+                failureReason: .pictureInPictureRequiresAVPlayer
+            ),
+            PlaybackEngineRouteDecision(
+                engine: .avPlayer,
+                fallbackReason: .pictureInPictureRequiresAVPlayer
+            )
+        )
+    }
+
     func testCustomEngineEligibilityCanDeclineBeforeActivation() {
         XCTAssertEqual(
             PlaybackEngineRouter.route(contentType: .progressiveMP4, customEngineEligible: false),

@@ -614,7 +614,7 @@ struct PlayerScreen: View {
             Task { @MainActor in
                 await player.fallbackToAVPlayer(
                     reason: "System PiP remains attached to the AVPlayerLayer compatibility path",
-                    routeReason: .userSelectedAVPlayer
+                    routeReason: .pictureInPictureRequiresAVPlayer
                 )
                 pictureInPicture.start {
                     flashMessage("画中画暂不可用，请等待视频开始播放")
@@ -1642,36 +1642,53 @@ struct PlayerScreen: View {
         let bufferEmpty = item.map {
             $0.status == .readyToPlay ? ($0.isPlaybackBufferEmpty ? "是" : "否") : "无播放项目"
         } ?? "无播放项目"
-        let audioAlgorithm = item.map { String(describing: $0.audioTimePitchAlgorithm) } ?? "未知"
+        let audioAlgorithm = player.isUsingCustomMP4Engine
+            ? (player.playbackDiagnosticSnapshot().first(where: { $0.contains("audioTimePitchAlgorithm=") })?
+                .components(separatedBy: "audioTimePitchAlgorithm=").last ?? "UNKNOWN")
+            : (item.map { String(describing: $0.audioTimePitchAlgorithm) } ?? "UNKNOWN")
+        let engineDiagnosticLines = player.playbackDiagnosticSnapshot().filter {
+            $0.hasPrefix("customCodec=") ||
+            $0.hasPrefix("customDecodeFPS=") ||
+            $0.hasPrefix("decodedQueue=") ||
+            $0.hasPrefix("hardwareCodecSupported=") ||
+            $0.contains("audioTimePitchAlgorithm=") ||
+            $0.hasPrefix("AV_sync_offset_ms=")
+        }
         let activeCacheText: String = {
             guard let progress = player.activeCacheProgress else { return "UNKNOWN（缓存进度不可用）" }
             return "\(progress.cachedBytes)/\(progress.totalBytes) bytes · complete=\(progress.isComplete)"
         }()
         let state: String = {
             if player.isLoading { return "加载中" }
+            if player.isUsingCustomMP4Engine {
+                return player.playbackIsActivelyPlaying ? "自研引擎播放中" : "自研引擎暂停"
+            }
             if player.isPlaying { return "播放中" }
             if item?.isPlaybackLikelyToKeepUp == false { return "缓冲等待" }
             return "暂停"
         }()
         let latestAccess = item?.accessLog()?.events.last
-        let waitingReason = player.avPlayer.reasonForWaitingToPlay.map {
-            String(describing: $0)
-        } ?? "无"
+        let waitingReason = player.isUsingCustomMP4Engine
+            ? "UNKNOWN（SampleBuffer synchronizer 无 AVPlayer 等待原因）"
+            : (player.avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "无")
 
         return VStack(alignment: .leading, spacing: 4) {
             Text("播放诊断信息")
                 .font(.system(size: 11, weight: .bold))
             Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.playbackMediaClock.rate))")
             Text("当前引擎：\(player.playbackEngineDiagnostic)")
-            Text("自研解码/渲染指标：尚未激活；未知值不按 0 处理")
+            Text("自研引擎运行指标（渲染 FPS 指入队测量，不代表屏幕实际呈现 FPS）")
+            ForEach(engineDiagnosticLines, id: \.self) { line in
+                Text(line)
+            }
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
             Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.playbackMediaClock.rate)))×")
             Text("缓冲余量：\(bufferAheadText)")
-            Text("canPlayFastForward：\(fastForwardCapability)")
-            Text("isPlaybackBufferEmpty：\(bufferEmpty)")
+            Text("AVPlayer 回退能力 canPlayFastForward：\(fastForwardCapability)")
+            Text("AVPlayer 回退缓冲 isPlaybackBufferEmpty：\(bufferEmpty)")
             Text("音频变速算法：\(audioAlgorithm)")
-            Text("自动等待减卡顿：\(player.avPlayer.automaticallyWaitsToMinimizeStalling ? "开" : "关")")
+            Text("AVPlayer 回退自动等待减卡顿：\(player.avPlayer.automaticallyWaitsToMinimizeStalling ? "开" : "关")")
             Text("当前集 RAM：\(activeCacheText)")
             if let latestAccess {
                 Text(String(format: "观测码率：%.0f kb/s", latestAccess.observedBitrate / 1000))
@@ -2010,7 +2027,7 @@ struct PlayerScreen: View {
               player.currentEpisode?.id == targetID,
               !player.isLoading else { return }
 
-        guard isVideoFrameReady || player.avPlayer.timeControlStatus == .playing else { return }
+        guard isVideoFrameReady || player.playbackIsActivelyPlaying else { return }
         isVideoFrameReady = true
         waitingForCommittedFrame = false
         incomingTransitionFrame = nil
@@ -2238,7 +2255,7 @@ struct PlayerScreen: View {
             sleepTimerTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
                 guard !Task.isCancelled else { return }
-                player.avPlayer.pause()
+                player.pausePlayback()
                 sleepChoice = .off
                 flashMessage("定时关闭，已暂停播放")
             }
@@ -2700,6 +2717,7 @@ private final class PlayerLayerView: UIView {
     var onDisplayTick: (() -> Bool)?
     var onDisplayFailure: ((String) -> Void)?
     private var readyObservation: NSKeyValueObservation?
+    private var sampleBufferReadyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
@@ -2725,12 +2743,24 @@ private final class PlayerLayerView: UIView {
         self.onDisplayTick = onDisplayTick
         self.onDisplayFailure = onDisplayFailure
         if attachedSampleBufferLayer !== sampleBufferLayer {
+            sampleBufferReadyObservation?.invalidate()
+            sampleBufferReadyObservation = nil
             attachedSampleBufferLayer?.removeFromSuperlayer()
             attachedSampleBufferLayer = sampleBufferLayer
             if let sampleBufferLayer {
                 sampleBufferLayer.videoGravity = .resizeAspect
                 sampleBufferLayer.frame = bounds
                 layer.addSublayer(sampleBufferLayer)
+                sampleBufferReadyObservation = sampleBufferLayer.observe(
+                    \.isReadyForDisplay,
+                    options: [.initial, .new]
+                ) { [weak self] layer, _ in
+                    let ready = layer.isReadyForDisplay
+                    DispatchQueue.main.async {
+                        guard let self, self.attachedSampleBufferLayer === layer else { return }
+                        self.onReadyForDisplay?(ready)
+                    }
+                }
                 startDisplayLink()
             } else {
                 stopDisplayLink()
@@ -2748,10 +2778,7 @@ private final class PlayerLayerView: UIView {
             )
             return
         }
-        if onDisplayTick?() == true {
-            // This is an enqueue/readiness signal, not proof of physical panel presentation.
-            onReadyForDisplay?(true)
-        }
+        _ = onDisplayTick?()
     }
 
     private func startDisplayLink() {
@@ -2802,6 +2829,7 @@ private final class PlayerLayerView: UIView {
 
     deinit {
         readyObservation?.invalidate()
+        sampleBufferReadyObservation?.invalidate()
         displayLink?.invalidate()
         attachedSampleBufferLayer?.removeFromSuperlayer()
     }

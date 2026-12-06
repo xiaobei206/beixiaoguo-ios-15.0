@@ -136,6 +136,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var videoCodecIdentifier: String { demuxer.videoTrack?.sampleDescription.format ?? "UNKNOWN" }
     public var audioCodecIdentifier: String? { demuxer.audioTrack?.sampleDescription.format }
     public var hardwareDiagnosticDescription: String { videoPipeline.hardwareDiagnosticDescription }
+    public var audioPitchAlgorithm: AVAudioTimePitchAlgorithm { playbackClock.audioPitchAlgorithm }
     public var hardwareCodecSupported: Bool { videoPipeline.hardwareCodecSupported }
     public var hardwareAccelerationEnabled: Bool? { videoPipeline.hardwareAccelerationEnabled }
     public var submittedVideoSamples: Int { videoPipeline.submittedSamples }

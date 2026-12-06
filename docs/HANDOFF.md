@@ -179,3 +179,11 @@
 
 - Run #241 (`25083c2`) passed Xcode project generation but stopped in the static gate because the seek auto-hide assertion required the old explicit `self.` token. The async engine-neutral `Task { @MainActor in ... }` preserves the call without that token; the gate now validates the actual method call and its behavior remains in the UI source.
 - Run #241 did not reach SwiftPM compilation, so the integrated code remains unverified until a new run completes.
+
+## Active diagnostics and transition correctness — 2026-12-06
+
+- Run #242 is validating the prior static-gate correction. This commit adds an explicit PiP fallback reason and a router regression test.
+- PlayerScreen diagnostics now display PlayerManager's actual custom-engine metrics when active, including codec, decode/enqueue rates, dropped frames, queue depth, runtime hardware state and A/V offset explicitly marked UNKNOWN. Enqueue FPS is explicitly not called physical panel presentation FPS.
+- Audio pitch diagnostics now report the active shared SampleBuffer audio renderer algorithm instead of the inactive AVPlayer item's setting. AVPlayer-only buffer and auto-wait values are labeled as fallback-engine values.
+- App transition readiness and sleep timer now use the active engine state/control interface rather than querying or pausing a background AVPlayer while the custom engine is active.
+- The SampleBuffer display layer reports ready only from its own `isReadyForDisplay` observation, not merely because a frame was queued.

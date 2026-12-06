@@ -211,6 +211,7 @@ public final class PlayerManager: ObservableObject {
                 "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames)",
                 "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
                 "hardwareCodecSupported=\(customMP4Engine.hardwareCodecSupported), runtimeHardwareAccelerated=\(runtimeHardware), hardwareState=\(customMP4Engine.hardwareDiagnosticDescription)",
+                "audioTimePitchAlgorithm=\(customMP4Engine.audioPitchAlgorithm.rawValue)",
                 "AV_sync_offset_ms=UNKNOWN(no independent audio/video renderer clock measurement)"
             ]
         } else {

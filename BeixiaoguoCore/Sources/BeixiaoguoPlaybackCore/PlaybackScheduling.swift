@@ -251,6 +251,7 @@ public enum PlaybackFallbackReason: String, Codable {
     case userSelectedAVPlayer
     case hlsRequiresAVPlayer
     case airPlayVideoRequiresAVPlayer
+    case pictureInPictureRequiresAVPlayer
     case unsupportedContainer
     case customEngineUnavailable
     case customEngineInitializationFailed
