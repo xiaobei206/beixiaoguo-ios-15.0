@@ -204,7 +204,8 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertTrue(attached.contains { ($0 as AnyObject) === video.displayLayer })
         XCTAssertTrue(video.synchronizer === clock.synchronizer)
         XCTAssertNotNil(clock.timebase)
-        XCTAssertNotNil(video.displayLayer.controlTimebase)
+        // addRenderer registers the layer under synchronizer ownership; the
+        // synchronizer need not expose a manually assigned layer controlTimebase.
     }
 
     func testPausedFirstFrameThenResumeStartsClockExactlyOnce() {

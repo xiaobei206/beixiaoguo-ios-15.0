@@ -302,8 +302,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var decodedFrameCount = 0
     private var hasFinishedSubmitting = false
     private var started = false
-    private var playbackClockStarted = false
-    private var userPaused = false
+    private var clockStartState = PlaybackClockStartState()
     private var requestedRate: Float = 1.0
     private var stopped = false
     private var terminalError: Error?
@@ -496,8 +495,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         started = true
         requestedRate = rate
-        userPaused = initiallyPaused
-        playbackClockStarted = false
+        clockStartState = PlaybackClockStartState(initiallyPaused: initiallyPaused)
         playbackClock.pause(at: firstPresentationTime)
         lock.unlock()
 
@@ -523,14 +521,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         defer { lock.unlock() }
         guard !stopped else { throw VideoToolboxMP4PipelineError.stopped }
         requestedRate = rate
-        if playbackClockStarted && !userPaused {
+        if clockStartState.isClockStarted && !clockStartState.isUserPaused {
             try playbackClock.setRate(rate)
         }
     }
 
     public func pause() {
         lock.lock()
-        userPaused = true
+        clockStartState.pause()
         playbackClock.pause()
         lock.unlock()
     }
@@ -539,9 +537,12 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         defer { lock.unlock() }
         guard started, !stopped else { throw VideoToolboxMP4PipelineError.stopped }
-        userPaused = false
-        if playbackClockStarted {
+        switch clockStartState.resume() {
+        case .none:
+            break // The first decoded/enqueued frame will start the shared clock.
+        case .start, .resume:
             try playbackClock.setRate(requestedRate)
+            clockStartState.markClockStarted()
         }
     }
 
@@ -564,9 +565,10 @@ public final class VideoToolboxMP4PlaybackPipeline {
             mediaTime: playbackClock.mediaClock.currentTime,
             safeBefore: watermark
         )
-        if tick.enqueuedFrame && !playbackClockStarted && !userPaused {
+        if tick.enqueuedFrame,
+           clockStartState.firstFrameEnqueued() == .start {
             try playbackClock.setRate(requestedRate)
-            playbackClockStarted = true
+            clockStartState.markClockStarted()
         }
         return tick
     }

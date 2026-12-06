@@ -281,3 +281,10 @@
 - Swipe preview no longer forces CustomMP4Engine to AVPlayer. The output pump retains one latest successfully enqueued CVImageBuffer reference for a reduced-size transition preview. This is an enqueue snapshot, not proof of physical display presentation.
 - Added deterministic tests for clock state, synchronizer registration, range coalescing/LRU/bounds, preview retention and near-tail seek. CI and build evidence are pending; no real-device playback or PiP result is claimed.
 - Remaining before production acceptance: P0-3/P0-4/P0-5, CENC route eligibility, native SampleBuffer PiP/background driver, track rotation and lifecycle recovery. P1-2/P1-3/P1-6 may carry to v1.0.44 as requested.
+
+
+## Run #256 failure and P0-2 live pipeline correction — 2026-12-06
+
+- Run #256 (`47628881803`) for commit `626b4a53cbee9472b1cf464bd2c58360b3bb1d13` reached deterministic XCTest after iOS 15 baseline and SDK v1.0.7 checksum passed. XCTest executed 72 tests, 1 skipped, 1 failure; smoke/Simulator/Archive/IPA were skipped. The sole failure was `PlaybackSchedulingTests.testSampleBufferRenderersShareOneSynchronizer`: the test incorrectly required `displayLayer.controlTimebase` to be non-nil after `addRenderer`, although renderer clock ownership belongs to `AVSampleBufferRenderSynchronizer`. The test now checks the renderer registration and shared synchronizer relationship, not an implementation detail that the API does not promise.
+- Corrected the P0-2 integration gap: `PlaybackClockStartState` is now used by VideoToolboxMP4PlaybackPipeline itself, not just tested independently. Paused first enqueue records first-frame availability; resume then starts the shared clock. Resume before the first frame waits; the first later accepted frame starts the clock. Started-clock pause/resume and rate changes remain distinct transitions.
+- Run #256 remains failed and is not release evidence. This correction is queued for a new main push and fresh CI.
