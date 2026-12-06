@@ -114,11 +114,10 @@ public final class AVPlayerEngine: PlaybackSeekableEngine {
     }
 }
 
-/// Progressive MP4 dual-renderer engine. Video and AAC audio are connected to
-/// one SampleBufferPlaybackClock / AVSampleBufferRenderSynchronizer. The host
-/// must attach videoDisplayLayer to its view and drive displayTick() from a
-/// display refresh callback. Seeking is deliberately not advertised until
-/// decoder-generation rebuild and audio repreroll are integrated end to end.
+/// Progressive MP4 dual-renderer engine. Video and AAC audio share one
+/// SampleBufferPlaybackClock / AVSampleBufferRenderSynchronizer. The host owns
+/// the display layer attachment and calls displayTick() from display refresh.
+/// Seek rebuilds the VT decoder from a preceding sync sample and reprerolls AAC.
 public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackEngine {
     public let kind: PlaybackEngineKind = .beixiaoguoPlaybackCore
     public let demuxer: MP4SampleTableDemuxer
@@ -133,6 +132,18 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var synchronizer: AVSampleBufferRenderSynchronizer {
         playbackClock.synchronizer
     }
+
+    public var videoCodecIdentifier: String { demuxer.videoTrack?.sampleDescription.format ?? "UNKNOWN" }
+    public var audioCodecIdentifier: String? { demuxer.audioTrack?.sampleDescription.format }
+    public var hardwareDiagnosticDescription: String { videoPipeline.hardwareDiagnosticDescription }
+    public var hardwareCodecSupported: Bool { videoPipeline.hardwareCodecSupported }
+    public var hardwareAccelerationEnabled: Bool? { videoPipeline.hardwareAccelerationEnabled }
+    public var submittedVideoSamples: Int { videoPipeline.submittedSamples }
+    public var decodedVideoFrames: Int { videoPipeline.decodedFrames }
+    public var pendingCompressedVideoSamples: Int { videoPipeline.pendingCompressedSamples }
+    public var bufferedDecodedVideoFrames: Int { videoPipeline.bufferedDecodedFrames }
+    public var droppedDecodedVideoFrames: Int { videoPipeline.droppedDecodedFrames }
+    public var submittedAudioSamples: Int { audioPipeline?.submittedSamples ?? 0 }
 
     private let lock = NSLock()
     private var started = false
@@ -200,6 +211,15 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
 
     public func start(rate: Float = 1.0) throws {
+        try start(rate: rate, initiallyPaused: false)
+    }
+
+    /// Starts sample submission at the requested rate, optionally holding the
+    /// shared synchronizer at the first presentation timestamp for resume seeks.
+    public func start(rate: Float, initiallyPaused: Bool) throws {
+        guard rate.isFinite, (0.5...5.0).contains(rate) else {
+            throw SampleBufferPlaybackError.invalidRate
+        }
         lock.lock()
         guard !started else {
             lock.unlock()
@@ -211,11 +231,11 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
         started = true
         requestedRate = rate
-        userPaused = false
+        userPaused = initiallyPaused
         lock.unlock()
 
         do {
-            try videoPipeline.start(rate: rate)
+            try videoPipeline.start(rate: rate, initiallyPaused: initiallyPaused)
             try audioPipeline?.start()
         } catch {
             stop()

@@ -448,6 +448,13 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return terminalError?.localizedDescription
     }
 
+    /// Runtime state is reported by the decoder session, not inferred from codec capability.
+    public var hardwareDiagnosticDescription: String { decoder.hardwareDiagnosticDescription }
+    public var hardwareCodecSupported: Bool { decoder.hardwareCodecSupported }
+    public var hardwareAccelerationEnabled: Bool? { decoder.isHardwareAccelerated }
+    public var bufferedDecodedFrames: Int { outputPump.bufferedFrameCount }
+    public var droppedDecodedFrames: Int { outputPump.droppedDecodedFrameCount }
+
     /// Starts DTS-ordered sample submission. The shared clock starts at the
     /// requested rate; callers should invoke displayTick on every display tick.
     public func start(rate: Float = 1.0, initiallyPaused: Bool = false) throws {
