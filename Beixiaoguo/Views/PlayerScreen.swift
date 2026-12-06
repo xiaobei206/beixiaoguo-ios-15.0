@@ -2918,6 +2918,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         uiView.playerLayer.videoGravity = .resizeAspect
         uiView.configureSampleBufferLayer(
             sampleBufferDisplayLayer,
+            presentationSize: sampleBufferPresentationSize,
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )
@@ -2927,7 +2928,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: PlayerLayerView, coordinator: ()) {
         uiView.stopDisplayLink()
-        uiView.configureSampleBufferLayer(nil, onDisplayTick: { false }, onDisplayFailure: { _ in })
+        uiView.configureSampleBufferLayer(
+            nil,
+            presentationSize: nil,
+            onDisplayTick: { false },
+            onDisplayFailure: { _ in }
+        )
     }
 }
 

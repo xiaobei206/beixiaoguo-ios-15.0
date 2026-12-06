@@ -600,6 +600,11 @@ from pathlib import Path
 screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 sample_layer_host = screen[screen.index("private final class PlayerLayerView"):screen.index("private struct PlayerLayerSurface")]
 assert "sampleBufferLayer.status == .rendering" in sample_layer_host, "The iOS 15 SampleBuffer path must use a deployment-compatible renderer readiness signal."
+surface_start = screen.index("private struct PlayerLayerSurface")
+surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
+surface = screen[surface_start:surface_end]
+assert surface.count("presentationSize: sampleBufferPresentationSize") == 2, "Both makeUIView and updateUIView must pass SampleBuffer presentation geometry."
+assert "nil,\n            presentationSize: nil" in surface, "SampleBuffer teardown must clear presentation geometry."
 assert "sampleBufferLayer.observe(" not in sample_layer_host and "sampleBufferLayer.isReadyForDisplay" not in sample_layer_host, "Do not use the iOS 17.4-only SampleBuffer isReadyForDisplay API on the iOS 15 target."
 assert "playerLayer.observe(\\.isReadyForDisplay" in sample_layer_host, "Preserve the AVPlayerLayer readiness observation for AVPlayer fallback."
 PY

@@ -245,3 +245,10 @@
 - The SampleBuffer playback clock captures its `AVAudioTimePitchAlgorithm` at construction. Changing the Playback Lab pitch option while custom playback was active previously changed only the compatibility AVPlayerItem, not the active AAC renderer.
 - The setter now rebuilds the current episode's custom engine after a pitch-mode change, preserving media position and whether playback was paused or running. Future activation and AVPlayer fallback also receive the selected mode.
 - The static gate checks that the active custom-engine path reloads at the same position and restores the previous playback state.
+
+## SampleBuffer presentation-size call-site fix — 2026-12-06
+
+- The completed #249 Simulator Release log exposed two missed arguments after adding presentation geometry: `updateUIView` and `dismantleUIView` still called `configureSampleBufferLayer` without the new `presentationSize` parameter.
+- Passed the live size in `updateUIView`, and `nil` during teardown. Strengthened the static gate to require geometry to be supplied in both view creation/update and cleared during dismantle.
+- The iOS 17.4-only `AVSampleBufferDisplayLayer.isReadyForDisplay` usage found in #247/#249 has been removed; SampleBuffer readiness now uses the iOS 15-compatible `.rendering` status while AVPlayerLayer keeps its own readiness KVO.
+- This commit awaits full CI confirmation.
