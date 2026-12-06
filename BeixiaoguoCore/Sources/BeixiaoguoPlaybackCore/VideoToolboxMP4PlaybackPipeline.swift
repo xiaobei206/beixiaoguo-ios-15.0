@@ -13,6 +13,7 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case invalidStartSampleIndex
     case seekStartIsNotSyncSample
     case rendererSynchronizerMismatch
+    case unsupportedTrackRotation(Int)
     case unmatchedDecoderOutput
 
     public var errorDescription: String? {
@@ -37,6 +38,8 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
             return "The requested decode start sample is not a sync sample."
         case .rendererSynchronizerMismatch:
             return "A reused video renderer belongs to a different synchronizer."
+        case let .unsupportedTrackRotation(degrees):
+            return "The custom SampleBuffer renderer does not support a (degrees)-degree MP4 track rotation."
         case .unmatchedDecoderOutput:
             return "VideoToolbox returned a PTS that does not match an outstanding MP4 sample."
         }
@@ -349,6 +352,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         guard !videoTrack.samples.isEmpty else {
             throw VideoToolboxMP4PipelineError.emptyVideoTrack
+        }
+        guard videoTrack.rotationDegrees == 0 else {
+            throw VideoToolboxMP4PipelineError.unsupportedTrackRotation(videoTrack.rotationDegrees)
         }
         guard startSampleIndex >= 0, startSampleIndex < videoTrack.samples.count else {
             throw VideoToolboxMP4PipelineError.invalidStartSampleIndex

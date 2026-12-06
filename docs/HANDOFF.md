@@ -1,3 +1,10 @@
+## P1-5 track rotation and P1-7 audio pitch default — hardening integrated, CI pending
+
+- MP4 `tkhd` parsing now reads the 3×3 track transform matrix, recognizes 0°/90°/180°/270°, and records the rotation on the track. The CustomMP4 VideoToolbox path explicitly supports only 0°; 90°/180°/270° remain on AVPlayer rather than displaying with a wrong aspect/transform. Unknown or non-orthogonal matrices fail closed.
+- Synthetic MP4 fixtures now contain a complete version-0 `tkhd` transform matrix and deterministic tests cover all four right-angle rotations and custom-renderer eligibility.
+- The custom engine's `systemDefault` pitch option now resolves explicitly to `.timeDomain`; `.spectral` and `.varispeed` remain explicit experiments. This no longer inherits the AVPlayer item's previous audioTimePitchAlgorithm. AVPlayer retains its existing native baseline.
+- CI and device verification for this change are pending; no real-device rotation or pitch listening result is claimed.
+
 ## P0-5 CI compile correction — renamed internal submit latch
 
 - Run #261 (`47636334684`, commit `c236ac11a5e32b9c61b838404bae13b69d43beef`) passed static iOS 15/API checks and SDK resolution, then failed during Swift compilation.

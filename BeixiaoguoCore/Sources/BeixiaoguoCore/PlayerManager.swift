@@ -26,15 +26,23 @@ public enum PlaybackStartupExperiment: String, CaseIterable, Identifiable {
     }
 }
 
-/// Temporary iOS 15 audio pitch experiment; production default remains the item's own value.
+/// Audio pitch choices. The custom engine's production default is explicitly
+/// .timeDomain; AVPlayer keeps its own system baseline independently.
 public enum PlaybackAudioPitchExperiment: String, CaseIterable, Identifiable {
     case systemDefault
     case spectral
     case varispeed
     public var id: String { rawValue }
+    public var customEngineAlgorithm: AVAudioTimePitchAlgorithm {
+        switch self {
+        case .systemDefault: return .timeDomain
+        case .spectral: return .spectral
+        case .varispeed: return .varispeed
+        }
+    }
     public var title: String {
         switch self {
-        case .systemDefault: return "系统默认"
+        case .systemDefault: return "系统默认（自研引擎 .timeDomain）"
         case .spectral: return ".spectral"
         case .varispeed: return ".varispeed"
         }
@@ -1428,12 +1436,7 @@ public final class PlayerManager: ObservableObject {
 
         let engine: CustomMP4Engine
         do {
-            let audioPitchAlgorithm: AVAudioTimePitchAlgorithm
-            switch audioPitchExperimentMode {
-            case .systemDefault: audioPitchAlgorithm = audioPitchBaselineAlgorithm
-            case .spectral: audioPitchAlgorithm = .spectral
-            case .varispeed: audioPitchAlgorithm = .varispeed
-            }
+            let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
             engine = try await CustomMP4Engine.open(
                 source: loader,
                 audioPitchAlgorithm: audioPitchAlgorithm

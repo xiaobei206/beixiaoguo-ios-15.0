@@ -68,6 +68,24 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         XCTAssertEqual(sample, mediaBytes.subdata(in: 8..<12))
     }
 
+    func testTrackHeaderRotationParsesOrthogonalMatricesAndMarksOnlyZeroDegreesCustomSafe() async throws {
+        for degrees in [0, 90, 180, 270] {
+            let file = Self.progressiveMP4(
+                chunkOffsetOverride: nil,
+                samplePayload: Data(repeating: UInt8(degrees / 90), count: 16),
+                use64BitChunkOffsets: false,
+                includeSyncTable: false,
+                compositionOffsets: nil,
+                editList: [],
+                rotationDegrees: degrees
+            )
+            let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
+            let track = try XCTUnwrap(demuxer.videoTrack)
+            XCTAssertEqual(track.rotationDegrees, degrees)
+            XCTAssertEqual(track.supportsCustomVideoRendering, degrees == 0)
+        }
+    }
+
     func testCo64AndAbsentStssUseAllSamplesAsSync() async throws {
         let mediaBytes = Data(repeating: 0x7a, count: 16)
         let file = Self.progressiveMP4(
@@ -129,7 +147,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         use64BitChunkOffsets: Bool,
         includeSyncTable: Bool,
         compositionOffsets: [Int32]?,
-        editList: [(UInt32, Int32)]
+        editList: [(UInt32, Int32)],
+        rotationDegrees: Int = 0
     ) -> BuiltFile {
         let ftyp = box("ftyp", payload: Data([105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]))
         let placeholderMoov = makeMovieBox(
@@ -137,7 +156,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             use64BitChunkOffsets: use64BitChunkOffsets,
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
-            editList: editList
+            editList: editList,
+            rotationDegrees: rotationDegrees
         )
         let mediaOffset = Int64(ftyp.count + placeholderMoov.count + 8)
         let actualChunkOffset = chunkOffsetOverride ?? mediaOffset
@@ -146,7 +166,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             use64BitChunkOffsets: use64BitChunkOffsets,
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
-            editList: editList
+            editList: editList,
+            rotationDegrees: rotationDegrees
         )
         var file = ftyp
         file.append(moov)
@@ -159,10 +180,17 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         use64BitChunkOffsets: Bool,
         includeSyncTable: Bool,
         compositionOffsets: [Int32]?,
-        editList: [(UInt32, Int32)]
+        editList: [(UInt32, Int32)],
+        rotationDegrees: Int
     ) -> Data {
         let mvhd = box("mvhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
-        let tkhd = box("tkhd", payload: fullBox() + be32(0) + be32(0) + be32(1) + be32(0) + be32(4_000))
+        let tkhdPayload = fullBox()
+            + be32(0) + be32(0) + be32(1) + be32(0) + be32(4_000)
+            + Data(repeating: 0, count: 8)
+            + be16(0) + be16(0) + be16(0) + be16(0)
+            + Self.trackMatrix(rotationDegrees: rotationDegrees)
+            + be32(0) + be32(0)
+        let tkhd = box("tkhd", payload: tkhdPayload)
         let mdhd = box("mdhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
         let hdlr = box("hdlr", payload: fullBox() + be32(0) + Data("vide".utf8) + Data(repeating: 0, count: 12))
 
@@ -219,6 +247,24 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         let edts = editList.isEmpty ? Data() : box("edts", payload: box("elst", payload: editPayload))
         let trak = box("trak", payload: tkhd + edts + mdia)
         return box("moov", payload: mvhd + trak)
+    }
+
+    private static func trackMatrix(rotationDegrees: Int) -> Data {
+        let a: Int32
+        let b: Int32
+        let c: Int32
+        let d: Int32
+        switch rotationDegrees {
+        case 0: (a, b, c, d) = (0x0001_0000, 0, 0, 0x0001_0000)
+        case 90: (a, b, c, d) = (0, 0x0001_0000, -0x0001_0000, 0)
+        case 180: (a, b, c, d) = (-0x0001_0000, 0, 0, -0x0001_0000)
+        case 270: (a, b, c, d) = (0, -0x0001_0000, 0x0001_0000, 0)
+        default: fatalError("test fixture supports only orthogonal rotations")
+        }
+        let values: [Int32] = [a, b, 0, c, d, 0, 0, 0, 0x4000_0000]
+        return values.reduce(into: Data()) { data, value in
+            data.append(be32(UInt32(bitPattern: value)))
+        }
     }
 
     private static func fullBox(version: UInt8 = 0) -> Data {

@@ -8,6 +8,7 @@ public enum MP4DemuxerError: Error, Equatable, LocalizedError {
     case unsupportedFragmentedMP4
     case unsupportedCodec(String)
     case unsupportedEditList
+    case unsupportedTrackTransform
     case invalidSampleTable(String)
     case sampleOutOfBounds(index: Int)
     case seekTargetOutOfRange
@@ -26,6 +27,8 @@ public enum MP4DemuxerError: Error, Equatable, LocalizedError {
             return "MP4 sample entry \(codec) is not supported."
         case .unsupportedEditList:
             return "The MP4 edit list uses an unsupported layout or media rate."
+        case .unsupportedTrackTransform:
+            return "The MP4 track header uses a transform matrix not supported by the progressive MP4 renderer."
         case let .invalidSampleTable(reason):
             return "Invalid MP4 sample table: \(reason)."
         case let .sampleOutOfBounds(index):
@@ -89,8 +92,14 @@ public struct MP4SampleTableTrack {
     public let mediaTimescale: Int32
     public let movieTimescale: Int32
     public let sampleDescription: MP4SampleDescription
+    public let rotationDegrees: Int
     public let editList: [MP4EditSegment]
     public let samples: [MP4IndexedSample]
+
+    /// The custom SampleBuffer renderer currently accepts only unrotated tracks.
+    public var supportsCustomVideoRendering: Bool {
+        kind == .video && rotationDegrees == 0
+    }
 
     /// Sample-table-derived final presentation boundary, not a measured display timestamp.
     public var presentationEndTime: CMTime? {
@@ -374,6 +383,7 @@ private enum BoxReader {
         }
 
         let trackID = try parseTrackID(trakChildren, bytes: b)
+        let rotationDegrees = try parseTrackRotation(trakChildren, bytes: b)
         let editList = try parseEditList(
             trakChildren.first(where: { $0.type == "edts" }),
             bytes: b
@@ -425,6 +435,7 @@ private enum BoxReader {
             mediaTimescale: mediaTimescale,
             movieTimescale: movieTimescale,
             sampleDescription: sampleDescription,
+            rotationDegrees: rotationDegrees,
             editList: editList,
             samples: samples
         )
@@ -453,6 +464,46 @@ private enum BoxReader {
         let offset = tkhd.payloadStart + (version == 1 ? 20 : 12)
         guard offset + 4 <= tkhd.end else { throw MP4DemuxerError.boxOutOfBounds(type: "tkhd") }
         return UInt32(bigEndianBytes: b, at: offset)
+    }
+
+    /// Reads the ISO-BMFF tkhd 16.16 rotation terms and 2.30 perspective term.
+    /// Translation is intentionally ignored; only the orthogonal orientation
+    /// is relevant to the custom renderer's transform capability.
+    private static func parseTrackRotation(_ children: [MP4Box], bytes b: [UInt8]) throws -> Int {
+        guard let tkhd = children.first(where: { $0.type == "tkhd" }) else {
+            throw MP4DemuxerError.missingBox("tkhd")
+        }
+        guard tkhd.payloadStart < tkhd.end else {
+            throw MP4DemuxerError.boxOutOfBounds(type: "tkhd")
+        }
+        let version = b[tkhd.payloadStart]
+        guard version == 0 || version == 1 else {
+            throw MP4DemuxerError.invalidSampleTable("unsupported tkhd version")
+        }
+        let matrixOffset = tkhd.payloadStart + (version == 1 ? 52 : 40)
+        guard matrixOffset + 36 <= tkhd.end else {
+            throw MP4DemuxerError.boxOutOfBounds(type: "tkhd")
+        }
+        func fixed(_ index: Int) -> Int32 {
+            Int32(bitPattern: UInt32(bigEndianBytes: b, at: matrixOffset + index * 4))
+        }
+        let a = fixed(0)
+        let bValue = fixed(1)
+        let u = fixed(2)
+        let c = fixed(3)
+        let d = fixed(4)
+        let v = fixed(5)
+        let w = fixed(8)
+        guard u == 0, v == 0, w == 0x4000_0000 else {
+            throw MP4DemuxerError.unsupportedTrackTransform
+        }
+        switch (a, bValue, c, d) {
+        case (0x0001_0000, 0, 0, 0x0001_0000): return 0
+        case (0, 0x0001_0000, -0x0001_0000, 0): return 90
+        case (-0x0001_0000, 0, 0, -0x0001_0000): return 180
+        case (0, -0x0001_0000, 0x0001_0000, 0): return 270
+        default: throw MP4DemuxerError.unsupportedTrackTransform
+        }
     }
 
     private static func parseSampleDescription(_ stsd: MP4Box, kind: MP4TrackKind, bytes b: [UInt8]) throws -> MP4SampleDescription {

@@ -1,10 +1,17 @@
 import XCTest
+import AVFoundation
 import Combine
 import Network
 import Openhongguo
 @testable import BeixiaoguoCore
 
 final class CoreTests: XCTestCase {
+    func testCustomEngineAudioPitchDefaultIsExplicitTimeDomain() {
+        XCTAssertEqual(PlaybackAudioPitchExperiment.systemDefault.customEngineAlgorithm, AVAudioTimePitchAlgorithm.timeDomain)
+        XCTAssertEqual(PlaybackAudioPitchExperiment.spectral.customEngineAlgorithm, AVAudioTimePitchAlgorithm.spectral)
+        XCTAssertEqual(PlaybackAudioPitchExperiment.varispeed.customEngineAlgorithm, AVAudioTimePitchAlgorithm.varispeed)
+    }
+
     func testDecodeHexKey() throws {
         let key = try decodeHexKey("00112233445566778899aabbccddeeff")
         XCTAssertEqual(key.count, 16)
