@@ -250,7 +250,7 @@ struct PlayerScreen: View {
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
             if player.duration - position <= 1.0 {
                 sleepChoice = .off
-                player.avPlayer.pause()
+                player.pausePlayback()
                 flashMessage("本集播放结束，已按定时设置暂停")
             }
         }
@@ -348,6 +348,16 @@ struct PlayerScreen: View {
             PlayerLayerSurface(
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
+                sampleBufferDisplayLayer: player.sampleBufferDisplayLayer,
+                onDisplayTick: { player.displayTick() },
+                onDisplayFailure: { detail in
+                    Task { @MainActor in
+                        await player.fallbackToAVPlayer(
+                            reason: detail,
+                            routeReason: .customEngineInitializationFailed
+                        )
+                    }
+                },
                 onReadyForDisplay: { ready in
                     if waitingForCommittedFrame {
                         if ready,
@@ -601,11 +611,17 @@ struct PlayerScreen: View {
 
     private var pictureInPictureButton: some View {
         Button {
-            pictureInPicture.start {
-                flashMessage("画中画暂不可用，请等待视频开始播放")
+            Task { @MainActor in
+                await player.fallbackToAVPlayer(
+                    reason: "System PiP remains attached to the AVPlayerLayer compatibility path",
+                    routeReason: .userSelectedAVPlayer
+                )
+                pictureInPicture.start {
+                    flashMessage("画中画暂不可用，请等待视频开始播放")
+                }
+                controlsVisible = true
+                scheduleAutoHide()
             }
-            controlsVisible = true
-            scheduleAutoHide()
         } label: {
             Image(systemName: "pip")
                 .font(.system(size: 18, weight: .semibold))
@@ -660,7 +676,14 @@ struct PlayerScreen: View {
                             orientationLockButton()
                             rotateButton(isLandscape: true)
                             playbackRateButton()
-                            AirPlayRouteButton()
+                            AirPlayRouteButton {
+                                Task { @MainActor in
+                                    await player.fallbackToAVPlayer(
+                                        reason: "AirPlay external playback requires AVPlayer",
+                                        routeReason: .airPlayVideoRequiresAVPlayer
+                                    )
+                                }
+                            }
                                 .frame(width: 38, height: 42)
                                 .accessibilityLabel("AirPlay")
                             moreOptionsButton()
@@ -866,7 +889,7 @@ struct PlayerScreen: View {
                             seekGestureStart = player.position
                             isScrubbing = true
                             autoHideTask?.cancel()
-                            if scrubWasPlaying { player.avPlayer.pause() }
+                            if scrubWasPlaying { player.pausePlayback() }
                         }
                         let fraction = min(1, max(0, value.location.x / geometry.size.width))
                         scrubPosition = Double(fraction) * player.duration
@@ -1638,12 +1661,12 @@ struct PlayerScreen: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("播放诊断信息")
                 .font(.system(size: 11, weight: .bold))
-            Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.avPlayer.rate))")
+            Text("状态：\(state)　设定：\(playbackRateText(player.speed))　实际：\(String(format: "%.2f×", player.playbackMediaClock.rate))")
             Text("当前引擎：\(player.playbackEngineDiagnostic)")
             Text("自研解码/渲染指标：尚未激活；未知值不按 0 处理")
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
-            Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.avPlayer.rate)))×")
+            Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.playbackMediaClock.rate)))×")
             Text("缓冲余量：\(bufferAheadText)")
             Text("canPlayFastForward：\(fastForwardCapability)")
             Text("isPlaybackBufferEmpty：\(bufferEmpty)")
@@ -1668,7 +1691,7 @@ struct PlayerScreen: View {
             Text("缓存窗口：已看[\(retainedText)] · 后续[\(upcomingText)]")
             Text("预热状态：\(player.prewarmStatus)")
             Text("等待原因：\(waitingReason)")
-            Text("播放对象：AVPlayerLayer / AVPlayer")
+            Text("播放对象：\(player.isUsingCustomMP4Engine ? "AVSampleBufferDisplayLayer / BeixiaoguoPlaybackCore" : "AVPlayerLayer / AVPlayer")")
         }
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .foregroundColor(.white.opacity(0.94))
@@ -1790,7 +1813,7 @@ struct PlayerScreen: View {
                 seekGestureStart = player.position
                 seekGestureTarget = player.position
                 seekGestureWasPlaying = player.isPlaying
-                if seekGestureWasPlaying { player.avPlayer.pause() }
+                if seekGestureWasPlaying { player.pausePlayback() }
             }
         }
 
@@ -2162,7 +2185,7 @@ struct PlayerScreen: View {
         if gestureMode == .seeking {
             seekGestureTarget = nil
             seekThumbnail.clearImage(after: 0.4)
-            if seekGestureWasPlaying && player.avPlayer.rate <= 0 { player.togglePlayback() }
+            if seekGestureWasPlaying && !player.playbackIsActivelyPlaying { player.resumePlayback() }
         }
         gestureStartPoint = nil
         gestureMode = .idle
@@ -2179,14 +2202,12 @@ struct PlayerScreen: View {
     }
 
     private func seekAndRestore(to seconds: Double, wasPlaying: Bool) {
-        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        player.avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-            guard wasPlaying else { return }
-            DispatchQueue.main.async {
-                if player.avPlayer.rate <= 0 {
-                    player.togglePlayback()
-                }
-                self.scheduleAutoHideAfterSeekResume()
+        Task { @MainActor in
+            let completed = await player.seekAndWait(to: seconds)
+            guard completed else { return }
+            if wasPlaying {
+                player.resumePlayback()
+                scheduleAutoHideAfterSeekResume()
             }
         }
     }
@@ -2490,8 +2511,27 @@ private struct TVHandoffGlyph: View {
 }
 
 private struct AirPlayRouteButton: UIViewRepresentable {
+    let onWillPresentRoutes: () -> Void
+
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var onWillPresentRoutes: () -> Void
+
+        init(onWillPresentRoutes: @escaping () -> Void) {
+            self.onWillPresentRoutes = onWillPresentRoutes
+        }
+
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            onWillPresentRoutes()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onWillPresentRoutes: onWillPresentRoutes)
+    }
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView(frame: .zero)
+        picker.delegate = context.coordinator
         picker.tintColor = .white
         picker.activeTintColor = .white
         picker.backgroundColor = .clear
@@ -2500,6 +2540,8 @@ private struct AirPlayRouteButton: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        context.coordinator.onWillPresentRoutes = onWillPresentRoutes
+        uiView.delegate = context.coordinator
         uiView.tintColor = .white
         uiView.activeTintColor = .white
     }
@@ -2638,6 +2680,14 @@ private final class PictureInPictureManager: NSObject, ObservableObject, AVPictu
     }
 }
 
+private final class PlayerSampleBufferDisplayLinkProxy: NSObject {
+    weak var target: PlayerLayerView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        target?.displayRefreshTick()
+    }
+}
+
 private final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
 
@@ -2647,7 +2697,12 @@ private final class PlayerLayerView: UIView {
 
     var onReadyForDisplay: ((Bool) -> Void)?
     var onVideoRectChange: ((CGRect) -> Void)?
+    var onDisplayTick: (() -> Bool)?
+    var onDisplayFailure: ((String) -> Void)?
     private var readyObservation: NSKeyValueObservation?
+    private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
+    private var displayLink: CADisplayLink?
+    private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
     private var lastReportedVideoRect = CGRect.null
 
     func reportVideoRect() {
@@ -2662,19 +2717,74 @@ private final class PlayerLayerView: UIView {
         onVideoRectChange?(rect)
     }
 
+    func configureSampleBufferLayer(
+        _ sampleBufferLayer: AVSampleBufferDisplayLayer?,
+        onDisplayTick: @escaping () -> Bool,
+        onDisplayFailure: @escaping (String) -> Void
+    ) {
+        self.onDisplayTick = onDisplayTick
+        self.onDisplayFailure = onDisplayFailure
+        if attachedSampleBufferLayer !== sampleBufferLayer {
+            attachedSampleBufferLayer?.removeFromSuperlayer()
+            attachedSampleBufferLayer = sampleBufferLayer
+            if let sampleBufferLayer {
+                sampleBufferLayer.videoGravity = .resizeAspect
+                sampleBufferLayer.frame = bounds
+                layer.addSublayer(sampleBufferLayer)
+                startDisplayLink()
+            } else {
+                stopDisplayLink()
+            }
+        }
+        attachedSampleBufferLayer?.frame = bounds
+    }
+
+    func displayRefreshTick() {
+        guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
+        if sampleBufferLayer.status == .failed {
+            onDisplayFailure?(
+                "AVSampleBufferDisplayLayer failed: " +
+                (sampleBufferLayer.error?.localizedDescription ?? "unknown renderer error")
+            )
+            return
+        }
+        if onDisplayTick?() == true {
+            // This is an enqueue/readiness signal, not proof of physical panel presentation.
+            onReadyForDisplay?(true)
+        }
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let proxy = PlayerSampleBufferDisplayLinkProxy()
+        proxy.target = self
+        let link = CADisplayLink(target: proxy, selector: #selector(PlayerSampleBufferDisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLinkProxy = proxy
+        displayLink = link
+    }
+
+    func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy = nil
+    }
+
     func observeReadyForDisplay() {
         readyObservation?.invalidate()
         readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             let ready = layer.isReadyForDisplay
             DispatchQueue.main.async {
-                self?.onReadyForDisplay?(ready)
-                self?.reportVideoRect()
+                guard let self, self.attachedSampleBufferLayer == nil else { return }
+                self.onReadyForDisplay?(ready)
+                self.reportVideoRect()
             }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        attachedSampleBufferLayer?.frame = bounds
         reportVideoRect()
     }
 
@@ -2692,12 +2802,17 @@ private final class PlayerLayerView: UIView {
 
     deinit {
         readyObservation?.invalidate()
+        displayLink?.invalidate()
+        attachedSampleBufferLayer?.removeFromSuperlayer()
     }
 }
 
 private struct PlayerLayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pictureInPicture: PictureInPictureManager
+    let sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
+    let onDisplayTick: () -> Bool
+    let onDisplayFailure: (String) -> Void
     let onReadyForDisplay: (Bool) -> Void
     let onVideoRectChange: (CGRect) -> Void
 
@@ -2705,7 +2820,14 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         let view = PlayerLayerView()
         view.onReadyForDisplay = onReadyForDisplay
         view.onVideoRectChange = onVideoRectChange
-        view.playerLayer.player = player
+        view.onDisplayTick = onDisplayTick
+        view.onDisplayFailure = onDisplayFailure
+        view.playerLayer.player = sampleBufferDisplayLayer == nil ? player : nil
+        view.configureSampleBufferLayer(
+            sampleBufferDisplayLayer,
+            onDisplayTick: onDisplayTick,
+            onDisplayFailure: onDisplayFailure
+        )
         view.observeReadyForDisplay()
         pictureInPicture.attach(to: view.playerLayer)
         return view
@@ -2714,12 +2836,25 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     func updateUIView(_ uiView: PlayerLayerView, context: Context) {
         uiView.onReadyForDisplay = onReadyForDisplay
         uiView.onVideoRectChange = onVideoRectChange
-        if uiView.playerLayer.player !== player {
-            uiView.playerLayer.player = player
+        uiView.onDisplayTick = onDisplayTick
+        uiView.onDisplayFailure = onDisplayFailure
+        let desiredPlayer: AVPlayer? = sampleBufferDisplayLayer == nil ? player : nil
+        if uiView.playerLayer.player !== desiredPlayer {
+            uiView.playerLayer.player = desiredPlayer
         }
         uiView.playerLayer.videoGravity = .resizeAspect
+        uiView.configureSampleBufferLayer(
+            sampleBufferDisplayLayer,
+            onDisplayTick: onDisplayTick,
+            onDisplayFailure: onDisplayFailure
+        )
         uiView.setNeedsLayout()
         pictureInPicture.attach(to: uiView.playerLayer)
+    }
+
+    static func dismantleUIView(_ uiView: PlayerLayerView, coordinator: ()) {
+        uiView.stopDisplayLink()
+        uiView.attachedSampleBufferLayer?.removeFromSuperlayer()
     }
 }
 
