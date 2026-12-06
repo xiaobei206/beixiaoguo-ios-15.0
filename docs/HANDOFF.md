@@ -1,3 +1,9 @@
+## P0-4 CI compile follow-up — fix queued after Run #259
+
+- Run #259 (`47633106619`, commit `05b483be539893b72bf67c9e23573fd828b22521`) passed the iOS 15 static gate and SDK v1.0.7 resolution, then failed in Swift compilation before tests or packaging.
+- The compiler reported that `PlaybackEngine.startPlaybackClockIfReady` referenced `VideoToolboxMP4PlaybackPipeline.hasEnqueuedFirstFrame` and `.isClockStarted`, while the underlying values existed only on the private `PlaybackClockStartState`.
+- Add public read-only, lock-protected accessors on the video pipeline. This exposes existing state without changing its transition behavior; re-run the full workflow before calling P0-4 complete.
+
 ## P0-4 AAC dual-renderer startup and flush serialization — integrated, CI pending
 
 - Reviewed the five dangling AAC candidate blobs against the actual `db79ef68ddaf9fab23b9d87ed10fc6372b2ff6c9` main sources. They were not committed blindly; the candidate changes were merged with additional lifecycle and concurrency corrections.

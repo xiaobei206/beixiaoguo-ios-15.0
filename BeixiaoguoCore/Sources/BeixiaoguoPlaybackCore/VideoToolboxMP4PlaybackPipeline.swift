@@ -459,6 +459,20 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return pendingSamples.count
     }
 
+    /// True when the first decoded video frame has been accepted by the display renderer.
+    public var hasEnqueuedFirstFrame: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clockStartState.hasEnqueuedFirstFrame
+    }
+
+    /// True only after the shared synchronizer has been started for this timeline.
+    public var isClockStarted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clockStartState.isClockStarted
+    }
+
     public var isFinishedSubmitting: Bool {
         lock.lock()
         defer { lock.unlock() }
