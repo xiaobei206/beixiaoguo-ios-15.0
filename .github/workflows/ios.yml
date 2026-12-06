@@ -164,9 +164,13 @@ jobs:
 
       - name: Publish and verify formal GitHub Release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::Missing Actions secret RELEASE_TOKEN. Configure a repository fine-grained token with Contents: read/write and Workflows: read/write."
+            exit 1
+          fi
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"

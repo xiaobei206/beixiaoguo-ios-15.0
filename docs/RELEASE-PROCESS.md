@@ -19,6 +19,12 @@ A green CI build is not a published release. This repository treats source, buil
 - `workflow_dispatch` with `publish_release=true` explicitly requests a formal Release after CI passes.
 - The legacy `publish-release` commit-message trigger remains temporarily supported for compatibility; new releases should use a matching version tag or the explicit workflow input.
 
+## Release credentials
+
+The built-in `GITHUB_TOKEN` failed to create v1.0.49 with HTTP 403 even though the job displayed `Contents: write`. The publish job therefore uses the repository Actions secret `RELEASE_TOKEN`, not the automatic token. Configure it under **Settings → Secrets and variables → Actions**.
+
+Use a fine-grained personal access token limited to this repository, with **Contents: Read and write** and **Workflows: Read and write**. Store the token value only as the `RELEASE_TOKEN` secret; never put it in source code or print it in logs. The workflow fails early in the publish step with a direct message if the secret is absent. If repository policy disallows that token, adjust the token's repository access or use an approved GitHub App token with equivalent repository permissions.
+
 ## Publish job's mandatory assertions
 
 The publish job must verify all of the following before reporting success:
