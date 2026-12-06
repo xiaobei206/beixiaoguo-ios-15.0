@@ -1,3 +1,9 @@
+## P1-4 CI portability correction — conditionally compile AVAudioSession observers
+
+- Run #264 (`47637629133`, commit `c195810513ef7136c7afc67087be22baa3f3b6ac`) passed static gates and SDK resolution, then failed during Swift compilation because SwiftPM also builds the shared Core target on macOS, where AVAudioSession is unavailable.
+- Keep app-scene background/foreground policy cross-platform, but wrap AVAudioSession observer properties, registration, and notification handlers in `#if os(iOS)`. The macOS test host should not attempt to compile iOS-only audio-session APIs.
+- Correct the unsupported-track-rotation diagnostic to interpolate the degree value. Re-run the complete iOS workflow before Release promotion.
+
 ## P1-4 lifecycle recovery — integrated, CI pending
 
 - `BeixiaoguoApp` now forwards background/foreground transitions to PlayerManager. A CustomMP4 engine without active native PiP pauses its shared synchronizer on background and resumes only if it was previously playing; active native PiP is left running under its dedicated DispatchSourceTimer.

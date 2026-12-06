@@ -45,7 +45,7 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
         case let .rendererFailed(reason):
             return "The SampleBuffer display renderer failed: \(reason)"
         case let .unsupportedTrackRotation(degrees):
-            return "The custom SampleBuffer renderer does not support a (degrees)-degree MP4 track rotation."
+            return "The custom SampleBuffer renderer does not support a \(degrees)-degree MP4 track rotation."
         case .unmatchedDecoderOutput:
             return "VideoToolbox returned a PTS that does not match an outstanding MP4 sample."
         }

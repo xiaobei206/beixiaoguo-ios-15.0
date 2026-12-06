@@ -297,10 +297,12 @@ public final class PlayerManager: ObservableObject {
     private var audioPitchBaselineAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
     private var sceneIsBackgrounded = false
     private var shouldResumeAfterBackground = false
-    private var shouldResumeAfterInterruption = false
     private var isRecoveringCustomRenderer = false
+#if os(iOS)
+    private var shouldResumeAfterInterruption = false
     private var audioInterruptionObserver: NSObjectProtocol?
     private var audioRouteChangeObserver: NSObjectProtocol?
+#endif
 
     // A wall-clock sampler is independent of AVPlayer's media-time observer, so it
     // continues to capture buffering/waiting while high-rate playback is stalled.
@@ -332,6 +334,7 @@ public final class PlayerManager: ObservableObject {
             }
         }
 #endif
+#if os(iOS)
         audioInterruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
@@ -346,6 +349,7 @@ public final class PlayerManager: ObservableObject {
         ) { [weak self] note in
             Task { @MainActor [weak self] in self?.handleAudioRouteChange(note) }
         }
+#endif
     }
 
     /// The app forwards scene transitions here. A CustomMP4 timeline is
@@ -386,6 +390,7 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+#if os(iOS)
     private func handleAudioSessionInterruption(_ notification: Notification) {
         guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
@@ -437,6 +442,7 @@ public final class PlayerManager: ObservableObject {
         sampleBufferPiPSession?.invalidatePlaybackState()
         onDiagnostic?("音频输出设备已移除：为避免外放惊扰，已暂停播放")
     }
+#endif
 
     public func play(
         series: Series,
