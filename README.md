@@ -1,3 +1,8 @@
+## v1.0.44 · CENC 解密 MP4 自研引擎接管与平滑弹幕时钟（Build 44 · iOS 15.0+）
+
+- 通过实际 CENC 内存解密输出进入 MP4 sample-table demuxer；仅在解析验证成功时接管，未知保护方案、未归一化 sample entry、未知 codec 与不支持 sample table 继续安全回退 AVPlayer。
+- 弹幕使用 CADisplayLink + CALayer 独立渲染，并以 host-time 平滑锚点连续推进；仅在 seek/倍速/暂停或媒体时钟漂移超过 80ms 时重新锚定，禁用位置/透明度隐式动画。
+
 ## v1.0.43 · AAC 双路预缓冲、EOS 与播放器生命周期加固（Build 43 · iOS 15.0+）
 
 - **AAC 与共享时钟：**将音频 enqueue、全量 Flush、部分 Flush、系统自动 Flush 恢复串行化；seek/stop/rebuild 使用全量 Flush，重复停止复用同一完成任务，降低旧音频跨 generation 和重复 Flush 清掉新队列的风险。首次起播在暂停共享时钟下进行有限 AAC 预灌，按 340 ms 墙钟目标和当前 0.5×–5× 倍速换算媒体 lead；视频首帧已 enqueue、AAC 达到预灌门槛后才启动共享时钟。
