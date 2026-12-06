@@ -759,6 +759,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
         task?.cancel()
         Task { await framePermitGate.cancel() }
+        Task { await frameCapacityGate.cancel() }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
@@ -1013,6 +1014,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
 
         task?.cancel()
         Task { await framePermitGate.cancel() }
+        Task { await frameCapacityGate.cancel() }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
