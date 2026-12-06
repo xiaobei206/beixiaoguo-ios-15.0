@@ -201,3 +201,11 @@
 - Fixed a P1 regression discovered during integration: prewarm's wait, post-delay, per-episode and active-body checks used the inactive AVPlayer's rate. They now use `playbackIsActivelyPlaying`, so prewarm continues during SampleBuffer playback. The iOS 15 static gate checks this active-engine contract and confirms prewarm no longer reads inactive AVPlayer time/rate.
 - Custom activation now reports the correct paused/playing state when a policy reload is performed while paused.
 - These changes await the next full static/compile/test/build run.
+
+## Prewarm gate completion — 2026-12-06
+
+- Run #245 (`0dfcaa5`) failed the strengthened prewarm guard because post-delay, per-episode and active-body branches still read the compatibility AVPlayer rate. All remaining checks in `schedulePrewarm()` now use the active engine state; a duplicate active-state predicate from the initial replacement was also removed.
+- The actual activation router switch now uses a non-optional local fallback reason, avoiding optional-enum pattern ambiguity.
+- The static gate now inspects the activation function itself and requires `PlaybackEngineRouter.route`, the custom-engine selection branch, and the RAM-backed `source: loader` argument. It can no longer pass merely because diagnostics call the router.
+- Runtime codec/queue/render/hardware diagnostics remain explicitly distinct from unmeasured physical presentation FPS, A/V offset and device disk-write observation.
+- The next run is the first one expected to reach SwiftPM after the P0 registration path and strengthened static checks; compiler results will determine any further fixes.

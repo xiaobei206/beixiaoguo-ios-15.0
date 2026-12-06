@@ -406,6 +406,12 @@ lab = Path("Beixiaoguo/Views/PlaybackLabView.swift").read_text()
 start = manager.index("private func schedulePrewarm()")
 end = manager.index("private static func mib(", start)
 prewarm = manager[start:end]
+activationStart = manager.index("private func activateCustomMP4EngineIfEligible(")
+activationEnd = manager.index("private func waitUntilReadyToPlay(", activationStart)
+activation = manager[activationStart:activationEnd]
+assert "PlaybackEngineRouter.route(" in activation, "PlaybackEngineRouter must make the actual activation decision, not only populate diagnostics."
+assert "route.engine == .beixiaoguoPlaybackCore" in activation, "Custom engine must only activate when the router selects it."
+assert "source: loader," in activation, "Custom engine must consume the active RAM-backed StreamLoader."
 assert "private var prewarmTaskID: UUID?" in manager, "Prewarm runs need unique task identity."
 assert "defer {" in prewarm and "self.prewarmTaskID == runID" in prewarm, "Every prewarm exit must clear only its own task."
 assert "!self.playbackIsActivelyPlaying" in prewarm, "Prewarm must wait for the active playback engine."

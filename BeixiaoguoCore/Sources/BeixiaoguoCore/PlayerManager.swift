@@ -211,7 +211,7 @@ public final class PlayerManager: ObservableObject {
                 "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames)",
                 "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
                 "hardwareCodecSupported=\(customMP4Engine.hardwareCodecSupported), runtimeHardwareAccelerated=\(runtimeHardware), hardwareState=\(customMP4Engine.hardwareDiagnosticDescription)",
-                "audioTimePitchAlgorithm=\(customMP4Engine.audioPitchAlgorithm.rawValue)",
+                "audioTimePitchAlgorithm=\(String(describing: customMP4Engine.audioPitchAlgorithm))",
                 "AV_sync_offset_ms=UNKNOWN(no independent audio/video renderer clock measurement)"
             ]
         } else {
@@ -1219,8 +1219,9 @@ public final class PlayerManager: ObservableObject {
             failureReason: isProtected ? .unsupportedEncryption : nil
         )
         guard route.engine == .beixiaoguoPlaybackCore, let loader else {
-            customEngineFallbackReason = route.fallbackReason ?? .customEngineUnavailable
-            switch customEngineFallbackReason {
+            let fallbackReason = route.fallbackReason ?? .customEngineUnavailable
+            customEngineFallbackReason = fallbackReason
+            switch fallbackReason {
             case .userSelectedAVPlayer:
                 customEngineFallbackDetail = "Playback Lab selected AVPlayer only"
             case .hlsRequiresAVPlayer:
@@ -1651,7 +1652,6 @@ public final class PlayerManager: ObservableObject {
             guard !Task.isCancelled,
                   requestGeneration == self.generation,
                   self.prewarmTaskID == runID,
-                  self.playbackIsActivelyPlaying,
                   self.playbackIsActivelyPlaying else { return }
 
             let delay = UInt64(self.labConfig.delaySeconds) * 1_000_000_000
@@ -1662,8 +1662,7 @@ public final class PlayerManager: ObservableObject {
             guard !Task.isCancelled,
                   requestGeneration == self.generation,
                   self.prewarmTaskID == runID,
-                  self.avPlayer.timeControlStatus == .playing,
-                  self.avPlayer.rate > 0 else { return }
+                  self.playbackIsActivelyPlaying else { return }
 
             let effectiveBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(
                 configuredMiB: self.labConfig.ramLimitMiB
@@ -1688,7 +1687,7 @@ public final class PlayerManager: ObservableObject {
                         guard !Task.isCancelled,
                               requestGeneration == self.generation,
                               self.prewarmTaskID == runID,
-                              self.avPlayer.rate > 0 else { break }
+                              self.playbackIsActivelyPlaying else { break }
 
                         let episode = self.episodeList[nextIndex]
                         let episodeNumber = episode.number
@@ -1835,7 +1834,7 @@ public final class PlayerManager: ObservableObject {
 
             guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
 
-            if bodyPrefetchEnabled, let loader = self.activeLoader, self.avPlayer.rate > 0 {
+            if bodyPrefetchEnabled, let loader = self.activeLoader, self.playbackIsActivelyPlaying {
                 let otherBytes = self.retainedCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
                     + self.prewarmCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
                 let activeTargetBytes = max(Int64(0), totalBudgetBytes - otherBytes)
