@@ -1,5 +1,6 @@
 import AVFoundation
 import CENC
+import BeixiaoguoPlaybackCore
 import Foundation
 import UniformTypeIdentifiers
 
@@ -714,7 +715,7 @@ private final class MemoryRangeReadSink: RangeSink, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard result == nil else { return false }
-        guard received.count <= expectedLength - data.count else { return false }
+        guard received.count <= expectedLength, data.count <= expectedLength - received.count else { return false }
         received.append(data)
         return true
     }

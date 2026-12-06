@@ -420,7 +420,8 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         )
         defer { loader.invalidate() }
 
-        XCTAssertEqual(try await loader.byteCount(), Int64(total))
+        let sourceSize = try await loader.byteCount()
+        XCTAssertEqual(sourceSize, Int64(total))
 
         let offset = 180 * 1024
         let length = 48 * 1024
@@ -433,7 +434,8 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         let prefixLength = 4_096
         let prefix = try await loader.read(offset: Int64(prefixOffset), length: prefixLength)
         XCTAssertEqual(prefix, payload.subdata(in: prefixOffset..<(prefixOffset + prefixLength)))
-        XCTAssertEqual(await loader.preloaded(), 64 * 1024)
+        let cachedPrefixBytes = await loader.preloaded()
+        XCTAssertEqual(cachedPrefixBytes, 64 * 1024)
         XCTAssertGreaterThanOrEqual(server.totalRequests, 2)
     }
 
