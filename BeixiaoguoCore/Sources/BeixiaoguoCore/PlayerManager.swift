@@ -383,20 +383,9 @@ public final class PlayerManager: ObservableObject {
 
     /// Keep the v1.0.37 permanent BGRA output on iOS 16+; iOS 15 attaches NV12 only during a swipe.
     public func beginVideoFrameCapture() {
-        if customMP4Engine != nil {
-            guard !isPreparingAVPlayerForCapture else { return }
-            isPreparingAVPlayerForCapture = true
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.fallbackToAVPlayer(
-                    reason: "Swipe transition requires AVPlayerItemVideoOutput",
-                    routeReason: .customEngineUnavailable
-                )
-                self.isPreparingAVPlayerForCapture = false
-                self.beginVideoFrameCapture()
-            }
-            return
-        }
+        // CustomMP4Engine retains one latest enqueued frame for a bounded preview;
+        // a swipe must not permanently move the active episode to AVPlayer.
+        if customMP4Engine != nil { return }
         if #available(iOS 16.0, *) { return }
         guard currentVideoOutput == nil, let item = avPlayer.currentItem else { return }
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
@@ -409,6 +398,7 @@ public final class PlayerManager: ObservableObject {
 
     /// Keep the permanent iOS 16+ output attached; remove only the temporary iOS 15 output.
     public func endVideoFrameCapture() {
+        if customMP4Engine != nil { return }
         if #available(iOS 16.0, *) { return }
         guard let output = currentVideoOutput else {
             currentVideoOutputItem = nil
@@ -422,6 +412,11 @@ public final class PlayerManager: ObservableObject {
     /// Capture the currently displayed frame for the outgoing transition slot.
     /// Reduce the pixel buffer before CGImage creation to cap transient memory.
     public func captureCurrentVideoFrame() -> CGImage? {
+        if let engine = customMP4Engine,
+           let frame = engine.latestEnqueuedVideoFrame {
+            return Self.makePreviewImage(from: CIImage(cvImageBuffer: frame.imageBuffer))
+                ?? currentEpisodePreview
+        }
         guard let output = currentVideoOutput,
               let item = avPlayer.currentItem,
               currentVideoOutputItem === item else {

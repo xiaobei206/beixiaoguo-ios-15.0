@@ -146,6 +146,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public var bufferedDecodedVideoFrames: Int { videoPipeline.bufferedDecodedFrames }
     public var droppedDecodedVideoFrames: Int { videoPipeline.droppedDecodedFrames }
     public var submittedAudioSamples: Int { audioPipeline?.submittedSamples ?? 0 }
+    public var latestEnqueuedVideoFrame: DecodedVideoFrame? { videoPipeline.latestEnqueuedFrame }
 
     private let lock = NSLock()
     private var started = false
@@ -163,7 +164,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         maximumQueuedFrames: Int = 12,
         audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
     ) async throws -> CustomMP4Engine {
-        let demuxer = try await MP4SampleTableDemuxer.open(source: source)
+        let windowedSource = MP4ByteSourceWindowCache(source: source)
+        let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
         return try CustomMP4Engine(
             demuxer: demuxer,
             maximumQueuedFrames: maximumQueuedFrames,

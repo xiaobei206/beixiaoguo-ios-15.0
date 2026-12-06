@@ -58,6 +58,7 @@ public final class PlaybackVideoOutputPump {
     private let lock = NSLock()
     private var reorderBuffer: PlaybackPTSReorderBuffer<DecodedVideoFrame>
     private var pendingEnqueue: DecodedVideoFrame?
+    private var mostRecentlyEnqueuedFrame: DecodedVideoFrame?
     private let scheduler: PlaybackDisplayScheduler
     private let enqueueHandler: EnqueueHandler
     private let onFrameSlotReleased: () -> Void
@@ -87,6 +88,13 @@ public final class PlaybackVideoOutputPump {
         return droppedFrameCount
     }
 
+    /// One bounded CVImageBuffer reference for an episode-transition preview.
+    public var lastEnqueuedFrame: DecodedVideoFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        return mostRecentlyEnqueuedFrame
+    }
+
     /// Accepts one asynchronous VideoToolbox output. Capacity exhaustion is
     /// explicit; callers must apply decode backpressure or fail over.
     public func receive(_ frame: DecodedVideoFrame) throws {
@@ -110,6 +118,7 @@ public final class PlaybackVideoOutputPump {
             let accepted = try enqueueHandler(pendingEnqueue)
             if accepted {
                 self.pendingEnqueue = nil
+                mostRecentlyEnqueuedFrame = pendingEnqueue
                 onFrameSlotReleased()
                 return PlaybackVideoOutputTick(
                     enqueuedFrame: true,
@@ -165,6 +174,7 @@ public final class PlaybackVideoOutputPump {
         let accepted = try enqueueHandler(selected.payload)
         if accepted {
             pendingEnqueue = nil
+            mostRecentlyEnqueuedFrame = selected.payload
             onFrameSlotReleased()
         }
 
@@ -183,6 +193,7 @@ public final class PlaybackVideoOutputPump {
         let discarded = reorderBuffer.count + (pendingEnqueue == nil ? 0 : 1)
         reorderBuffer.removeAll()
         pendingEnqueue = nil
+        mostRecentlyEnqueuedFrame = nil
         lock.unlock()
 
         for _ in 0..<discarded {
@@ -454,6 +465,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
     public var hardwareAccelerationEnabled: Bool? { decoder.isHardwareAccelerated }
     public var bufferedDecodedFrames: Int { outputPump.bufferedFrameCount }
     public var droppedDecodedFrames: Int { outputPump.droppedDecodedFrameCount }
+    /// Latest frame accepted by the renderer, not a physical-present counter.
+    public var latestEnqueuedFrame: DecodedVideoFrame? { outputPump.lastEnqueuedFrame }
 
     /// Presentation dimensions include pixel aspect ratio and clean aperture,
     /// matching the resizeAspect rectangle used by the SampleBuffer renderer.

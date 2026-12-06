@@ -58,6 +58,10 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         XCTAssertEqual(plan.samplesToDecode.map(\.index), [0, 1, 2, 3])
         XCTAssertEqual(plan.discardDecodedFramesBefore.value, 2_000)
 
+        let nearTailPlan = try track.seekPlan(to: CMTime(value: 4_000, timescale: 1_000))
+        XCTAssertEqual(nearTailPlan.targetSampleIndex, 1)
+        XCTAssertThrowsError(try track.seekPlan(to: CMTime(value: 5_000, timescale: 1_000)))
+
         let sample = try await demuxer.readSample(track.samples[2])
         XCTAssertEqual(sample, mediaBytes.subdata(in: 8..<12))
     }

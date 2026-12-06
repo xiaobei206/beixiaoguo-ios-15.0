@@ -74,9 +74,8 @@ public final class SampleBufferVideoRenderer {
     public init(synchronizer: AVSampleBufferRenderSynchronizer) {
         self.synchronizer = synchronizer
         displayLayer = AVSampleBufferDisplayLayer()
-        displayLayer.controlTimebase = synchronizer.timebase
         displayLayer.videoGravity = .resizeAspect
-        // Register this layer with the shared clock, not just its timebase.
+        // The synchronizer owns this renderer's timeline after attachment.
         synchronizer.addRenderer(displayLayer)
     }
 
@@ -146,7 +145,4 @@ public final class SampleBufferVideoRenderer {
         }
     }
 
-    public func resynchronizeToClock() {
-        displayLayer.controlTimebase = synchronizer.timebase
-    }
 }

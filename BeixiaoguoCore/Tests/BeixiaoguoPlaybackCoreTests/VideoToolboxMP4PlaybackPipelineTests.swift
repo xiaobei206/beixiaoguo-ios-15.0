@@ -151,6 +151,20 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         }
     }
 
+    func testOutputPumpRetainsLatestSuccessfullyEnqueuedPreviewFrame() throws {
+        let first = try frame(time(10), generation: 7)
+        let second = try frame(time(20), generation: 7)
+        let pump = PlaybackVideoOutputPump(capacity: 2, enqueue: { _ in true })
+        try pump.receive(first)
+        _ = try pump.displayTick(mediaTime: time(10), safeBefore: time(11))
+        XCTAssertEqual(pump.lastEnqueuedFrame?.generation, 7)
+        try pump.receive(second)
+        _ = try pump.displayTick(mediaTime: time(20), safeBefore: time(21))
+        XCTAssertEqual(pump.lastEnqueuedFrame?.presentationTime.value, 20)
+        pump.flush()
+        XCTAssertNil(pump.lastEnqueuedFrame)
+    }
+
     func testReorderBufferStrictBoundaryAndPositiveInfinityDrain() throws {
         var queue = PlaybackPTSReorderBuffer<String>(capacity: 4)
         try queue.insert("earlier", presentationTime: time(49))

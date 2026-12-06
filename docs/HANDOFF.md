@@ -270,3 +270,14 @@
 - Speed-change result telemetry now reads the active playback clock. High-rate sampling (2× and above) has a dedicated CustomMP4Engine branch measuring media-time delta against wall time, and reports the actual synchronizer rate, decoded queue, dropped frames and selected AAC pitch algorithm.
 - AVPlayer `loadedTimeRanges`-based buffer-ahead is explicitly UNKNOWN for SampleBuffer playback; decoded queue frames are reported as a separate metric.
 - Static checks now require that distinction.
+
+
+## v1.0.43 development — renderer clock, paused-first-frame, MP4 range cache and tail seek (2026-12-06)
+
+- Main base: `0491827e452a14f9c2dbefd044ef0ff858b78681` (v1.0.42 / Build 42). Removed manual `AVSampleBufferDisplayLayer.controlTimebase` writes. The display layer is attached through `AVSampleBufferRenderSynchronizer.addRenderer`, whose documented contract places the renderer under synchronizer control; audio remains attached first and video joins the same synchronizer.
+- Added a deterministic clock-start state used by VideoToolboxMP4PlaybackPipeline. It separately tracks first-frame enqueue, whether the shared clock has started, and user pause. Resume after a paused first enqueue starts the clock; resume before the first frame waits for it.
+- Added a bounded 256 KiB block-aligned, 4 MiB LRU MP4ByteSource cache with same-block in-flight request coalescing. CustomMP4Engine.open now feeds the demuxer through it, avoiding one tiny HTTP Range task for each compressed sample while retaining exact reads and a fixed RAM ceiling.
+- MP4 seek now selects the final in-range sample when the requested time falls inside that sample's presentation interval. It still rejects times beyond the final sample end. Added a table-derived `presentationEndTime` for EOS work; it is not a measured display timestamp.
+- Swipe preview no longer forces CustomMP4Engine to AVPlayer. The output pump retains one latest successfully enqueued CVImageBuffer reference for a reduced-size transition preview. This is an enqueue snapshot, not proof of physical display presentation.
+- Added deterministic tests for clock state, synchronizer registration, range coalescing/LRU/bounds, preview retention and near-tail seek. CI and build evidence are pending; no real-device playback or PiP result is claimed.
+- Remaining before production acceptance: P0-3/P0-4/P0-5, CENC route eligibility, native SampleBuffer PiP/background driver, track rotation and lifecycle recovery. P1-2/P1-3/P1-6 may carry to v1.0.44 as requested.

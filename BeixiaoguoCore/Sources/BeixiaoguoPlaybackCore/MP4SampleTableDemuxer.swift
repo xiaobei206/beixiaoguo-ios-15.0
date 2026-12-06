@@ -92,13 +92,30 @@ public struct MP4SampleTableTrack {
     public let editList: [MP4EditSegment]
     public let samples: [MP4IndexedSample]
 
+    /// Sample-table-derived final presentation boundary, not a measured display timestamp.
+    public var presentationEndTime: CMTime? {
+        samples.filter(\.isInPresentationRange).map {
+            CMTimeAdd($0.presentationTime, $0.duration)
+        }.filter(\.isNumeric).max(by: {
+            CMTimeCompare($0, $1) < 0
+        })
+    }
+
     public func seekPlan(to target: CMTime) throws -> MP4SeekPlan {
         guard target.isNumeric, !samples.isEmpty else {
             throw MP4DemuxerError.seekTargetOutOfRange
         }
-        guard let targetSample = samples
-            .filter({ $0.isInPresentationRange && CMTimeCompare($0.presentationTime, target) >= 0 })
-            .min(by: { CMTimeCompare($0.presentationTime, $1.presentationTime) < 0 }) else {
+        let presentationSamples = samples.filter(\.isInPresentationRange)
+        let targetSample = presentationSamples
+            .filter({ CMTimeCompare($0.presentationTime, target) >= 0 })
+            .min(by: { CMTimeCompare($0.presentationTime, $1.presentationTime) < 0 })
+            ?? presentationSamples.max(by: {
+                CMTimeCompare($0.presentationTime, $1.presentationTime) < 0
+            }).flatMap { finalSample in
+                let finalSampleEnd = CMTimeAdd(finalSample.presentationTime, finalSample.duration)
+                return CMTimeCompare(target, finalSampleEnd) <= 0 ? finalSample : nil
+            }
+        guard let targetSample else {
             throw MP4DemuxerError.seekTargetOutOfRange
         }
 

@@ -196,4 +196,44 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(clock.rate, 0)
     }
 
+    func testSampleBufferRenderersShareOneSynchronizer() {
+        let clock = SampleBufferPlaybackClock()
+        let video = SampleBufferVideoRenderer(synchronizer: clock.synchronizer)
+        let attached = clock.synchronizer.renderers
+        XCTAssertTrue(attached.contains { ($0 as AnyObject) === clock.audioRenderer })
+        XCTAssertTrue(attached.contains { ($0 as AnyObject) === video.displayLayer })
+        XCTAssertTrue(video.synchronizer === clock.synchronizer)
+        XCTAssertNotNil(clock.timebase)
+        XCTAssertNotNil(video.displayLayer.controlTimebase)
+    }
+
+    func testPausedFirstFrameThenResumeStartsClockExactlyOnce() {
+        var state = PlaybackClockStartState(initiallyPaused: true)
+        XCTAssertEqual(state.firstFrameEnqueued(), .none)
+        XCTAssertTrue(state.hasEnqueuedFirstFrame)
+        XCTAssertFalse(state.isClockStarted)
+        XCTAssertEqual(state.resume(), .start)
+        state.markClockStarted()
+        XCTAssertEqual(state.resume(), .resume)
+        XCTAssertEqual(state.firstFrameEnqueued(), .none)
+    }
+
+    func testResumeBeforeFirstFrameWaitsForEnqueue() {
+        var state = PlaybackClockStartState(initiallyPaused: true)
+        XCTAssertEqual(state.resume(), .none)
+        XCTAssertEqual(state.firstFrameEnqueued(), .start)
+        state.markClockStarted()
+        XCTAssertTrue(state.isClockStarted)
+        XCTAssertFalse(state.isUserPaused)
+    }
+
+    func testNormalStartPauseResumeStateTransitions() {
+        var state = PlaybackClockStartState()
+        XCTAssertEqual(state.firstFrameEnqueued(), .start)
+        state.markClockStarted()
+        state.pause()
+        XCTAssertEqual(state.resume(), .resume)
+        XCTAssertTrue(state.isClockStarted)
+    }
+
 }

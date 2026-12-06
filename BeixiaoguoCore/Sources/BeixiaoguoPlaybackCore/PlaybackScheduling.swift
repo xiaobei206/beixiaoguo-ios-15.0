@@ -227,6 +227,39 @@ public struct PlaybackDisplayScheduler {
     }
 }
 
+public enum PlaybackClockStartAction: Equatable {
+    case none
+    case start
+    case resume
+}
+
+/// Separates first-frame availability from whether the shared clock has started.
+public struct PlaybackClockStartState: Equatable {
+    public private(set) var hasEnqueuedFirstFrame = false
+    public private(set) var isClockStarted = false
+    public private(set) var isUserPaused: Bool
+
+    public init(initiallyPaused: Bool = false) {
+        isUserPaused = initiallyPaused
+    }
+
+    public mutating func firstFrameEnqueued() -> PlaybackClockStartAction {
+        hasEnqueuedFirstFrame = true
+        guard !isUserPaused, !isClockStarted else { return .none }
+        return .start
+    }
+
+    public mutating func pause() { isUserPaused = true }
+
+    public mutating func resume() -> PlaybackClockStartAction {
+        isUserPaused = false
+        guard hasEnqueuedFirstFrame else { return .none }
+        return isClockStarted ? .resume : .start
+    }
+
+    public mutating func markClockStarted() { isClockStarted = true }
+}
+
 /// The automatic strategy is intentionally limited to progressive MP4.
 /// HLS, AirPlay video routing, unsupported containers and any custom-engine
 /// initialization failure remain on AVPlayer.
