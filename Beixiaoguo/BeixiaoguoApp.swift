@@ -38,7 +38,16 @@ struct BeixiaoguoApp: App {
                     appearance == "dark" ? .dark : nil
                 )
                 .onChange(of: scenePhase) { phase in
-                    if phase != .active { model.player.saveProgress() }
+                    switch phase {
+                    case .background:
+                        model.player.applicationDidEnterBackground()
+                    case .active:
+                        model.player.applicationWillEnterForeground()
+                    case .inactive:
+                        model.player.saveProgress()
+                    @unknown default:
+                        model.player.saveProgress()
+                    }
                 }
         }
     }

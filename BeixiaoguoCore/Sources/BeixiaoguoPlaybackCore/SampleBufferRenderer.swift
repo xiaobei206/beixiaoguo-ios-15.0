@@ -218,6 +218,30 @@ public final class SampleBufferVideoRenderer {
         return displayLayer.isReadyForMoreMediaData
     }
 
+    /// A renderer that entered the system's decoder-resource failure state must
+    /// be flushed before use. The owning engine then rebuilds its decoder and
+    /// prerolls a new SampleBuffer timeline.
+    public var requiresFlushToResumeDecoding: Bool {
+        if #available(iOS 17.0, macOS 14.0, *) {
+            return displayLayer.sampleBufferRenderer.requiresFlushToResumeDecoding
+        }
+        return displayLayer.requiresFlushToResumeDecoding
+    }
+
+    public var isFailed: Bool {
+        if #available(iOS 17.0, macOS 14.0, *) {
+            return displayLayer.sampleBufferRenderer.status == .failed
+        }
+        return displayLayer.status == .failed
+    }
+
+    public var failureDescription: String? {
+        if #available(iOS 17.0, macOS 14.0, *) {
+            return displayLayer.sampleBufferRenderer.error?.localizedDescription
+        }
+        return displayLayer.error?.localizedDescription
+    }
+
     /// False indicates renderer backpressure. The caller decides whether to
     /// retry or drop the decoded frame at the next display tick.
     @discardableResult

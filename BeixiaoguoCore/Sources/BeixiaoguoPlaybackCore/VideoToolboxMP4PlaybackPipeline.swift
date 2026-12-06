@@ -13,6 +13,8 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case invalidStartSampleIndex
     case seekStartIsNotSyncSample
     case rendererSynchronizerMismatch
+    case rendererRequiresFlush
+    case rendererFailed(String)
     case unsupportedTrackRotation(Int)
     case unmatchedDecoderOutput
 
@@ -38,6 +40,10 @@ public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
             return "The requested decode start sample is not a sync sample."
         case .rendererSynchronizerMismatch:
             return "A reused video renderer belongs to a different synchronizer."
+        case .rendererRequiresFlush:
+            return "The SampleBuffer display renderer requires a flush before it can decode again."
+        case let .rendererFailed(reason):
+            return "The SampleBuffer display renderer failed: \(reason)"
         case let .unsupportedTrackRotation(degrees):
             return "The custom SampleBuffer renderer does not support a (degrees)-degree MP4 track rotation."
         case .unmatchedDecoderOutput:
@@ -625,6 +631,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
     /// samples with PTS <= that frame have completed VideoToolbox output.
     @discardableResult
     public func displayTick() throws -> PlaybackVideoOutputTick {
+        if videoRenderer.requiresFlushToResumeDecoding {
+            throw VideoToolboxMP4PipelineError.rendererRequiresFlush
+        }
+        if videoRenderer.isFailed {
+            throw VideoToolboxMP4PipelineError.rendererFailed(
+                videoRenderer.failureDescription ?? "renderer status is failed"
+            )
+        }
         lock.lock()
         defer { lock.unlock() }
         guard !stopped else {

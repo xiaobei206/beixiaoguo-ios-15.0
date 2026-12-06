@@ -295,6 +295,12 @@ public final class PlayerManager: ObservableObject {
     private weak var metadataLoggedItem: AVPlayerItem?
     private weak var audioPitchExperimentItem: AVPlayerItem?
     private var audioPitchBaselineAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
+    private var sceneIsBackgrounded = false
+    private var shouldResumeAfterBackground = false
+    private var shouldResumeAfterInterruption = false
+    private var isRecoveringCustomRenderer = false
+    private var audioInterruptionObserver: NSObjectProtocol?
+    private var audioRouteChangeObserver: NSObjectProtocol?
 
     // A wall-clock sampler is independent of AVPlayer's media-time observer, so it
     // continues to capture buffering/waiting while high-rate playback is stalled.
@@ -326,6 +332,110 @@ public final class PlayerManager: ObservableObject {
             }
         }
 #endif
+        audioInterruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in self?.handleAudioSessionInterruption(note) }
+        }
+        audioRouteChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in self?.handleAudioRouteChange(note) }
+        }
+    }
+
+    /// The app forwards scene transitions here. A CustomMP4 timeline is
+    /// paused when the app backgrounds without native PiP; active PiP remains
+    /// driven by its background-safe display timer.
+    public func applicationDidEnterBackground() {
+        guard !sceneIsBackgrounded else { return }
+        sceneIsBackgrounded = true
+        saveProgress()
+        guard customMP4Engine != nil, !isCustomSampleBufferPiPActive else { return }
+        shouldResumeAfterBackground = playbackIsActivelyPlaying
+        if shouldResumeAfterBackground {
+            customMP4Engine?.pause()
+            isPlaying = false
+            sampleBufferPiPSession?.invalidatePlaybackState()
+        }
+    }
+
+    public func applicationWillEnterForeground() {
+        guard sceneIsBackgrounded else { return }
+        sceneIsBackgrounded = false
+        guard shouldResumeAfterBackground else { return }
+        shouldResumeAfterBackground = false
+        guard let engine = customMP4Engine else { return }
+        do {
+            try engine.setRate(speed)
+            try engine.resume()
+            isPlaying = true
+            sampleBufferPiPSession?.invalidatePlaybackState()
+            onDiagnostic?("前台恢复：自研 MP4 解码器与共享时钟已重新预热")
+        } catch {
+            Task { @MainActor [weak self] in
+                await self?.fallbackToAVPlayer(
+                    reason: "CustomMP4Engine foreground resume failed: \(error.localizedDescription)",
+                    routeReason: .customEngineInitializationFailed
+                )
+            }
+        }
+    }
+
+    private func handleAudioSessionInterruption(_ notification: Notification) {
+        guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        switch type {
+        case .began:
+            shouldResumeAfterInterruption = playbackIsActivelyPlaying
+            guard shouldResumeAfterInterruption else { return }
+            if let engine = customMP4Engine {
+                engine.pause()
+            } else {
+                avPlayer.pause()
+            }
+            isPlaying = false
+            sampleBufferPiPSession?.invalidatePlaybackState()
+            onDiagnostic?("音频会话中断：已暂停当前播放")
+        case .ended:
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+            let shouldResume = shouldResumeAfterInterruption && options.contains(.shouldResume)
+            shouldResumeAfterInterruption = false
+            guard shouldResume else { return }
+            if sceneIsBackgrounded && !isCustomSampleBufferPiPActive {
+                shouldResumeAfterBackground = true
+                return
+            }
+            resumeAtSelectedSpeed(path: "audio_interruption_ended")
+            sampleBufferPiPSession?.invalidatePlaybackState()
+            onDiagnostic?("音频会话中断结束：按系统 shouldResume 恢复播放")
+        @unknown default:
+            shouldResumeAfterInterruption = false
+        }
+    }
+
+    private func handleAudioRouteChange(_ notification: Notification) {
+        let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        guard let rawReason,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+              reason == .oldDeviceUnavailable else { return }
+
+        // Do not resume automatically after a headset/output device is removed.
+        shouldResumeAfterInterruption = false
+        shouldResumeAfterBackground = false
+        if let engine = customMP4Engine {
+            engine.pause()
+        } else {
+            avPlayer.pause()
+        }
+        isPlaying = false
+        sampleBufferPiPSession?.invalidatePlaybackState()
+        onDiagnostic?("音频输出设备已移除：为避免外放惊扰，已暂停播放")
     }
 
     public func play(
@@ -648,6 +758,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func pausePlayback() {
+        if sceneIsBackgrounded { shouldResumeAfterBackground = false }
         if let customMP4Engine {
             customMP4Engine.pause()
         } else {
@@ -684,6 +795,55 @@ public final class PlayerManager: ObservableObject {
         else { resumePlayback() }
     }
 
+    private func recoverCustomRendererAfterFailure(
+        _ engine: CustomMP4Engine,
+        reason: String
+    ) {
+        guard customMP4Engine === engine, !isRecoveringCustomRenderer else { return }
+        isRecoveringCustomRenderer = true
+        let requestedTime = engine.mediaClock.currentTime
+        let target = requestedTime.isNumeric
+            ? requestedTime
+            : CMTime(seconds: max(0, position), preferredTimescale: 600)
+        let shouldResume = playbackIsActivelyPlaying
+
+        Task { @MainActor [weak self, weak engine] in
+            guard let self, let engine, self.customMP4Engine === engine else {
+                self?.isRecoveringCustomRenderer = false
+                return
+            }
+            let rebuilt = await engine.seek(to: target)
+            guard self.customMP4Engine === engine else {
+                self.isRecoveringCustomRenderer = false
+                return
+            }
+            if rebuilt {
+                do {
+                    if shouldResume {
+                        try engine.setRate(self.speed)
+                        try engine.resume()
+                    } else {
+                        engine.pause()
+                    }
+                    self.isPlaying = shouldResume
+                    self.sampleBufferPiPSession?.invalidatePlaybackState()
+                    self.onDiagnostic?("SampleBuffer renderer 已 Flush；旧 VT generation 已停止，新解码器与共享时钟已重新预热")
+                    self.isRecoveringCustomRenderer = false
+                    return
+                } catch {
+                    self.onDiagnostic?("SampleBuffer renderer 重建后恢复失败：\(error.localizedDescription)")
+                }
+            }
+            self.isRecoveringCustomRenderer = false
+            await self.fallbackToAVPlayer(
+                reason: "SampleBuffer renderer recovery failed ((reason)); fallback to AVPlayer",
+                routeReason: .customEngineInitializationFailed,
+                targetTime: target,
+                resume: shouldResume
+            )
+        }
+    }
+
     @discardableResult
     public func displayTick() -> Bool {
         // Once native PiP is active, a background-safe timer drives this engine.
@@ -714,6 +874,18 @@ public final class PlayerManager: ObservableObject {
             isPlaying = !engine.mediaClock.isPaused
             return tick.enqueuedFrame
         } catch {
+            if let rendererError = error as? VideoToolboxMP4PipelineError {
+                switch rendererError {
+                case .rendererRequiresFlush, .rendererFailed:
+                    recoverCustomRendererAfterFailure(
+                        engine,
+                        reason: rendererError.localizedDescription
+                    )
+                    return false
+                default:
+                    break
+                }
+            }
             Task { @MainActor [weak self] in
                 await self?.fallbackToAVPlayer(
                     reason: "Custom renderer displayTick failed: \(error.localizedDescription)",

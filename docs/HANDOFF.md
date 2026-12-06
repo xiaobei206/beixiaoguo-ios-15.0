@@ -1,3 +1,11 @@
+## P1-4 lifecycle recovery — integrated, CI pending
+
+- `BeixiaoguoApp` now forwards background/foreground transitions to PlayerManager. A CustomMP4 engine without active native PiP pauses its shared synchronizer on background and resumes only if it was previously playing; active native PiP is left running under its dedicated DispatchSourceTimer.
+- PlayerManager observes AVAudioSession interruption and route-change notifications. Interruption begin pauses active playback; interruption end resumes only when the system supplies `shouldResume`. Removing an output device pauses without auto-resuming into the speaker.
+- Renderer status and `requiresFlushToResumeDecoding` are exposed by the iOS 15/16 display-layer path and the iOS 17+ sampleBufferRenderer path. Foreground display failure triggers a seek-based generation rebuild: old VT decoder is stopped/invalidation-drained, display renderer is flushed, a new VideoToolbox pipeline and AAC cursor are rebuilt, and the shared clock is re-primed. Failed recovery uses the existing AVPlayer fallback.
+- Native PiP keeps its background-safe timer path; PiP pump failure still uses the pre-existing safe AVPlayer fallback. Real PiP interruption/route/background behavior and device renderer-failure recovery remain unverified on hardware.
+- Deterministic CI and Simulator/Archive verification are pending for this lifecycle integration.
+
 ## P1-5 track rotation and P1-7 audio pitch default — hardening integrated, CI pending
 
 - MP4 `tkhd` parsing now reads the 3×3 track transform matrix, recognizes 0°/90°/180°/270°, and records the rotation on the track. The CustomMP4 VideoToolbox path explicitly supports only 0°; 90°/180°/270° remain on AVPlayer rather than displaying with a wrong aspect/transform. Unknown or non-orthogonal matrices fail closed.
