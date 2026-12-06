@@ -612,17 +612,18 @@ struct PlayerScreen: View {
 
     private var pictureInPictureButton: some View {
         Button {
-            Task { @MainActor in
-                await player.fallbackToAVPlayer(
-                    reason: "System PiP remains attached to the AVPlayerLayer compatibility path",
-                    routeReason: .pictureInPictureRequiresAVPlayer
-                )
+            if player.isUsingCustomMP4Engine {
+                guard player.startCustomSampleBufferPiP() else {
+                    flashMessage("自研画中画当前尚未就绪，当前播放引擎保持不变")
+                    return
+                }
+            } else {
                 pictureInPicture.start {
                     flashMessage("画中画暂不可用，请等待视频开始播放")
                 }
-                controlsVisible = true
-                scheduleAutoHide()
             }
+            controlsVisible = true
+            scheduleAutoHide()
         } label: {
             Image(systemName: "pip")
                 .font(.system(size: 18, weight: .semibold))

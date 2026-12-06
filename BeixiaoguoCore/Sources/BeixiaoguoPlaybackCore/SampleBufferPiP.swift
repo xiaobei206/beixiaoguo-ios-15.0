@@ -81,10 +81,12 @@ public final class SampleBufferPiPDelegate: NSObject, AVPictureInPictureSampleBu
 /// Owns the content source, controller and strongly retained delegate.
 /// AVPictureInPictureController.ContentSource holds the delegate weakly, so
 /// this owner must remain alive for the complete PiP session.
-public final class SampleBufferPiPSession {
+public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControllerDelegate {
     public let delegate: SampleBufferPiPDelegate
     public let contentSource: AVPictureInPictureController.ContentSource
     public let controller: AVPictureInPictureController
+    public var onActiveStateChanged: ((Bool) -> Void)?
+    public var onFailure: ((Error) -> Void)?
 
     public static var isSupported: Bool {
         AVPictureInPictureController.isPictureInPictureSupported()
@@ -106,6 +108,8 @@ public final class SampleBufferPiPSession {
         self.delegate = delegate
         self.contentSource = contentSource
         self.controller = controller
+        super.init()
+        controller.delegate = self
     }
 
     public var isPictureInPictureActive: Bool {
@@ -116,9 +120,11 @@ public final class SampleBufferPiPSession {
         controller.isPictureInPicturePossible
     }
 
-    public func start() {
-        guard isPictureInPicturePossible else { return }
+    @discardableResult
+    public func start() -> Bool {
+        guard isPictureInPicturePossible else { return false }
         controller.startPictureInPicture()
+        return true
     }
 
     public func stop() {
@@ -130,5 +136,72 @@ public final class SampleBufferPiPSession {
     /// paused state and playable time range from the shared media clock.
     public func invalidatePlaybackState() {
         controller.invalidatePlaybackState()
+    }
+
+    public func pictureInPictureControllerDidStartPictureInPicture(
+        _ pictureInPictureController: AVPictureInPictureController
+    ) {
+        onActiveStateChanged?(true)
+    }
+
+    public func pictureInPictureControllerDidStopPictureInPicture(
+        _ pictureInPictureController: AVPictureInPictureController
+    ) {
+        onActiveStateChanged?(false)
+    }
+
+    public func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        failedToStartPictureInPictureWithError error: Error
+    ) {
+        onFailure?(error)
+    }
+}
+
+/// Drives SampleBuffer video output while PiP keeps the application active.
+/// This serial timer remains independent of the foreground CADisplayLink.
+public final class SampleBufferPiPDisplayPump {
+    private let queue = DispatchQueue(
+        label: "com.beixiaoguo.playback.sample-buffer-pip-display",
+        qos: .userInitiated
+    )
+    private let lock = NSLock()
+    private var timer: DispatchSourceTimer?
+
+    public init() {}
+
+    public func start(
+        interval: DispatchTimeInterval = .milliseconds(16),
+        tick: @escaping () throws -> Void,
+        onFailure: @escaping (Error) -> Void
+    ) {
+        stop()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            do {
+                try tick()
+            } catch {
+                self?.stop()
+                onFailure(error)
+            }
+        }
+        lock.lock()
+        self.timer = timer
+        lock.unlock()
+        timer.resume()
+    }
+
+    public func stop() {
+        lock.lock()
+        let current = timer
+        timer = nil
+        lock.unlock()
+        current?.setEventHandler {}
+        current?.cancel()
+    }
+
+    deinit {
+        stop()
     }
 }

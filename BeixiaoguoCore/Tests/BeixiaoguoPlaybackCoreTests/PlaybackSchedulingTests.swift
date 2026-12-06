@@ -237,4 +237,55 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertTrue(state.isClockStarted)
     }
 
+    func testDecodeAheadMedianIgnoresVFRShortOutlier() {
+        let durations = [
+            CMTime(value: 33, timescale: 1_000),
+            CMTime(value: 33, timescale: 1_000),
+            CMTime(value: 1, timescale: 1_000),
+            CMTime(value: 34, timescale: 1_000),
+            CMTime(value: 33, timescale: 1_000)
+        ]
+        let median = PlaybackDecodeAheadPolicy.medianPositiveFrameInterval(durations)
+        XCTAssertEqual(median?.value, 33)
+        XCTAssertEqual(median?.timescale, 1_000)
+    }
+
+    func testDecodeAheadWallClockTargetScalesAcrossSupportedRates() {
+        for rate: Float in [0.5, 1.0, 2.0, 3.0, 4.0, 5.0] {
+            let lead = PlaybackDecodeAheadPolicy.mediaLead(wallClockSeconds: 0.34, playbackRate: rate)
+            XCTAssertNotNil(lead)
+            XCTAssertEqual(CMTimeGetSeconds(lead!), 0.34 * Double(rate), accuracy: 0.0001)
+        }
+    }
+
+    func testAdaptiveQueueCapacityHonorsReorderMemoryAndHardBounds() {
+        let capacity = PlaybackDecodeAheadPolicy.recommendedQueueCapacity(
+            requestedMinimum: 12,
+            reorderDepth: 6,
+            decoderInFlightLimit: 4,
+            safetyMargin: 2,
+            nominalFrameInterval: CMTime(value: 1, timescale: 30),
+            targetWallClockSeconds: 0.34,
+            maximumPlaybackRate: 5.0,
+            bytesPerFrame: 3 * 1024 * 1024,
+            memoryBudgetBytes: 256 * 1024 * 1024
+        )
+        XCTAssertEqual(capacity, 63)
+        XCTAssertLessThanOrEqual(capacity ?? 65, 64)
+
+        let tooSmallMemory = PlaybackDecodeAheadPolicy.recommendedQueueCapacity(
+            requestedMinimum: 12,
+            reorderDepth: 12,
+            decoderInFlightLimit: 4,
+            safetyMargin: 2,
+            nominalFrameInterval: CMTime(value: 1, timescale: 30),
+            targetWallClockSeconds: 0.34,
+            maximumPlaybackRate: 5.0,
+            bytesPerFrame: 8 * 1024 * 1024,
+            memoryBudgetBytes: 32 * 1024 * 1024
+        )
+        XCTAssertNil(tooSmallMemory)
+    }
+
+
 }

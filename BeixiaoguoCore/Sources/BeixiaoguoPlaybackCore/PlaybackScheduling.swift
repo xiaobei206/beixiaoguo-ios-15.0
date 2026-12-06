@@ -260,6 +260,82 @@ public struct PlaybackClockStartState: Equatable {
     public mutating func markClockStarted() { isClockStarted = true }
 }
 
+
+/// Video decode-ahead policy uses robust track timing and an explicit memory
+/// budget. Its target is a wall-clock lead converted to media time at the
+/// requested playback rate.
+public enum PlaybackDecodeAheadPolicy {
+    public static func medianPositiveFrameInterval(_ durations: [CMTime]) -> CMTime? {
+        let valid = durations.filter {
+            $0.isNumeric && CMTimeCompare($0, .zero) > 0
+        }.sorted { CMTimeCompare($0, $1) < 0 }
+        guard !valid.isEmpty else { return nil }
+        let middle = valid.count / 2
+        if valid.count.isMultiple(of: 2) {
+            return CMTimeMultiplyByRatio(
+                CMTimeAdd(valid[middle - 1], valid[middle]),
+                multiplier: 1,
+                divisor: 2
+            )
+        }
+        return valid[middle]
+    }
+
+    public static func mediaLead(wallClockSeconds: Double, playbackRate: Float) -> CMTime? {
+        guard wallClockSeconds.isFinite, wallClockSeconds > 0,
+              playbackRate.isFinite, (0.5...5.0).contains(playbackRate) else { return nil }
+        return CMTime(
+            seconds: wallClockSeconds * Double(playbackRate),
+            preferredTimescale: 60_000
+        )
+    }
+
+    /// Returns nil instead of silently under-buffering when the target exceeds
+    /// the hard queue bound or the available decoded-frame memory budget.
+    public static func recommendedQueueCapacity(
+        requestedMinimum: Int,
+        reorderDepth: Int,
+        decoderInFlightLimit: Int,
+        safetyMargin: Int,
+        nominalFrameInterval: CMTime,
+        targetWallClockSeconds: Double,
+        maximumPlaybackRate: Float,
+        bytesPerFrame: Int64,
+        memoryBudgetBytes: Int64,
+        hardLimit: Int = 64
+    ) -> Int? {
+        guard requestedMinimum >= 2, reorderDepth >= 0,
+              decoderInFlightLimit > 0, safetyMargin >= 1,
+              nominalFrameInterval.isNumeric,
+              CMTimeCompare(nominalFrameInterval, .zero) > 0,
+              targetWallClockSeconds.isFinite, targetWallClockSeconds > 0,
+              maximumPlaybackRate.isFinite, (0.5...5.0).contains(maximumPlaybackRate),
+              bytesPerFrame > 0, memoryBudgetBytes > 0, hardLimit >= 2 else { return nil }
+
+        let frameInterval = CMTimeGetSeconds(nominalFrameInterval)
+        guard frameInterval.isFinite, frameInterval > 0 else { return nil }
+        let rawLeadFrames = targetWallClockSeconds * Double(maximumPlaybackRate) / frameInterval
+        guard rawLeadFrames.isFinite, rawLeadFrames <= Double(Int.max / 2) else { return nil }
+        let nearestFrameCount = rawLeadFrames.rounded()
+        let requiredLeadFrames = abs(rawLeadFrames - nearestFrameCount) < 0.000_001
+            ? Int(nearestFrameCount)
+            : Int(ceil(rawLeadFrames))
+
+        let structuralMinimum = reorderDepth + decoderInFlightLimit + safetyMargin
+        let desired = max(
+            requestedMinimum,
+            structuralMinimum,
+            requiredLeadFrames + structuralMinimum
+        )
+        guard desired <= hardLimit else { return nil }
+
+        let totalFrameBudget = memoryBudgetBytes / bytesPerFrame
+        let queueFrameBudget = totalFrameBudget - Int64(decoderInFlightLimit)
+        guard queueFrameBudget >= Int64(desired) else { return nil }
+        return desired
+    }
+}
+
 /// The automatic strategy is intentionally limited to progressive MP4.
 /// HLS, AirPlay video routing, unsupported containers and any custom-engine
 /// initialization failure remain on AVPlayer.

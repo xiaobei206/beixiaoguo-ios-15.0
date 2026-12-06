@@ -280,13 +280,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
     public let playbackClock: SampleBufferPlaybackClock
     public let videoRenderer: SampleBufferVideoRenderer
     public let outputPump: PlaybackVideoOutputPump
+    public let maximumQueuedFrames: Int
 
     private let sampleFactory: MP4VideoSampleBufferFactory
     private let decoder: VideoToolboxDecoder
     private let outputRelay: VideoToolboxMP4OutputRelay
     private let framePermitGate: PlaybackFramePermitGate
     private let decodeWindowPlan: PlaybackDecodeOrderWindowPlan
-    private let maximumDecodeAhead: CMTime
+    private let maximumDecodeAheadWallClockSeconds = 0.34
+    private var maximumDecodeAhead: CMTime
     private let firstPresentationTime: CMTime
     private let initialSampleIndex: Int
     private let discardDecodedFramesBefore: CMTime?
@@ -365,32 +367,43 @@ public final class VideoToolboxMP4PlaybackPipeline {
             presentationTimes: decodeSamples.map(\.presentationTime)
         )
         let decoderInFlightLimit = min(4, maximumQueuedFrames)
-        let minimumQueueCapacity = decodePlan.maximumRequiredReorderFrames + decoderInFlightLimit + 1
-        guard minimumQueueCapacity <= maximumQueuedFrames else {
+        let factory = try MP4VideoSampleBufferFactory(sampleDescription: videoTrack.sampleDescription)
+        let dimensions = CMVideoFormatDescriptionGetDimensions(factory.formatDescription)
+        let pixelCount = Int64(max(1, dimensions.width)) * Int64(max(1, dimensions.height))
+        let bytesPerFrame = max(1, pixelCount * 3 / 2)
+        let nominalFrameInterval = PlaybackDecodeAheadPolicy.medianPositiveFrameInterval(
+            decodeSamples.map(\.duration)
+        ) ?? CMTime(value: 1, timescale: 30)
+        let minimumQueueCapacity = decodePlan.maximumRequiredReorderFrames + decoderInFlightLimit + 2
+        guard let effectiveQueueCapacity = PlaybackDecodeAheadPolicy.recommendedQueueCapacity(
+            requestedMinimum: maximumQueuedFrames,
+            reorderDepth: decodePlan.maximumRequiredReorderFrames,
+            decoderInFlightLimit: decoderInFlightLimit,
+            safetyMargin: 2,
+            nominalFrameInterval: nominalFrameInterval,
+            targetWallClockSeconds: 0.34,
+            maximumPlaybackRate: 5.0,
+            bytesPerFrame: bytesPerFrame,
+            memoryBudgetBytes: 256 * 1024 * 1024,
+            hardLimit: 64
+        ), effectiveQueueCapacity >= minimumQueueCapacity else {
             throw VideoToolboxMP4PipelineError.reorderDepthExceedsQueue(
                 required: minimumQueueCapacity,
                 capacity: maximumQueuedFrames
             )
         }
-        let decodeAheadSlots = maximumQueuedFrames
-            - decodePlan.maximumRequiredReorderFrames
-            - decoderInFlightLimit
-        let minimumSampleDuration = decodeSamples
-            .map(\.duration)
-            .filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
-            .min(by: { CMTimeCompare($0, $1) < 0 }) ?? CMTime(value: 1, timescale: 30)
 
         self.demuxer = demuxer
         self.videoTrack = videoTrack
         initialSampleIndex = startSampleIndex
         self.discardDecodedFramesBefore = discardDecodedFramesBefore
         decodeWindowPlan = decodePlan
-        maximumDecodeAhead = CMTimeMultiply(
-            minimumSampleDuration,
-            multiplier: Int32(decodeAheadSlots)
-        )
+        self.maximumQueuedFrames = effectiveQueueCapacity
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+            wallClockSeconds: 0.34,
+            playbackRate: 1.0
+        ) ?? CMTime(value: 34, timescale: 100)
         firstPresentationTime = discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
-        let factory = try MP4VideoSampleBufferFactory(sampleDescription: videoTrack.sampleDescription)
         sampleFactory = factory
         self.playbackClock = playbackClock ?? SampleBufferPlaybackClock(
             audioPitchAlgorithm: audioPitchAlgorithm
@@ -408,7 +421,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let gate = PlaybackFramePermitGate(limit: decoderInFlightLimit)
         framePermitGate = gate
         outputPump = PlaybackVideoOutputPump(
-            capacity: maximumQueuedFrames,
+            capacity: effectiveQueueCapacity,
             refreshRate: 60,
             enqueue: { [weak renderer] frame in
                 guard let renderer else { return false }
@@ -495,6 +508,10 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         started = true
         requestedRate = rate
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+            wallClockSeconds: maximumDecodeAheadWallClockSeconds,
+            playbackRate: rate
+        ) ?? maximumDecodeAhead
         clockStartState = PlaybackClockStartState(initiallyPaused: initiallyPaused)
         playbackClock.pause(at: firstPresentationTime)
         lock.unlock()
@@ -521,6 +538,10 @@ public final class VideoToolboxMP4PlaybackPipeline {
         defer { lock.unlock() }
         guard !stopped else { throw VideoToolboxMP4PipelineError.stopped }
         requestedRate = rate
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+            wallClockSeconds: maximumDecodeAheadWallClockSeconds,
+            playbackRate: rate
+        ) ?? maximumDecodeAhead
         if clockStartState.isClockStarted && !clockStartState.isUserPaused {
             try playbackClock.setRate(rate)
         }
@@ -659,7 +680,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
             if decodeWindowPlan.canSubmit(
                 nextDecodeOrderIndex: ordinal,
                 mediaTime: mediaTime,
-                maximumAhead: maximumDecodeAhead
+                maximumAhead: snapshot.maximumAhead
             ) {
                 return true
             }
@@ -673,10 +694,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return false
     }
 
-    private func decodeWindowSnapshot() -> (isStopped: Bool, mediaTime: CMTime) {
+    private func decodeWindowSnapshot() -> (
+        isStopped: Bool,
+        mediaTime: CMTime,
+        maximumAhead: CMTime
+    ) {
         lock.lock()
         defer { lock.unlock() }
-        return (stopped, playbackClock.mediaClock.currentTime)
+        return (stopped, playbackClock.mediaClock.currentTime, maximumDecodeAhead)
     }
 
     private func registerPendingSample(_ sample: MP4IndexedSample, ordinal: Int) -> Bool {

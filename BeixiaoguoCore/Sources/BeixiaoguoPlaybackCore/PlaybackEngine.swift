@@ -130,6 +130,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         videoPipeline.videoRenderer.displayLayer
     }
     public var videoPresentationSize: CGSize { videoPipeline.videoPresentationSize }
+    /// Sample-table-derived presentation end; not a measured renderer timestamp.
+    public var duration: CMTime { demuxer.videoTrack?.presentationEndTime ?? .invalid }
     public var synchronizer: AVSampleBufferRenderSynchronizer {
         playbackClock.synchronizer
     }
