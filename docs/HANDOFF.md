@@ -1,3 +1,8 @@
+## v1.0.44 CENC fixture CI correction
+
+- Run #272 (`47644027862`) failed at compile time in the new protected MP4 fixture: both `makeMovieBox` calls were missing closing parentheses, and one concatenated `Data` expression exceeded Swift's type-checker budget.
+- Fixed both call sites and assembled the sample-table payload using explicit `Data.append` operations. Run #276 / later full Build 44 workflow must validate the correction; the failed run remains part of history and is not hidden.
+
 ## v1.0.44 / Build 44 — CENC engine eligibility and smooth danmaku clock
 
 - Root cause confirmed from the iPhone 13 Pro Max / iOS 16.1 report: `activateCustomMP4EngineIfEligible` rejected every protected stream before `CustomMP4Engine.open(source: loader)` using `loader != nil && !isProtected`. The CENC `Layout.decrypt` implementation patches `encv/enca` sample entries to the `frma` codec FourCC, renames `sinf/senc/saiz/saio/pssh` protection metadata to same-size `free` boxes, and decrypts sample payloads in memory. `StreamLoader.read` returns those transformed bytes.
