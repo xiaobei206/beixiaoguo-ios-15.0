@@ -2843,7 +2843,7 @@ private final class PlayerLayerView: UIView {
             )
             return
         }
-        let didEnqueueFirstFrame = onDisplayTick?()
+        let didEnqueueFirstFrame = onDisplayTick?() == true
         // An accepted first SampleBuffer is valid readiness on iOS 15/16;
         // layer.status can lag that callback or remain short of .rendering.
         if didEnqueueFirstFrame {

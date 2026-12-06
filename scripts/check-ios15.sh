@@ -967,7 +967,7 @@ async_end = view.index("startDisplayLink()", async_start)
 async_block = view[async_start:async_end]
 assert "!self.didReportSampleBufferReady" in async_block
 assert "sampleBufferLayer.status != .rendering" in async_block
-assert "let didEnqueueFirstFrame = onDisplayTick?()" in view
+assert "let didEnqueueFirstFrame = onDisplayTick?() == true" in view
 assert "if didEnqueueFirstFrame" in view and "reportSampleBufferReadyIfNeeded()" in view
 assert "private func reportSampleBufferReadyIfNeeded()" in view
 
