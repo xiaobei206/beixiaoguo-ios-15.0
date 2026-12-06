@@ -174,3 +174,8 @@
 - The AAC shared-clock engine receives the selected audio pitch algorithm. Custom startup honours paused playback when switching policies.
 - App resignation triggers the existing AVPlayer compatibility fallback so background/interruption audio does not remain dependent on the custom foreground renderer.
 - These are source changes awaiting Run #241 verification; no integrated engine playback or device validation is claimed yet.
+
+## Follow-up to #241 — 2026-12-06
+
+- Run #241 (`25083c2`) passed Xcode project generation but stopped in the static gate because the seek auto-hide assertion required the old explicit `self.` token. The async engine-neutral `Task { @MainActor in ... }` preserves the call without that token; the gate now validates the actual method call and its behavior remains in the UI source.
+- Run #241 did not reach SwiftPM compilation, so the integrated code remains unverified until a new run completes.

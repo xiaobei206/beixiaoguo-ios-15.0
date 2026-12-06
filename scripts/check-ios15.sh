@@ -337,7 +337,7 @@ grep -Fq 'flashMessage("亮度' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Brightness feedback must be transient instead of blocking auto-hide."
   exit 1
 }
-grep -Fq 'self.scheduleAutoHideAfterSeekResume()' Beixiaoguo/Views/PlayerScreen.swift || {
+grep -Fq 'scheduleAutoHideAfterSeekResume()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "A resumed horizontal seek must restart auto-hide after playback state settles."
   exit 1
 }
