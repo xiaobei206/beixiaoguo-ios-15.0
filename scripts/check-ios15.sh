@@ -900,7 +900,7 @@ assert "animationContainer.speed = Float(max(0, rate))" in danmaku
 assert "animationContainer.timeOffset = mediaTime" in danmaku
 assert "animationContainer.beginTime = parentNow" in danmaku
 assert 'CABasicAnimation(keyPath: "position.x")' in danmaku
-assert "animation.beginTime = flight.enteredAt" in danmaku
+assert "animation.beginTime = max(1e-6, flight.enteredAt)" in danmaku, "Zero-time animations must avoid Core Animation beginTime == 0 semantics."
 assert "animation.preferredFrameRateRange" in danmaku
 assert "driftThreshold = max(0.30, 0.25 * max(1.0, observedRate))" in danmaku
 assert "layer.convertTime(CACurrentMediaTime(), from: nil)" in danmaku
