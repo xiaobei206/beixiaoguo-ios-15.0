@@ -37,6 +37,12 @@ public final class SampleBufferPlaybackClock {
         synchronizer.setRate(0, time: .invalid)
     }
 
+    /// Pins a newly created playback clock to the first presentation timestamp
+    /// while remaining paused, so decode/renderer priming cannot advance time.
+    public func pause(at time: CMTime) {
+        synchronizer.setRate(0, time: time)
+    }
+
     public func enqueueAudio(_ sampleBuffer: CMSampleBuffer) {
         audioRenderer.enqueue(sampleBuffer)
     }

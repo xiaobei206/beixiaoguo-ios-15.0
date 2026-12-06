@@ -99,6 +99,80 @@ public struct PlaybackPTSReorderBuffer<Payload> {
     }
 }
 
+/// Precomputed decode-order lookahead for a progressive MP4 track.
+///
+/// For each next decode-order sample, this stores the minimum PTS among that
+/// sample and every later compressed sample. The minimum (not the current
+/// sample's PTS) is the correct pacing key when B-frames follow a high-PTS
+/// reference sample. The maximum decode-order distance to that suffix minimum
+/// bounds how many decoded frames may need to wait behind a lower-PTS sample.
+public struct PlaybackDecodeOrderWindowPlan {
+    public let maximumRequiredReorderFrames: Int
+    public let sampleCount: Int
+
+    private let suffixMinimumPresentationTimes: [CMTime]
+
+    public init(presentationTimes: [CMTime]) throws {
+        guard presentationTimes.allSatisfy({ $0.isNumeric }) else {
+            throw PlaybackSchedulingError.invalidTimestamp
+        }
+        sampleCount = presentationTimes.count
+
+        var minimumTimes = Array(
+            repeating: CMTime.positiveInfinity,
+            count: presentationTimes.count + 1
+        )
+        var minimumIndices = Array(
+            repeating: presentationTimes.count,
+            count: presentationTimes.count + 1
+        )
+        var maximumRequired = 0
+
+        if !presentationTimes.isEmpty {
+            for index in stride(from: presentationTimes.count - 1, through: 0, by: -1) {
+                let nextMinimum = minimumTimes[index + 1]
+                if CMTimeCompare(presentationTimes[index], nextMinimum) <= 0 {
+                    minimumTimes[index] = presentationTimes[index]
+                    minimumIndices[index] = index
+                } else {
+                    minimumTimes[index] = nextMinimum
+                    minimumIndices[index] = minimumIndices[index + 1]
+                }
+                let required = minimumIndices[index] - index + 1
+                maximumRequired = max(maximumRequired, required)
+            }
+        }
+
+        suffixMinimumPresentationTimes = minimumTimes
+        maximumRequiredReorderFrames = maximumRequired
+    }
+
+    /// Earliest presentation timestamp at or after this decode-order index.
+    /// The sampleCount index returns positive infinity (end of stream).
+    public func minimumRemainingPresentationTime(fromDecodeOrderIndex index: Int) -> CMTime {
+        guard (0...sampleCount).contains(index) else { return .invalid }
+        return suffixMinimumPresentationTimes[index]
+    }
+
+    /// Whether another compressed sample can be submitted without allowing
+    /// the decode task to get more than maximumAhead ahead of the shared clock.
+    /// Pacing uses the suffix minimum so it can submit a P-frame needed to
+    /// reach a future lower-PTS B-frame.
+    public func canSubmit(
+        nextDecodeOrderIndex index: Int,
+        mediaTime: CMTime,
+        maximumAhead: CMTime
+    ) -> Bool {
+        guard index >= 0, index < sampleCount,
+              mediaTime.isNumeric, maximumAhead.isNumeric,
+              CMTimeCompare(maximumAhead, .zero) >= 0 else {
+            return false
+        }
+        let earliestRemaining = suffixMinimumPresentationTimes[index]
+        return CMTimeCompare(earliestRemaining, CMTimeAdd(mediaTime, maximumAhead)) <= 0
+    }
+}
+
 /// Result of choosing at most one already-decoded frame for the next display
 /// opportunity. Dropped entries are presentation frames only; this scheduler
 /// must never be used to discard compressed reference samples before decode.

@@ -1,3 +1,12 @@
+## CI validation update — 2026-12-06
+
+- Commit `6a4746519ec08b5d28d3c24abd0ec49f5997b8a5` was validated by Actions Run #229 (`47597891001`): full run conclusion SUCCESS. Job `test-and-build` completed all steps: iOS 15.0 static gate, SDK v1.0.7 resolution, SwiftPM tests (50 tests, 1 skipped, 0 failures), anonymous SDK smoke, Simulator Release, iOS Device Archive, unsigned SideStore IPA packaging/zip verification and artifact upload. `publish-release` was SKIPPED by the workflow's commit-message trigger rule.
+- Artifact: `beixiaoguo-ios-15.0-release`, ID `15965797766`, size 30,786,518 bytes, expires 2026-12-20. IPA `Beixiaoguo-iOS-15.0-v1.0.41.ipa` SHA256 `0379f35b67704d4cd7ca3ec92bf80a8d15fadfb393f83d01e93f0efdfddf334b`; archive ZIP SHA256 `d01f041019ee1fac864afbaeb33a46348de5e0fb19da2f7e3e44019993e505cf`; simulator app ZIP SHA256 `9a74fecb32db47a52a2491e9d3e85758cd6650dab865e2f65b00242b81664801`. IPA is unsigned by CI and SideStore must re-sign it.
+- This validates compilation/build packaging for the VT video pipeline commit, not end-to-end playback on a real phone. It remains a video-only pipeline not yet wired to PlayerManager/CADisplayLink, AAC audio, seek lifecycle, PiP or automatic AVPlayer fallback. No iOS 15.6/16.1 device acceptance is claimed.
+- Earlier Run #228 failure for commit `b8fbb703` remains recorded: SwiftPM compile failed before tests due `Task<()?, Never>` vs `Task<Void, Never>`; corrected in `6a47465` and verified by Run #229.
+- `.release-version` remains `1.0.41`; no formal Release was created because M0–M7 is incomplete and the workflow's publish-release commit-message rule was not invoked.
+- Next improvement: add decode-order suffix-minimum PTS decode-ahead pacing and keep the sample clock paused until the first frame is accepted by the renderer. These changes are not covered by Run #229 and require their own CI.
+
 ## CI follow-up — 2026-12-06
 
 - Commit b8fbb703599079df93a8f3c95a09571afa085626 triggered Run #228 (`47597602425`). The iOS 15 static gate and SDK v1.0.7 resolution passed. SwiftPM compilation then failed before tests ran: a weak optional-self task closure inferred `Task<()?, Never>` while the stored task requires `Task<Void, Never>`. All later smoke/build/archive/IPA steps were skipped. This is a real failed run and is not to be reported as a test failure or success; the immediate fix is an explicit `guard let self else { return }` in the task closure.

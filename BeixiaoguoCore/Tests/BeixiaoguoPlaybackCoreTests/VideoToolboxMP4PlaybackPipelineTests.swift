@@ -115,6 +115,42 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertEqual(releasedSlots, 1)
     }
 
+    func testDecodeOrderWindowLooksAheadToBFrameRatherThanCurrentPFramePTS() throws {
+        let pts = [0, 100, 33, 66].map { time(Int64($0)) }
+        let plan = try PlaybackDecodeOrderWindowPlan(presentationTimes: pts)
+
+        XCTAssertEqual(plan.maximumRequiredReorderFrames, 2)
+        XCTAssertEqual(
+            CMTimeCompare(plan.minimumRemainingPresentationTime(fromDecodeOrderIndex: 1), time(33)),
+            0
+        )
+        XCTAssertFalse(plan.canSubmit(
+            nextDecodeOrderIndex: 1,
+            mediaTime: time(0),
+            maximumAhead: time(20)
+        ))
+        XCTAssertTrue(plan.canSubmit(
+            nextDecodeOrderIndex: 1,
+            mediaTime: time(0),
+            maximumAhead: time(40)
+        ))
+        XCTAssertEqual(
+            CMTimeCompare(
+                plan.minimumRemainingPresentationTime(fromDecodeOrderIndex: pts.count),
+                .positiveInfinity
+            ),
+            0
+        )
+    }
+
+    func testDecodeOrderWindowRejectsInvalidPresentationTimes() {
+        XCTAssertThrowsError(
+            try PlaybackDecodeOrderWindowPlan(presentationTimes: [.invalid])
+        ) {
+            XCTAssertEqual($0 as? PlaybackSchedulingError, .invalidTimestamp)
+        }
+    }
+
     func testReorderBufferStrictBoundaryAndPositiveInfinityDrain() throws {
         var queue = PlaybackPTSReorderBuffer<String>(capacity: 4)
         try queue.insert("earlier", presentationTime: time(49))
