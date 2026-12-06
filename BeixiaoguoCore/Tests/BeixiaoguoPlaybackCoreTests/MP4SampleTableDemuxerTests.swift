@@ -127,7 +127,7 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     ) -> BuiltFile {
         let ftyp = box("ftyp", payload: Data([105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]))
         let placeholderMoov = makeMovieBox(
-            chunkOffsetOverride: nil,
+            chunkOffset: 0,
             use64BitChunkOffsets: use64BitChunkOffsets,
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,

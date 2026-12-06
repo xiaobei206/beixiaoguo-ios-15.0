@@ -1,3 +1,8 @@
+## Synthetic MP4 test-builder fix — 2026-12-06
+
+- Run #221 (`47592494391`, commit `dd91208`) compiled the parser itself but failed while compiling the new synthetic MP4 test builder. The local helper parameter was correctly renamed to `chunkOffsetOverride`, but its placeholder `makeMovieBox` call incorrectly used that label and passed nil even though `makeMovieBox` expects a concrete `chunkOffset: Int64`. It now supplies a zero placeholder; the final box is regenerated with the actual or intentionally overridden sample offset.
+- Run #221 remains failed. The new commit must run the complete tests again; no parser pass is claimed until they do.
+
 ## CMTime rounding spelling correction — 2026-12-06
 
 - Run #220 (`47592322932`, commit `b3cf1f7`) passed static checks and SDK checksum, then failed SwiftPM compilation because a broad text replacement duplicated the suffix in `roundTowardPositiveInfinityInfinity`. The previous Run #219 also showed the stale `moovOffset` declaration; that parameter was removed in `b3cf1f7`.
