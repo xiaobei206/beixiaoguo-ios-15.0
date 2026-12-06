@@ -33,7 +33,7 @@ public enum MP4AACSampleBufferError: Error, Equatable, LocalizedError {
         case .invalidAudioSpecificConfig:
             return "The AAC AudioSpecificConfig is truncated or invalid."
         case let .unsupportedAudioObjectType(value):
-            return "AAC audio object type \(value) is not in the supported AAC-LC subset."
+            return "AAC core audio object type \(value) is not supported by the SampleBuffer AAC pipeline."
         case let .unsupportedSamplingFrequencyIndex(value):
             return "AAC sampling frequency index \(value) is reserved or unsupported."
         case let .unsupportedChannelConfiguration(value):
@@ -593,14 +593,17 @@ public final class MP4AACSampleBufferFactory {
                 repeating: AudioFormatListItem(),
                 count: itemCount
             )
-            let propertyStatus = formatList.withUnsafeMutableBufferPointer { output in
-                withUnsafePointer(to: &formatInfo) { infoPointer in
+            let propertyStatus = formatList.withUnsafeMutableBufferPointer { output -> OSStatus in
+                guard let outputBaseAddress = output.baseAddress else {
+                    return kAudio_ParamError
+                }
+                return withUnsafePointer(to: &formatInfo) { infoPointer in
                     AudioFormatGetProperty(
                         kAudioFormatProperty_FormatList,
                         UInt32(MemoryLayout<AudioFormatInfo>.size),
                         UnsafeRawPointer(infoPointer),
                         &listSize,
-                        output.baseAddress.map(UnsafeMutableRawPointer.init)
+                        UnsafeMutableRawPointer(outputBaseAddress)
                     )
                 }
             }
