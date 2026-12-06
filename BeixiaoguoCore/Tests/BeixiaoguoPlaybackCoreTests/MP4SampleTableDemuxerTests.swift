@@ -1,4 +1,5 @@
 import CoreMedia
+import CENC
 import XCTest
 @testable import BeixiaoguoPlaybackCore
 
@@ -16,6 +17,31 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             }
             return bytes.subdata(in: Int(offset)..<(Int(offset) + length))
         }
+    }
+
+    func testCENCDecryptedProgressiveMP4IsAcceptedByTheRealDemuxer() async throws {
+        let protected = Self.progressiveMP4(
+            chunkOffsetOverride: nil,
+            samplePayload: Data((0..<16).map { UInt8($0 & 0xff) }),
+            use64BitChunkOffsets: false,
+            includeSyncTable: true,
+            compositionOffsets: nil,
+            editList: [],
+            protected: true
+        )
+        let key = (0..<16).map(UInt8.init)
+        let layout = try await Layout.open(total: Int64(protected.data.count), key: key) { offset, count in
+            Array(protected.data[Int(offset)..<Int(offset + count)])
+        }
+        XCTAssertTrue(layout.isProtected)
+        var clearBytes = protected.data
+        layout.decrypt(&clearBytes, at: 0)
+        let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: clearBytes))
+        let video = try XCTUnwrap(demuxer.videoTrack)
+        XCTAssertEqual(video.sampleDescription.format, "avc1")
+        XCTAssertEqual(video.sampleDescription.codecConfiguration, Data([1, 100, 0, 31]))
+        XCTAssertEqual(video.samples.count, 4)
+        XCTAssertEqual(video.samples.map(\.offset), (0..<4).map { protected.mediaOffset + Int64($0 * 4) })
     }
 
     func testOpenRejectsFragmentedMP4BeforeCreatingAnIndex() async throws {
@@ -148,7 +174,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         includeSyncTable: Bool,
         compositionOffsets: [Int32]?,
         editList: [(UInt32, Int32)],
-        rotationDegrees: Int = 0
+        rotationDegrees: Int = 0,
+        protected: Bool = false
     ) -> BuiltFile {
         let ftyp = box("ftyp", payload: Data([105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]))
         let placeholderMoov = makeMovieBox(
@@ -157,8 +184,9 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
             editList: editList,
-            rotationDegrees: rotationDegrees
-        )
+            rotationDegrees: rotationDegrees,
+            protected: protected
+        
         let mediaOffset = Int64(ftyp.count + placeholderMoov.count + 8)
         let actualChunkOffset = chunkOffsetOverride ?? mediaOffset
         let moov = makeMovieBox(
@@ -167,8 +195,9 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
             includeSyncTable: includeSyncTable,
             compositionOffsets: compositionOffsets,
             editList: editList,
-            rotationDegrees: rotationDegrees
-        )
+            rotationDegrees: rotationDegrees,
+            protected: protected
+        
         var file = ftyp
         file.append(moov)
         file.append(box("mdat", payload: samplePayload))
@@ -181,7 +210,8 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         includeSyncTable: Bool,
         compositionOffsets: [Int32]?,
         editList: [(UInt32, Int32)],
-        rotationDegrees: Int
+        rotationDegrees: Int,
+        protected: Bool
     ) -> Data {
         let mvhd = box("mvhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
         var tkhdPayload = fullBox()
@@ -205,7 +235,17 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         var visualEntryPayload = Data(repeating: 0, count: 78)
         visualEntryPayload[7] = 1 // data_reference_index
         visualEntryPayload.append(box("avcC", payload: Data([1, 100, 0, 31])))
-        let sampleEntry = box("avc1", payload: visualEntryPayload)
+        if protected {
+            let frma = box("frma", payload: Data("avc1".utf8))
+            let schm = box("schm", payload: fullBox() + Data("cenc".utf8) + be32(0x0001_0000))
+            var tencPayload = fullBox()
+            tencPayload.append(contentsOf: [0, 0, 1, 8])
+            tencPayload.append(Data(repeating: 0x5a, count: 16))
+            let tenc = box("tenc", payload: tencPayload)
+            let sinf = box("sinf", payload: frma + schm + box("schi", payload: tenc))
+            visualEntryPayload.append(sinf)
+        }
+        let sampleEntry = box(protected ? "encv" : "avc1", payload: visualEntryPayload)
         let stsd = box("stsd", payload: fullBox() + be32(1) + sampleEntry)
 
         let stts = box("stts", payload: fullBox() + be32(1) + be32(4) + be32(1_000))
@@ -241,7 +281,17 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         }
         let chunkOffsets = box(use64BitChunkOffsets ? "co64" : "stco", payload: offsetPayload)
 
-        let stblPayload = stsd + stts + ctts + stss + stsz + stsc + chunkOffsets
+        var senc: Data
+        if protected {
+            var sencPayload = fullBox() + be32(4)
+            for sample in 0..<4 {
+                sencPayload.append(contentsOf: (0..<8).map { UInt8(sample * 8 + $0) })
+            }
+            senc = box("senc", payload: sencPayload)
+        } else {
+            senc = Data()
+        }
+        let stblPayload = stsd + stts + ctts + stss + stsz + stsc + chunkOffsets + senc
         let minf = box("minf", payload: box("stbl", payload: stblPayload))
         let mdia = box("mdia", payload: mdhd + hdlr + minf)
 
