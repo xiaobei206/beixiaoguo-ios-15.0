@@ -25,7 +25,7 @@ public enum MP4ByteSourceError: Error, Equatable, LocalizedError {
         case .rangeOutOfBounds:
             return "The requested MP4 byte range exceeds the source length."
         case let .incompleteRead(expected, actual):
-            return "MP4 byte source returned an incomplete range (expected \\(expected), got \\(actual))."
+            return "MP4 byte source returned an incomplete range (expected \(expected), got \(actual))."
         }
     }
 }
