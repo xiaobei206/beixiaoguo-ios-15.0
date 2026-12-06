@@ -14,7 +14,7 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
     ) -> MP4IndexedSample {
         MP4IndexedSample(
             index: index,
-            offset: index * 4,
+            offset: Int64(index * 4),
             size: 4,
             decodeTime: presentationTime,
             presentationTime: presentationTime,
