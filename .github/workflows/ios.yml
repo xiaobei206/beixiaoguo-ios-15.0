@@ -3,9 +3,16 @@ name: iOS 15.0 build and release
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a formal GitHub Release after CI succeeds"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -21,8 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Inspect toolchain
+      - name: Validate release version and tag
         run: |
+          VERSION="$(tr -d '[:space:]' < .release-version)"
+          python3 - "$VERSION" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          version = sys.argv[1]
+          project = pathlib.Path("project.yml").read_text()
+          match = re.search(r'^\s+MARKETING_VERSION:\s*"([^"]+)"\s*        run: |
           xcodebuild -version
           swift --version
           brew install xcodegen
@@ -111,7 +127,10 @@ jobs:
           retention-days: 14
 
   publish-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'publish-release')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'publish-release'))
     needs: test-and-build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -123,24 +142,81 @@ jobs:
         with:
           name: beixiaoguo-ios-15.0-release
           path: dist
-      - name: Publish formal GitHub Release
+      - name: Publish and verify formal GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           VERSION="$(tr -d '[:space:]' < .release-version)"
           TAG="v$VERSION"
-          NOTES="$(cat <<'NOTES_EOF'
-          v1.0.49（Build 49）：在 v1.0.48 的 HE-AAC v1/v2 CoreAudio 格式协商基础上，新增解码帧容量门闩，与最多 4 个 VideoToolbox 解码在途许可分离；帧容量许可先于解码许可申请，直到渲染器接收、调度器丢帧或输出队列 Flush 才归还。stop/failure 取消两道 gate 并唤醒等待者，不重置旧 generation 的许可计数。修复 pause → rate change → resume 时已启动的 SampleBuffer 时钟可能无法恢复的问题，新增 needsClockResume 状态；扩充暂停/恢复/切速/看门狗诊断字段与许可交接/取消回归测试。保留 64 帧硬上限、256 MiB 队列内存预算和 iOS 15.0 最低部署目标。CI 通过不替代 iPhone 13 Pro Max / iOS 16.1、iPhone 11 / iOS 15.7 真机播放验收。
-          NOTES_EOF
-          )"
           TITLE="贝小果 iOS $TAG（最低 iOS 15.0）"
+
+          # A pre-existing tag must identify this exact commit; never overwrite
+          # a release with binaries built from a different source revision.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
+          if git rev-parse --verify "$TAG^{commit}" >/dev/null 2>&1; then
+            TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
+            if [[ "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $TAG points to $TAG_COMMIT, not this build commit $GITHUB_SHA"
+              exit 1
+            fi
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; replacing its downloadable assets with this run's CI-verified files."
-            # Replace same-named assets; do not silently leave a stale IPA after a successful rebuild.
+            echo "Release $TAG already exists; replacing same-named assets with this CI run's files."
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release edit "$TAG" --title "$TITLE" --notes-file dist/RELEASE-NOTES.md
           else
             gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
               --title "$TITLE" \
-              --notes "$NOTES"
+              --notes-file dist/RELEASE-NOTES.md
           fi
+
+          # Verify the remote tag points to the exact tested commit.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          TAG_COMMIT="$(git rev-parse "$TAG^{commit}")"
+          if [[ "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "::error::Published tag $TAG points to $TAG_COMMIT, expected $GITHUB_SHA"
+            exit 1
+          fi
+
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets > release-verification.json
+          python3 - "$VERSION" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          version = sys.argv[1]
+          release = json.loads(pathlib.Path("release-verification.json").read_text())
+          expected_tag = f"v{version}"
+          if release.get("tagName") != expected_tag:
+              raise SystemExit(f"Wrong release tag: {release.get('tagName')!r}")
+          if release.get("isDraft"):
+              raise SystemExit("Release is still a draft")
+          if release.get("isPrerelease"):
+              raise SystemExit("Release is marked as a prerelease")
+          if not release.get("url"):
+              raise SystemExit("Release URL is missing")
+
+          required = {
+              f"Beixiaoguo-iOS-15.0-v{version}.ipa",
+              f"Beixiaoguo-iOS-15.0-v{version}.xcarchive.zip",
+              f"Beixiaoguo-iOS-Simulator-v{version}.app.zip",
+              "INSTALL.md",
+              "IPA-STATUS.txt",
+              "RELEASE-NOTES.md",
+              "SHA256SUMS.txt",
+          }
+          assets = {
+              asset["name"]: asset.get("size", 0)
+              for asset in release.get("assets", [])
+          }
+          missing = sorted(required - set(assets))
+          empty = sorted(name for name in required if assets.get(name, 0) <= 0)
+          if missing:
+              raise SystemExit(f"Release assets missing: {missing}")
+          if empty:
+              raise SystemExit(f"Release assets are empty: {empty}")
+          print(f"Verified formal release: {release['url']}")
+          print(f"Verified tag: {expected_tag}; assets: {len(required)}; draft=false; prerelease=false")
+          PY
