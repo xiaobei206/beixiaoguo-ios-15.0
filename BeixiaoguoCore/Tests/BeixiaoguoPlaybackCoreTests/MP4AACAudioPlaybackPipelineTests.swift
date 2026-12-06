@@ -85,18 +85,31 @@ final class MP4AACAudioPlaybackPipelineTests: XCTestCase {
         XCTAssertNil(MP4AACAudioQueuePolicy.mediaLead(wallClockSeconds: .nan, playbackRate: 1))
     }
 
-    func testStartupPrimeLeadIsCappedAtHalfASecondEvenAtHighRates() {
+    func testStartupPrimeLeadIsCappedAtQuarterSecondEvenAtHighRates() {
         for rate: Float in [0.5, 1.0, 2.0, 3.0, 4.0, 5.0] {
             let rateScaledLead = MP4AACAudioQueuePolicy.mediaLead(
                 wallClockSeconds: 0.5,
                 playbackRate: rate
             )!
             let primeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: rateScaledLead)!
-            XCTAssertLessThanOrEqual(CMTimeGetSeconds(primeLead), 0.5)
-            if rate >= 1.0 {
-                XCTAssertEqual(CMTimeGetSeconds(primeLead), 0.5, accuracy: 0.0001)
-            }
+            XCTAssertLessThanOrEqual(CMTimeGetSeconds(primeLead), 0.25)
+            XCTAssertEqual(CMTimeGetSeconds(primeLead), 0.25, accuracy: 0.0001)
         }
+    }
+
+    func testPausedRendererBackpressureReleasesPrimingOnlyAfterEarlierAudioWasSubmitted() {
+        XCTAssertFalse(MP4AACAudioQueuePolicy.shouldReleaseStartupOnBackpressure(
+            playbackRate: 0,
+            submittedSampleCount: 0
+        ))
+        XCTAssertTrue(MP4AACAudioQueuePolicy.shouldReleaseStartupOnBackpressure(
+            playbackRate: 0,
+            submittedSampleCount: 44
+        ))
+        XCTAssertFalse(MP4AACAudioQueuePolicy.shouldReleaseStartupOnBackpressure(
+            playbackRate: 3,
+            submittedSampleCount: 44
+        ))
     }
 
     func testRendererBackpressureCanReleaseStartupAfterAnySubmittedAACSample() {

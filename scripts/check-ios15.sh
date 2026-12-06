@@ -946,3 +946,42 @@ assert "CATransaction.setDisableActions(true)" in view
 assert "updateAttachedSampleBufferLayerFrameIfNeeded()" in view
 print("PlayerLayerSurface no-op layout and transaction-safe frame checks passed.")
 PY
+
+
+# Regression guards for first-frame readiness, VSync resume deadlock and paused-clock recovery.
+python3 - <<'PY'
+from pathlib import Path
+
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+demux = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
+video = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift").read_text()
+audio = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4AACAudioPlaybackPipeline.swift").read_text()
+engine = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackEngine.swift").read_text()
+
+view_start = screen.index("private final class PlayerLayerView")
+view_end = screen.index("private struct PlayerLayerSurface", view_start)
+view = screen[view_start:view_end]
+async_start = view.index("DispatchQueue.main.async { [weak self, weak sampleBufferLayer] in")
+async_end = view.index("startDisplayLink()", async_start)
+async_block = view[async_start:async_end]
+assert "!self.didReportSampleBufferReady" in async_block
+assert "sampleBufferLayer.status != .rendering" in async_block
+assert "let didEnqueueFirstFrame = onDisplayTick?()" in view
+assert "if didEnqueueFirstFrame" in view and "reportSampleBufferReadyIfNeeded()" in view
+assert "private func reportSampleBufferReadyIfNeeded()" in view
+
+expose_at = manager.index("sampleBufferDisplayLayer = engine.videoDisplayLayer")
+start_at = manager.index("try engine.start(rate: speed")
+assert expose_at > start_at, "SampleBuffer layer must not be exposed before engine.start/seek completes."
+assert "if !engine.mediaClock.isPaused { isPlaying = true }" in manager
+assert "targetPresentationTime: targetSample.presentationTime" in demux
+assert "discardDecodedFramesBefore: targetSample.presentationTime" in demux
+assert "allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame" in video
+assert "firstPresentationTime = firstDisplaySample.presentationTime" in video
+assert "primingTarget" in audio and "CMTime(value: 1, timescale: 4)" in audio
+assert "shouldReleaseStartupOnBackpressure" in audio
+assert "timeout: 3.0" in engine and "synchronizerRate=%.2fx" in engine
+assert "submittedVideo=%d, decodedQueue=%d, submittedAAC=%d" in engine
+print("First-frame readiness race, resume seek, AAC priming and rate-independent stall guards passed.")
+PY

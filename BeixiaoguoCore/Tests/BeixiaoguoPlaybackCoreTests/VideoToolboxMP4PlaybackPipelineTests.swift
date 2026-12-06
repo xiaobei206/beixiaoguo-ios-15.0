@@ -59,6 +59,28 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertEqual(pump.droppedDecodedFrameCount, 1)
     }
 
+    func testFirstFrameBeyondVSyncWindowIsEnqueuedToReleaseStartupClock() throws {
+        var enqueuedPTS: [Int64] = []
+        let pump = PlaybackVideoOutputPump(
+            capacity: 8,
+            enqueue: { decoded in
+                enqueuedPTS.append(decoded.presentationTime.value)
+                return true
+            }
+        )
+        try pump.receive(frame(time(49_033)))
+
+        let tick = try pump.displayTick(
+            mediaTime: time(49_003),
+            safeBefore: time(49_100),
+            allowFirstFrameOutsideVSync: true
+        )
+
+        XCTAssertTrue(tick.enqueuedFrame)
+        XCTAssertEqual(enqueuedPTS, [49_033])
+        XCTAssertEqual(pump.lastEnqueuedFrame?.presentationTime.value, 49_033)
+    }
+
     func testExclusiveWatermarkDoesNotReleaseFrameAtBoundary() throws {
         var enqueuedPTS: [Int64] = []
         let pump = PlaybackVideoOutputPump(

@@ -423,22 +423,19 @@ public enum PlaybackDecodeAheadPolicy {
     }
 }
 
-/// A distinct timeout catches startup deadlocks where the synchronizer never
-/// leaves rate zero. Paused-by-user and active-seek states must never time out.
+/// The media-time stall guard is rate-independent: a zero-rate clock is a bug
+/// unless the user paused or the engine is actively rebuilding a seek.
 public enum PlaybackStartupWatchdogPolicy {
-    public static func shouldFailStalledStartup(
+    public static func shouldFailStalledPlayback(
         elapsed: TimeInterval,
         timeout: TimeInterval = 3.0,
-        playbackRate: Float,
         userPaused: Bool,
         seeking: Bool,
-        hasEnqueuedFirstFrame: Bool,
-        audioPrimed: Bool
+        mediaProgressed: Bool
     ) -> Bool {
         guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
-              !userPaused, !seeking,
-              playbackRate.isFinite, playbackRate <= 0 else { return false }
-        return !hasEnqueuedFirstFrame || !audioPrimed
+              !userPaused, !seeking else { return false }
+        return !mediaProgressed
     }
 }
 

@@ -64,49 +64,38 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(CMTimeGetSeconds(memoryLimited4K!), 24.0 / 60.0, accuracy: 0.0001)
     }
 
-    func testStartupWatchdogCatchesZeroRateDeadlockButNotIntentionalPauseOrReadyTimeline() {
-        XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
+    func testStalledPlaybackWatchdogCatchesZeroRateAndNonzeroRateDeadlocks() {
+        XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
             elapsed: 3.1,
-            playbackRate: 0,
             userPaused: false,
             seeking: false,
-            hasEnqueuedFirstFrame: false,
-            audioPrimed: false
+            mediaProgressed: false
         ))
-        XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
-            elapsed: 3.1,
-            playbackRate: 0,
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
+            elapsed: 2.9,
             userPaused: false,
             seeking: false,
-            hasEnqueuedFirstFrame: true,
-            audioPrimed: false
+            mediaProgressed: false
         ))
-        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
             elapsed: 4,
-            playbackRate: 0,
             userPaused: true,
             seeking: false,
-            hasEnqueuedFirstFrame: false,
-            audioPrimed: false
+            mediaProgressed: false
         ))
-        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
             elapsed: 4,
-            playbackRate: 0,
             userPaused: false,
             seeking: true,
-            hasEnqueuedFirstFrame: false,
-            audioPrimed: false
+            mediaProgressed: false
         ))
-        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
             elapsed: 4,
-            playbackRate: 0,
             userPaused: false,
             seeking: false,
-            hasEnqueuedFirstFrame: true,
-            audioPrimed: true
+            mediaProgressed: true
         ))
     }
-
     func testPTSReorderBufferRestoresPresentationOrderWithoutChangingPayloads() throws {
         var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
         try buffer.insert("P-frame", presentationTime: time(300))

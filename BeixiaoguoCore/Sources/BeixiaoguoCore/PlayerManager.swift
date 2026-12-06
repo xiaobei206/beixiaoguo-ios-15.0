@@ -933,7 +933,8 @@ public final class PlayerManager: ObservableObject {
                 if abs(position - seconds) >= 0.1 { position = max(0, seconds) }
                 if position - lastProgressWriteSecond >= 8 { saveProgress(at: position) }
             }
-            isPlaying = !engine.mediaClock.isPaused
+            // Preserve playback intent during preroll; explicit pause/resume owns this flag.
+            if !engine.mediaClock.isPaused { isPlaying = true }
             return tick.enqueuedFrame
         } catch {
             if let rendererError = error as? VideoToolboxMP4PipelineError {
@@ -1698,8 +1699,9 @@ public final class PlayerManager: ObservableObject {
         }
 
         customMP4Engine = engine
-        sampleBufferDisplayLayer = engine.videoDisplayLayer
-        sampleBufferPresentationSize = engine.videoPresentationSize
+        // Don't expose an empty layer while start/seek is still rebuilding the timeline.
+        sampleBufferDisplayLayer = nil
+        sampleBufferPresentationSize = nil
         customEngineFallbackReason = nil
         customEngineFallbackDetail = nil
         engine.onFailure = { [weak self, weak engine] error in
@@ -1738,6 +1740,9 @@ public final class PlayerManager: ObservableObject {
                 engine.stop()
                 return false
             }
+            // Only attach the renderer after engine.start and any saved-position seek succeed.
+            sampleBufferDisplayLayer = engine.videoDisplayLayer
+            sampleBufferPresentationSize = engine.videoPresentationSize
             avPlayer.pause()
             isPlaying = shouldAutoplay
             recordPlaybackTelemetry("CUSTOM_ENGINE_ACTIVE codec=\(engine.videoCodecIdentifier) audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(shouldAutoplay)")

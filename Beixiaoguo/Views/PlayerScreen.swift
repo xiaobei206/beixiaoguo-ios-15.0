@@ -2819,7 +2819,9 @@ private final class PlayerLayerView: UIView {
                 DispatchQueue.main.async { [weak self, weak sampleBufferLayer] in
                     guard let self,
                           let sampleBufferLayer,
-                          self.attachedSampleBufferLayer === sampleBufferLayer else { return }
+                          self.attachedSampleBufferLayer === sampleBufferLayer,
+                          !self.didReportSampleBufferReady,
+                          sampleBufferLayer.status != .rendering else { return }
                     self.onReadyForDisplay?(false)
                 }
                 startDisplayLink()
@@ -2841,14 +2843,22 @@ private final class PlayerLayerView: UIView {
             )
             return
         }
-        _ = onDisplayTick?()
-        // AVSampleBufferDisplayLayer.isReadyForDisplay is only available on
-        // newer OS versions. On the iOS 15 baseline, .rendering is the
-        // supported renderer-state signal after the first frame was enqueued.
-        if !didReportSampleBufferReady, sampleBufferLayer.status == .rendering {
-            didReportSampleBufferReady = true
-            onReadyForDisplay?(true)
+        let didEnqueueFirstFrame = onDisplayTick?()
+        // An accepted first SampleBuffer is valid readiness on iOS 15/16;
+        // layer.status can lag that callback or remain short of .rendering.
+        if didEnqueueFirstFrame {
+            reportSampleBufferReadyIfNeeded()
+            return
         }
+        if !didReportSampleBufferReady, sampleBufferLayer.status == .rendering {
+            reportSampleBufferReadyIfNeeded()
+        }
+    }
+
+    private func reportSampleBufferReadyIfNeeded() {
+        guard !didReportSampleBufferReady else { return }
+        didReportSampleBufferReady = true
+        onReadyForDisplay?(true)
     }
 
     private func startDisplayLink() {

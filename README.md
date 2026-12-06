@@ -1,11 +1,13 @@
-## v1.0.47 · AAC ESDS/VBR、预灌死锁与 PiP/高帧率加固（Build 47 · iOS 15.0+）
+## v1.0.47 · AAC、首帧调度、起播兜底与 PiP 加固（Build 47 · iOS 15.0+）
 
-- AAC 格式描述的 magic cookie 改为完整 ES_Descriptor（`esds` 去掉 4 字节 FullBox version/flags），并使用 `CMAudioSampleBufferCreateReadyWithPacketDescriptions` 显式描述每个 VBR AAC access unit；新增 AudioConverter cookie 验证与 packet-description 单测。
-- AAC 起播预灌以最多 500ms 媒体时间为上限；至少成功入队一个 AAC 包后，如果渲染器已施加背压则可释放启动门；音轨起点改用首个 `isInPresentationRange` 样本，避免 elst 负 PTS preroll 把预灌门槛移到有效音轨之前。
-- 新增 rate=0 且仍在等待首帧/AAC priming 的 3 秒超时回退；视频 decode-ahead 根据输出队列容量、重排深度和 VT 在途槽位封顶，减少 60fps/高分辨率片源在 3×–5× 时的队列溢出风险。
-- 原生 SampleBuffer PiP 独立 tick 现在会节流同步进度、播放/暂停状态、保存进度，并在时钟从暂停恢复播放时刷新系统 PiP 状态；媒体时间 0 秒的弹幕动画 beginTime 加入最小正值。
-- HE-AAC/SBR/PS、PCE 或未知 AAC 配置依然 fail-closed 并回退 AVPlayer；本版本不宣称增加 HE-AAC 解码支持。
-- 验收边界：SwiftPM 测试、Simulator、Device Archive、IPA 与正式 Release 通过不替代真机声音、1×/3×/5×、seek、PiP 与弹幕帧率实测。
+- AAC magic cookie 使用 MP4 \`esds\` 去掉 4 字节 FullBox version/flags 后的完整 ES_Descriptor；VBR AAC access unit 显式附带 \`AudioStreamPacketDescription\`，并用 \`AudioConverter\` 与 packet-description 单测验证契约。
+- 起播 AAC priming 与运行期队列窗口分离：起播目标最多 250ms；若暂停态音频 renderer 在先前 AAC 已成功入队后施加背压，立即放行 prime gate；音轨初始时间跳过 \`elst\` presentation range 之外的负 PTS preroll。
+- \`MP4SeekPlan.targetPresentationTime\` 暴露真实目标帧 PTS；视频首帧、seek 解码丢弃门槛和 AAC 起点对齐该 PTS。起播时若首个安全解码帧落在 16.7ms VSync 窗口之外，允许首帧入队并将共享时钟钉到该帧时间，避免历史进度续播永远 0 帧上屏。
+- 修复 \`PlayerLayerView\` 的 ready 状态竞态：异步初始化回调不再覆盖已就绪/正在 rendering 的 layer；首帧成功入队也能解除黑屏遮罩。SampleBuffer layer 只在引擎启动及 saved-position seek 成功后暴露给 UI。
+- 起播时钟无论为 0 还是非零，只要非用户暂停、非 seek 状态下 3 秒内媒体时间未推进至少 50ms，便安全回退 AVPlayer，并记录首帧、AAC priming、提交视频/解码队列/AAC、renderer 状态和同步时钟速率。
+- VT decode-ahead 按输出队列容量、重排深度、解码在途槽位封顶；原生 SampleBuffer PiP 同步播放进度/状态并保存进度；0 秒弹幕动画采用最小正 \`beginTime\`。
+- HE-AAC/SBR/PS、PCE 或未知 AAC 配置依然 fail-closed 并回退 AVPlayer；本版本不宣称增加 HE-AAC 解码支持。CI 通过仍不替代 iPhone 13 Pro Max / iOS 16.1 及 iOS 15.6 真机验证 1× 续播、0:00 起播、3×/5×、seek、声音、弹幕和 PiP。
+
 
 ## v1.0.46 · Sample Buffer 起播死锁防护、AAC 时间戳与弹幕刷新修复（Build 46 · iOS 15.0+）
 

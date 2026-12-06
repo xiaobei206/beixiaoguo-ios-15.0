@@ -93,12 +93,14 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         let plan = try track.seekPlan(to: CMTime(value: 2_000, timescale: 1_000))
         XCTAssertEqual(plan.decodeStartSampleIndex, 0)
         XCTAssertEqual(plan.targetSampleIndex, 3)
+        XCTAssertEqual(plan.targetPresentationTime.value, 2_500)
         XCTAssertEqual(plan.samplesToDecode.map(\.index), [0, 1, 2, 3])
-        XCTAssertEqual(plan.discardDecodedFramesBefore.value, 2_000)
+        XCTAssertEqual(plan.discardDecodedFramesBefore.value, 2_500)
 
         let nearTailPlan = try track.seekPlan(to: CMTime(value: 4_000, timescale: 1_000))
         XCTAssertEqual(nearTailPlan.targetSampleIndex, 1)
         XCTAssertEqual(nearTailPlan.requestedTime.value, 4_000)
+        XCTAssertEqual(nearTailPlan.targetPresentationTime.value, 3_500)
         XCTAssertEqual(nearTailPlan.discardDecodedFramesBefore.value, 3_500)
         XCTAssertThrowsError(try track.seekPlan(to: CMTime(value: 5_000, timescale: 1_000)))
 

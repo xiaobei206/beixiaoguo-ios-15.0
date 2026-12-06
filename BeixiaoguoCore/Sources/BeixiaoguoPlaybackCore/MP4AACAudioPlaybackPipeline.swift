@@ -45,11 +45,11 @@ public enum MP4AACAudioQueuePolicy {
         )
     }
 
-    /// The startup gate is media-time bounded, not an unbounded rate-scaled
-    /// queue: at high requested rates the synchronizer is still paused.
+    /// Startup only needs a quarter-second lead, even when runtime queue lead
+    /// is expanded by a high selected playback rate.
     public static func initialPrimeLead(
         for maximumLead: CMTime,
-        maximumPausedLead: CMTime = CMTime(value: 1, timescale: 2)
+        maximumPausedLead: CMTime = CMTime(value: 1, timescale: 4)
     ) -> CMTime? {
         guard maximumLead.isNumeric, CMTimeCompare(maximumLead, .zero) > 0,
               maximumPausedLead.isNumeric, CMTimeCompare(maximumPausedLead, .zero) > 0 else {
@@ -62,6 +62,13 @@ public enum MP4AACAudioQueuePolicy {
 
     /// Mark the timeline ready once the bounded lead is committed, or release
     /// startup early if the renderer applies backpressure after accepting data.
+    public static func shouldReleaseStartupOnBackpressure(
+        playbackRate: Float,
+        submittedSampleCount: Int
+    ) -> Bool {
+        playbackRate.isFinite && playbackRate == 0 && submittedSampleCount > 0
+    }
+
     public static func shouldMarkPrimed(
         sampleEnd: CMTime,
         initialMediaTime: CMTime,
@@ -131,6 +138,7 @@ public final class MP4AACAudioPlaybackPipeline {
     private let demuxer: MP4SampleTableDemuxer
     private let sampleFactory: MP4AACSampleBufferFactory
     private var maximumLead: CMTime
+    private var primingTarget: CMTime = CMTime(value: 1, timescale: 4)
     private let initialBufferWallClockSeconds: Double = 0.5
     private let initialMediaTime: CMTime
     private let lock = NSLock()
@@ -155,6 +163,7 @@ public final class MP4AACAudioPlaybackPipeline {
         audioTrack: MP4SampleTableTrack,
         playbackClock: SampleBufferPlaybackClock,
         maximumLead: CMTime = CMTime(value: 1, timescale: 4),
+        initialMediaTime requestedInitialMediaTime: CMTime? = nil,
         startSampleIndex: Int = 0
     ) throws {
         guard audioTrack.kind == .audio, audioTrack.sampleDescription.isAAC else {
@@ -174,16 +183,22 @@ public final class MP4AACAudioPlaybackPipeline {
         self.audioTrack = audioTrack
         self.playbackClock = playbackClock
         self.maximumLead = maximumLead
+        self.primingTarget = MP4AACAudioQueuePolicy.initialPrimeLead(for: maximumLead)
+            ?? CMTime(value: 1, timescale: 4)
         self.startSampleIndex = startSampleIndex
         if let firstPresentationTime = MP4AACAudioQueuePolicy.firstPresentablePresentationTime(
             in: audioTrack.samples,
             startingAt: startSampleIndex
         ) {
-            self.initialMediaTime = firstPresentationTime
+            self.initialMediaTime = requestedInitialMediaTime?.isNumeric == true
+                ? requestedInitialMediaTime!
+                : firstPresentationTime
             primed = false
         } else {
             // A trailing region containing only edit-list preroll needs no audio enqueue.
-            self.initialMediaTime = .zero
+            self.initialMediaTime = requestedInitialMediaTime?.isNumeric == true
+                ? requestedInitialMediaTime!
+                : .zero
             primed = true
         }
         sampleFactory = try MP4AACSampleBufferFactory(
@@ -246,6 +261,7 @@ public final class MP4AACAudioPlaybackPipeline {
             wallClockSeconds: initialBufferWallClockSeconds,
             playbackRate: rate
         ) ?? maximumLead
+        primingTarget = MP4AACAudioQueuePolicy.initialPrimeLead(for: maximumLead) ?? primingTarget
         lock.unlock()
 
         let task = Task { [weak self] in
@@ -368,11 +384,10 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.lock()
         submittedSampleCount += 1
         let sampleEnd = CMTimeAdd(sample.presentationTime, sample.duration)
-        let primeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: maximumLead) ?? maximumLead
         if MP4AACAudioQueuePolicy.shouldMarkPrimed(
             sampleEnd: sampleEnd,
             initialMediaTime: initialMediaTime,
-            primeLead: primeLead,
+            primeLead: primingTarget,
             submittedSampleCount: submittedSampleCount,
             rendererReadyForMoreAudioData: rendererReadyForMoreAudioData
         ) {
@@ -401,6 +416,7 @@ public final class MP4AACAudioPlaybackPipeline {
             let mediaTime = playbackClock.mediaClock.currentTime
             lock.lock()
             let currentLead = maximumLead
+            let currentPrimingTarget = primingTarget
             let isPrimed = primed
             lock.unlock()
 
@@ -413,14 +429,13 @@ public final class MP4AACAudioPlaybackPipeline {
                 return true
             }
 
-            // A paused synchronizer may still receive only the bounded initial
-            // queue. This makes audio ready before video starts the shared clock.
-            let initialPrimeLead = MP4AACAudioQueuePolicy.initialPrimeLead(for: currentLead) ?? currentLead
+            // A paused synchronizer may only receive the fixed priming target.
+            // Keep this separate from maximumLead, which scales with runtime rate.
             if playbackClock.rate == 0,
                MP4AACAudioQueuePolicy.canPrimeWhilePaused(
                     samplePresentationTime: presentationTime,
                     initialMediaTime: initialMediaTime,
-                    maximumLead: initialPrimeLead,
+                    maximumLead: currentPrimingTarget,
                     alreadyPrimed: isPrimed
                ) {
                 return true
@@ -446,6 +461,17 @@ public final class MP4AACAudioPlaybackPipeline {
             if playbackClock.enqueueAudio(sampleBuffer) {
                 return true
             }
+            // If the paused renderer has filled after earlier successful AAC
+            // packets, release priming now so video can start the shared clock.
+            let currentRate = playbackClock.rate
+            lock.lock()
+            if MP4AACAudioQueuePolicy.shouldReleaseStartupOnBackpressure(
+                playbackRate: currentRate,
+                submittedSampleCount: submittedSampleCount
+            ) {
+                primed = true
+            }
+            lock.unlock()
             do {
                 try await Task.sleep(nanoseconds: 2_000_000)
             } catch {

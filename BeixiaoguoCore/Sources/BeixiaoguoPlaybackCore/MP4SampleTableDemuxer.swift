@@ -80,6 +80,8 @@ public struct MP4SeekPlan {
     public let requestedTime: CMTime
     public let decodeStartSampleIndex: Int
     public let targetSampleIndex: Int
+    /// Actual presentation timestamp of the sample selected for display after seek.
+    public let targetPresentationTime: CMTime
     /// Compressed samples are returned in decode order, starting at a prior sync sample.
     public let samplesToDecode: [MP4IndexedSample]
     /// Decoded frames with PTS earlier than this value are preroll only.
@@ -137,17 +139,13 @@ public struct MP4SampleTableTrack {
         }
 
         let decodeEnd = targetSample.index
-        // A seek inside the final sample's duration must retain that frame,
-        // although its PTS precedes the requested media-clock position.
-        let displayCutoff = CMTimeCompare(target, targetSample.presentationTime) > 0
-            ? targetSample.presentationTime
-            : target
         return MP4SeekPlan(
             requestedTime: target,
             decodeStartSampleIndex: decodeStart,
             targetSampleIndex: decodeEnd,
+            targetPresentationTime: targetSample.presentationTime,
             samplesToDecode: Array(samples[decodeStart...decodeEnd]),
-            discardDecodedFramesBefore: displayCutoff
+            discardDecodedFramesBefore: targetSample.presentationTime
         )
     }
 }

@@ -118,7 +118,8 @@ public final class PlaybackVideoOutputPump {
     @discardableResult
     public func displayTick(
         mediaTime: CMTime,
-        safeBefore: CMTime
+        safeBefore: CMTime,
+        allowFirstFrameOutsideVSync: Bool = false
     ) throws -> PlaybackVideoOutputTick {
         lock.lock()
         defer { lock.unlock() }
@@ -154,7 +155,21 @@ public final class PlaybackVideoOutputPump {
             )
         }
 
-        let selection = scheduler.select(from: ready, mediaClock: mediaTime)
+        let scheduledSelection = scheduler.select(from: ready, mediaClock: mediaTime)
+        let selection: PlaybackDisplaySelection<DecodedVideoFrame>
+        if scheduledSelection.selected == nil,
+           allowFirstFrameOutsideVSync,
+           let firstReadyFrame = ready.first {
+            // A startup frame outside the normal display window must be allowed
+            // to start the shared clock, or resumeAt timestamps can deadlock it.
+            selection = PlaybackDisplaySelection(
+                selected: firstReadyFrame,
+                skippedDecodedFrameCount: 0,
+                deferredFrames: Array(ready.dropFirst())
+            )
+        } else {
+            selection = scheduledSelection
+        }
         for deferred in selection.deferredFrames {
             try reorderBuffer.insert(
                 deferred.payload,
@@ -376,7 +391,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
             throw VideoToolboxMP4PipelineError.noPresentationSamples
         }
         let decodeSamples = Array(videoTrack.samples.dropFirst(startSampleIndex))
-        let presentationSamples = decodeSamples.filter(\.isInPresentationRange)
+        let presentationSamples = decodeSamples.filter { sample in
+            guard sample.isInPresentationRange else { return false }
+            guard let discardDecodedFramesBefore else { return true }
+            return CMTimeCompare(sample.presentationTime, discardDecodedFramesBefore) >= 0
+        }
         guard let firstDisplaySample = presentationSamples.min(by: {
             CMTimeCompare($0.presentationTime, $1.presentationTime) < 0
         }), let finalDisplaySample = presentationSamples.max(by: {
@@ -434,7 +453,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
             decoderInFlightLimit: decoderInFlightLimit,
             safetyMargin: 2
         ) ?? CMTime(value: 34, timescale: 100)
-        firstPresentationTime = initialMediaTime ?? discardDecodedFramesBefore ?? firstDisplaySample.presentationTime
+        // Always pin the synchronizer to the first in-range frame PTS. Seek callers
+        // pass targetPresentationTime, which is this sample's exact timestamp.
+        firstPresentationTime = firstDisplaySample.presentationTime
         sampleFactory = factory
         self.playbackClock = playbackClock ?? SampleBufferPlaybackClock(
             audioPitchAlgorithm: audioPitchAlgorithm
@@ -614,9 +635,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         defer { lock.unlock() }
         guard !stopped else { throw VideoToolboxMP4PipelineError.stopped }
         requestedRate = rate
-        maximumDecodeAhead = PlaybackDecodeAheadPolicy.mediaLead(
+        maximumDecodeAhead = PlaybackDecodeAheadPolicy.boundedMediaLead(
             wallClockSeconds: maximumDecodeAheadWallClockSeconds,
-            playbackRate: rate
+            playbackRate: rate,
+            nominalFrameInterval: nominalFrameInterval,
+            effectiveQueueCapacity: maximumQueuedFrames,
+            reorderDepth: decodeReorderDepth,
+            decoderInFlightLimit: decoderInFlightLimit,
+            safetyMargin: 2
         ) ?? maximumDecodeAhead
         if clockStartState.isClockStarted && !clockStartState.isUserPaused {
             try playbackClock.setRate(rate)
@@ -668,8 +694,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let watermark = currentSafePTSBoundaryLocked()
         let tick = try outputPump.displayTick(
             mediaTime: playbackClock.mediaClock.currentTime,
-            safeBefore: watermark
+            safeBefore: watermark,
+            allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame
         )
+        if tick.enqueuedFrame, !clockStartState.hasEnqueuedFirstFrame,
+           let firstEnqueuedPTS = outputPump.lastEnqueuedFrame?.presentationTime {
+            // A forced first frame becomes the exact clock origin before playback begins.
+            playbackClock.pause(at: firstEnqueuedPTS)
+        }
         if tick.enqueuedFrame,
            clockStartState.firstFrameEnqueued() == .start {
             try playbackClock.setRate(requestedRate)

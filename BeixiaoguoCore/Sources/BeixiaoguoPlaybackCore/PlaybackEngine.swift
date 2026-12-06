@@ -170,7 +170,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var audioRecoveryGeneration = 0
     private var requestedRate: Float = 1.0
     private var endOfStreamGate = PlaybackEndOfStreamGate()
-    private var startupWatchdogStartedAt: TimeInterval?
     private var clockProgressBaselineHostTime: TimeInterval?
     private var clockProgressBaselineMediaTime: Double?
     private var previousClockCheckHostTime: TimeInterval?
@@ -261,7 +260,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         started = true
         requestedRate = rate
         userPaused = initiallyPaused
-        startupWatchdogStartedAt = initiallyPaused ? nil : ProcessInfo.processInfo.systemUptime
         clockProgressBaselineHostTime = nil
         clockProgressBaselineMediaTime = nil
         previousClockCheckHostTime = nil
@@ -283,7 +281,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public func pause() {
         lock.lock()
         userPaused = true
-        startupWatchdogStartedAt = nil
         clockProgressBaselineHostTime = nil
         clockProgressBaselineMediaTime = nil
         previousClockCheckHostTime = nil
@@ -300,7 +297,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             throw CustomMP4EngineError.stopped
         }
         userPaused = false
-        startupWatchdogStartedAt = ProcessInfo.processInfo.systemUptime
         clockProgressBaselineHostTime = nil
         clockProgressBaselineMediaTime = nil
         previousClockCheckHostTime = nil
@@ -342,7 +338,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return false
         }
         seeking = true
-        startupWatchdogStartedAt = nil
         clockProgressBaselineHostTime = nil
         clockProgressBaselineMediaTime = nil
         previousClockCheckHostTime = nil
@@ -366,18 +361,20 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 playbackClock: playbackClock,
                 videoRenderer: oldVideo.videoRenderer,
                 startSampleIndex: seekPlan.decodeStartSampleIndex,
-                initialMediaTime: time,
-                discardDecodedFramesBefore: seekPlan.discardDecodedFramesBefore
+                initialMediaTime: seekPlan.targetPresentationTime,
+                discardDecodedFramesBefore: seekPlan.targetPresentationTime
             )
             var nextAudio: MP4AACAudioPlaybackPipeline?
             if let audioTrack = demuxer.audioTrack,
                let audioStart = audioTrack.samples.firstIndex(where: {
-                   $0.isInPresentationRange && CMTimeCompare($0.presentationTime, time) >= 0
+                   $0.isInPresentationRange &&
+                   CMTimeCompare($0.presentationTime, seekPlan.targetPresentationTime) >= 0
                }) {
                 nextAudio = try MP4AACAudioPlaybackPipeline(
                     demuxer: demuxer,
                     audioTrack: audioTrack,
                     playbackClock: playbackClock,
+                    initialMediaTime: seekPlan.targetPresentationTime,
                     startSampleIndex: audioStart
                 )
             }
@@ -509,59 +506,31 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         return tick
     }
 
-    /// A nonzero rate with no media-time progress uses the 2.5-second guard.
-    /// Startup while rate remains zero has its own three-second watchdog so
-    /// preroll/backpressure deadlocks cannot evade recovery before the clock starts.
+    /// Any non-user-paused, non-seeking timeline must advance media time by
+    /// at least 50ms within three seconds, regardless of synchronizer rate.
     private func playbackClockStallErrorIfNeeded() -> Error? {
         let now = ProcessInfo.processInfo.systemUptime
         let mediaSeconds = mediaClock.currentTime.seconds
         let currentRate = playbackClock.rate
         let hasFirstFrame = videoPipeline.hasEnqueuedFirstFrame
-        let audioPrimed = audioPipeline?.isPrimed ?? true
+        let audioIsPrimed = audioPipeline?.isPrimed ?? true
+        let submittedVideo = videoPipeline.submittedSamples
+        let decodedQueue = videoPipeline.bufferedDecodedFrames
+        let submittedAAC = audioPipeline?.submittedSamples ?? 0
+        let audioStatus = playbackClock.audioRendererStatusDescription
+        let audioError = playbackClock.audioRendererErrorDescription ?? "none"
+        let displayStatus = displayLayerStatusDescription
+        let synchronizerSeconds = playbackClock.synchronizerTimeSeconds
         lock.lock()
         defer { lock.unlock() }
 
         guard started, !stopped, !userPaused, !seeking else {
-            startupWatchdogStartedAt = nil
             clockProgressBaselineHostTime = nil
             clockProgressBaselineMediaTime = nil
             previousClockCheckHostTime = nil
             return nil
         }
 
-        if currentRate <= 0 {
-            let startedAt = startupWatchdogStartedAt ?? now
-            startupWatchdogStartedAt = startedAt
-            let shouldFail = PlaybackStartupWatchdogPolicy.shouldFailStalledStartup(
-                elapsed: now - startedAt,
-                timeout: 3.0,
-                playbackRate: currentRate,
-                userPaused: userPaused,
-                seeking: seeking,
-                hasEnqueuedFirstFrame: hasFirstFrame,
-                audioPrimed: audioPrimed
-            )
-            guard shouldFail else {
-                if hasFirstFrame && audioPrimed { startupWatchdogStartedAt = nil }
-                return nil
-            }
-
-            let detail = String(
-                format: "startupTimeout=%.2fs, hasEnqueuedFirstFrame=%@, audioPrimed=%@, submittedAAC=%d, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@, synchronizerTime=%.3f sec",
-                now - startedAt,
-                String(hasFirstFrame),
-                String(audioPrimed),
-                audioPipeline?.submittedSamples ?? 0,
-                playbackClock.audioRendererStatusDescription,
-                playbackClock.audioRendererErrorDescription ?? "none",
-                displayLayerStatusDescription,
-                playbackClock.synchronizerTimeSeconds
-            )
-            startupWatchdogStartedAt = nil
-            return CustomMP4EngineError.playbackClockStalled(detail)
-        }
-
-        startupWatchdogStartedAt = nil
         guard mediaSeconds.isFinite, mediaSeconds >= 0 else {
             clockProgressBaselineHostTime = nil
             clockProgressBaselineMediaTime = nil
@@ -570,6 +539,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         if let previous = previousClockCheckHostTime, now - previous > 0.5 {
+            // A display-link/PiP scheduling gap is not evidence of a decode stall.
             clockProgressBaselineHostTime = now
             clockProgressBaselineMediaTime = mediaSeconds
             previousClockCheckHostTime = now
@@ -583,23 +553,33 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             clockProgressBaselineMediaTime = mediaSeconds
             return nil
         }
-        if mediaSeconds - baselineMedia >= 0.05 {
+        let mediaProgressed = mediaSeconds - baselineMedia >= 0.05
+        if mediaProgressed {
             clockProgressBaselineHostTime = now
             clockProgressBaselineMediaTime = mediaSeconds
             return nil
         }
-        guard now - baselineHost >= 2.5 else { return nil }
+        guard PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
+            elapsed: now - baselineHost,
+            timeout: 3.0,
+            userPaused: userPaused,
+            seeking: seeking,
+            mediaProgressed: false
+        ) else { return nil }
 
         let detail = String(
-            format: "mediaClock=%.3f sec, synchronizerTime=%.3f sec, rate=%.2fx, hasEnqueuedFirstFrame=%@, audioPrimed=%@, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@",
+            format: "mediaClock=%.3f sec, synchronizerTime=%.3f sec, synchronizerRate=%.2fx, hasEnqueuedFirstFrame=%@, audioIsPrimed=%@, submittedVideo=%d, decodedQueue=%d, submittedAAC=%d, audioRendererStatus=%@, audioRendererError=%@, displayLayerStatus=%@",
             mediaSeconds,
-            playbackClock.synchronizerTimeSeconds,
+            synchronizerSeconds,
             Double(currentRate),
             String(hasFirstFrame),
-            String(audioPrimed),
-            playbackClock.audioRendererStatusDescription,
-            playbackClock.audioRendererErrorDescription ?? "none",
-            displayLayerStatusDescription
+            String(audioIsPrimed),
+            submittedVideo,
+            decodedQueue,
+            submittedAAC,
+            audioStatus,
+            audioError,
+            displayStatus
         )
         clockProgressBaselineHostTime = nil
         clockProgressBaselineMediaTime = nil
