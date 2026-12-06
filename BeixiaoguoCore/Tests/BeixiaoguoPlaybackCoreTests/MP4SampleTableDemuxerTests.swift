@@ -1,7 +1,12 @@
+import XCTest
+@testable import BeixiaoguoPlaybackCore
+
 final class MP4SampleTableDemuxerTests: XCTestCase {
     private struct MemorySource: MP4ByteSource {
         let bytes: Data
+
         func byteCount() async throws -> Int64 { Int64(bytes.count) }
+
         func read(offset: Int64, length: Int) async throws -> Data {
             guard offset >= 0, length >= 0,
                   offset <= Int64(bytes.count),
@@ -13,31 +18,209 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
     }
 
     func testOpenRejectsFragmentedMP4BeforeCreatingAnIndex() async throws {
-        let data = Self.box("moof", payload: Data())
-        let demuxer = MP4DemuxerError.unsupportedFragmentedMP4
-        let source = MemorySource(bytes: data)
+        let source = MemorySource(bytes: Self.box("moof", payload: Data()))
         do {
             _ = try await MP4SampleTableDemuxer.open(source: source)
             XCTFail("Expected fragmented MP4 to be rejected for AVPlayer fallback.")
         } catch {
-            XCTAssertEqual(error as? MP4DemuxerError, demuxer)
+            XCTAssertEqual(error as? MP4DemuxerError, .unsupportedFragmentedMP4)
         }
     }
 
+    func testProgressiveSampleTablesMapBFramePTSSeekBackToSyncAndReadSampleBytes() async throws {
+        let mediaBytes = Data((0..<16).map(UInt8.init))
+        let file = Self.progressiveMP4(
+            chunkOffset: 0,
+            samplePayload: mediaBytes,
+            use64BitChunkOffsets: false,
+            includeSyncTable: true,
+            compositionOffsets: [0, 2_000, -1_000, -1_000],
+            editList: [(500, -1), (4_000, 0)]
+        )
+        let source = MemorySource(bytes: file.data)
+        let demuxer = try await MP4SampleTableDemuxer.open(source: source)
+        let track = try XCTUnwrap(demuxer.videoTrack)
+
+        XCTAssertEqual(track.trackID, 1)
+        XCTAssertEqual(track.mediaTimescale, 1_000)
+        XCTAssertEqual(track.sampleDescription.format, "avc1")
+        XCTAssertEqual(track.sampleDescription.codecConfiguration, Data([1, 100, 0, 31]))
+        XCTAssertEqual(track.samples.count, 4)
+        XCTAssertEqual(track.samples.map(\.offset), (0..<4).map { file.mediaOffset + Int64($0 * 4) })
+        XCTAssertEqual(track.samples.map(\.isSyncSample), [true, false, false, false])
+        XCTAssertEqual(track.samples.map(\.isInPresentationRange), [true, true, true, true])
+        XCTAssertEqual(track.samples.map { $0.presentationTime.value }, [500, 3_500, 1_500, 2_500])
+
+        let plan = try track.seekPlan(to: CMTime(value: 2_000, timescale: 1_000))
+        XCTAssertEqual(plan.decodeStartSampleIndex, 0)
+        XCTAssertEqual(plan.targetSampleIndex, 3)
+        XCTAssertEqual(plan.samplesToDecode.map(\.index), [0, 1, 2, 3])
+        XCTAssertEqual(plan.discardDecodedFramesBefore.value, 2_000)
+
+        let sample = try await demuxer.readSample(track.samples[2])
+        XCTAssertEqual(sample, mediaBytes.subdata(in: 8..<12))
+    }
+
+    func testCo64AndAbsentStssUseAllSamplesAsSync() async throws {
+        let mediaBytes = Data(repeating: 0x7a, count: 16)
+        let file = Self.progressiveMP4(
+            chunkOffset: 0,
+            samplePayload: mediaBytes,
+            use64BitChunkOffsets: true,
+            includeSyncTable: false,
+            compositionOffsets: nil,
+            editList: []
+        )
+        let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
+        let track = try XCTUnwrap(demuxer.videoTrack)
+        XCTAssertEqual(track.samples.map(\.isSyncSample), [true, true, true, true])
+        let plan = try track.seekPlan(to: CMTime(value: 2_000, timescale: 1_000))
+        XCTAssertEqual(plan.decodeStartSampleIndex, 2)
+        XCTAssertEqual(plan.samplesToDecode.map(\.index), [2])
+    }
+
+    func testEditListExcludesSamplesBeyondItsMediaSegment() async throws {
+        let file = Self.progressiveMP4(
+            chunkOffset: 0,
+            samplePayload: Data(repeating: 0x31, count: 16),
+            use64BitChunkOffsets: false,
+            includeSyncTable: false,
+            compositionOffsets: nil,
+            editList: [(0, 0), (1_500, 0)]
+        )
+        let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
+        let track = try XCTUnwrap(demuxer.videoTrack)
+        XCTAssertEqual(track.samples.map(\.isInPresentationRange), [true, true, false, false])
+        XCTAssertThrowsError(try track.seekPlan(to: CMTime(value: 3_000, timescale: 1_000)))
+    }
+
+    private struct BuiltFile {
+        let data: Data
+        let mediaOffset: Int64
+    }
+
+    private static func progressiveMP4(
+        chunkOffset: Int64,
+        samplePayload: Data,
+        use64BitChunkOffsets: Bool,
+        includeSyncTable: Bool,
+        compositionOffsets: [Int32]?,
+        editList: [(UInt32, Int32)]
+    ) -> BuiltFile {
+        let ftyp = box("ftyp", payload: Data([105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]))
+        let placeholderMoov = makeMovieBox(
+            chunkOffset: 0,
+            use64BitChunkOffsets: use64BitChunkOffsets,
+            includeSyncTable: includeSyncTable,
+            compositionOffsets: compositionOffsets,
+            editList: editList
+        )
+        let mediaOffset = Int64(ftyp.count + placeholderMoov.count + 8)
+        let moov = makeMovieBox(
+            chunkOffset: mediaOffset,
+            use64BitChunkOffsets: use64BitChunkOffsets,
+            includeSyncTable: includeSyncTable,
+            compositionOffsets: compositionOffsets,
+            editList: editList
+        )
+        var file = ftyp
+        file.append(moov)
+        file.append(box("mdat", payload: samplePayload))
+        return BuiltFile(data: file, mediaOffset: mediaOffset)
+    }
+
+    private static func makeMovieBox(
+        chunkOffset: Int64,
+        use64BitChunkOffsets: Bool,
+        includeSyncTable: Bool,
+        compositionOffsets: [Int32]?,
+        editList: [(UInt32, Int32)]
+    ) -> Data {
+        let mvhd = box("mvhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
+        let tkhd = box("tkhd", payload: fullBox() + be32(0) + be32(0) + be32(1) + be32(0) + be32(4_000))
+        let mdhd = box("mdhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
+        let hdlr = box("hdlr", payload: fullBox() + be32(0) + Data("vide".utf8) + Data(repeating: 0, count: 12))
+
+        var visualEntryPayload = Data(repeating: 0, count: 78)
+        visualEntryPayload[7] = 1 // data_reference_index
+        visualEntryPayload.append(box("avcC", payload: Data([1, 100, 0, 31])))
+        let sampleEntry = box("avc1", payload: visualEntryPayload)
+        let stsd = box("stsd", payload: fullBox() + be32(1) + sampleEntry)
+
+        let stts = box("stts", payload: fullBox() + be32(1) + be32(4) + be32(1_000))
+        let ctts: Data
+        if let compositionOffsets {
+            var entries = fullBox(version: 1) + be32(UInt32(compositionOffsets.count))
+            for offset in compositionOffsets {
+                entries.append(be32(1))
+                entries.append(be32(UInt32(bitPattern: offset)))
+            }
+            ctts = box("ctts", payload: entries)
+        } else {
+            ctts = Data()
+        }
+
+        let stss: Data
+        if includeSyncTable {
+            stss = box("stss", payload: fullBox() + be32(1) + be32(1))
+        } else {
+            stss = Data()
+        }
+
+        var stszPayload = fullBox() + be32(0) + be32(4)
+        for _ in 0..<4 { stszPayload.append(be32(4)) }
+        let stsz = box("stsz", payload: stszPayload)
+        let stsc = box("stsc", payload: fullBox() + be32(1) + be32(1) + be32(4) + be32(1))
+
+        var offsetPayload = fullBox() + be32(1)
+        if use64BitChunkOffsets {
+            offsetPayload.append(be64(UInt64(chunkOffset)))
+        } else {
+            offsetPayload.append(be32(UInt32(chunkOffset)))
+        }
+        let chunkOffsets = box(use64BitChunkOffsets ? "co64" : "stco", payload: offsetPayload)
+
+        let stblPayload = stsd + stts + ctts + stss + stsz + stsc + chunkOffsets
+        let minf = box("minf", payload: box("stbl", payload: stblPayload))
+        let mdia = box("mdia", payload: mdhd + hdlr + minf)
+
+        var editPayload = fullBox() + be32(UInt32(editList.count))
+        for (duration, mediaTime) in editList {
+            editPayload.append(be32(duration))
+            editPayload.append(be32(UInt32(bitPattern: mediaTime)))
+            editPayload.append(be16(1))
+            editPayload.append(be16(0))
+        }
+        let edts = editList.isEmpty ? Data() : box("edts", payload: box("elst", payload: editPayload))
+        let trak = box("trak", payload: tkhd + edts + mdia)
+        return box("moov", payload: mvhd + trak)
+    }
+
+    private static func fullBox(version: UInt8 = 0) -> Data {
+        Data([version, 0, 0, 0])
+    }
+
     private static func box(_ type: String, payload: Data) -> Data {
-        var result = Data()
-        result.appendBE32(UInt32(payload.count + 8))
-        result.append(contentsOf: type.utf8)
+        var result = be32(UInt32(payload.count + 8))
+        result.append(Data(type.utf8))
         result.append(payload)
         return result
     }
-}
 
-private extension Data {
-    mutating func appendBE32(_ value: UInt32) {
-        append(UInt8((value >> 24) & 0xff))
-        append(UInt8((value >> 16) & 0xff))
-        append(UInt8((value >> 8) & 0xff))
-        append(UInt8(value & 0xff))
+    private static func be16(_ value: UInt16) -> Data {
+        Data([UInt8(value >> 8), UInt8(value & 0xff)])
+    }
+
+    private static func be32(_ value: UInt32) -> Data {
+        Data([
+            UInt8((value >> 24) & 0xff),
+            UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff),
+            UInt8(value & 0xff)
+        ])
+    }
+
+    private static func be64(_ value: UInt64) -> Data {
+        be32(UInt32(value >> 32)) + be32(UInt32(value & 0xffff_ffff))
     }
 }

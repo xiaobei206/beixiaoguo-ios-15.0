@@ -60,6 +60,9 @@ public struct MP4IndexedSample: Equatable {
     public let presentationTime: CMTime
     public let duration: CMTime
     public let isSyncSample: Bool
+    /// Samples outside the selected edit's presentation interval are still
+    /// retained for decode/preroll, but must not be displayed.
+    public let isInPresentationRange: Bool
 }
 
 public struct MP4EditSegment: Equatable {
@@ -94,7 +97,7 @@ public struct MP4SampleTableTrack {
             throw MP4DemuxerError.seekTargetOutOfRange
         }
         guard let targetSample = samples
-            .filter({ CMTimeCompare($0.presentationTime, target) >= 0 })
+            .filter({ $0.isInPresentationRange && CMTimeCompare($0.presentationTime, target) >= 0 })
             .min(by: { CMTimeCompare($0.presentationTime, $1.presentationTime) < 0 }) else {
             throw MP4DemuxerError.seekTargetOutOfRange
         }
@@ -154,8 +157,9 @@ public final class MP4SampleTableDemuxer {
 
         while offset <= fileLength - 8 {
             let header = try await source.read(offset: offset, length: 8)
-            let size32 = UInt32(bigEndianBytes: header, at: 0)
-            let type = fourCC(header, at: 4)
+            let headerBytes = [UInt8](header)
+            let size32 = UInt32(bigEndianBytes: headerBytes, at: 0)
+            let type = fourCC(headerBytes, at: 4)
             var headerSize: Int64 = 8
             var boxSize: Int64
             if size32 == 1 {
@@ -163,7 +167,7 @@ public final class MP4SampleTableDemuxer {
                     throw MP4DemuxerError.invalidBox(offset: offset)
                 }
                 let large = try await source.read(offset: offset + 8, length: 8)
-                let value = UInt64(bigEndianBytes: large, at: 0)
+                let value = UInt64(bigEndianBytes: [UInt8](large), at: 0)
                 guard value <= UInt64(Int64.max) else {
                     throw MP4DemuxerError.invalidBox(offset: offset)
                 }
@@ -197,6 +201,9 @@ public final class MP4SampleTableDemuxer {
         guard let movieBox else { throw MP4DemuxerError.missingBox("moov") }
         let root = try BoxReader.parseRoot(movieBox, expectedType: "moov")
         let movieChildren = try BoxReader.children(of: root, in: movieBox)
+        guard !movieChildren.contains(where: { $0.type == "mvex" }) else {
+            throw MP4DemuxerError.unsupportedFragmentedMP4
+        }
         guard let mvhd = movieChildren.first(where: { $0.type == "mvhd" }) else {
             throw MP4DemuxerError.missingBox("mvhd")
         }
@@ -355,7 +362,7 @@ private enum BoxReader {
                 throw MP4DemuxerError.invalidSampleTable("decode time overflow")
             }
             let basePTS = dts + compositionOffsets[index]
-            let mappedPTS = try editMapping.map(mediaPTS: basePTS)
+            let mapped = try editMapping.map(mediaPTS: basePTS)
             let size = Int(sampleSizes[index])
             let sampleOffset = sampleOffsets[index]
             guard sampleOffset >= 0, sampleOffset <= fileLength - Int64(size),
@@ -367,9 +374,10 @@ private enum BoxReader {
                 offset: sampleOffset,
                 size: size,
                 decodeTime: CMTime(value: dts, timescale: mediaTimescale),
-                presentationTime: mappedPTS,
+                presentationTime: mapped.time,
                 duration: CMTime(value: duration, timescale: mediaTimescale),
-                isSyncSample: syncSamples.contains(index)
+                isSyncSample: syncSamples.contains(index),
+                isInPresentationRange: mapped.isInRange
             ))
             decodeCursor += duration
         }
@@ -457,8 +465,8 @@ private enum BoxReader {
         guard p + 12 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "stsz") }
         let fixedSize = UInt32(bigEndianBytes: b, at: p + 4)
         let countValue = UInt32(bigEndianBytes: b, at: p + 8)
-        guard countValue <= 5_000_000 else {
-            throw MP4DemuxerError.invalidSampleTable("stsz sample count exceeds 5 million")
+        guard countValue <= 500_000 else {
+            throw MP4DemuxerError.invalidSampleTable("stsz sample count exceeds the 500,000-sample memory budget")
         }
         let count = Int(countValue)
         if fixedSize != 0 { return Array(repeating: fixedSize, count: count) }
@@ -623,10 +631,9 @@ private enum BoxReader {
             let rateInteger = Int16(bitPattern: UInt16(bigEndianBytes: b, at: rateOffset))
             let rateFraction = Int16(bitPattern: UInt16(bigEndianBytes: b, at: rateOffset + 2))
             let rate = Double(rateInteger) + Double(rateFraction) / 65_536.0
-            guard rate == 1.0 || mediaTime == -1 else { throw MP4DemuxerError.unsupportedEditList }
+            guard rate == 1.0 else { throw MP4DemuxerError.unsupportedEditList }
             result.append(MP4EditSegment(segmentDuration: segmentDuration, mediaTime: mediaTime, mediaRate: rate))
         }
-        _ = movieTimescale
         return result
     }
 
@@ -648,8 +655,9 @@ private enum BoxReader {
     private struct EditMapping {
         let mediaTimescale: Int32
         let movieTimescale: Int32
-        let emptyDurationMovieUnits: UInt64
+        let emptyDurationMovieUnits: Int64
         let mediaStart: Int64
+        let mediaEnd: Int64?
 
         init(editList: [MP4EditSegment], mediaTimescale: Int32, movieTimescale: Int32) throws {
             self.mediaTimescale = mediaTimescale
@@ -657,29 +665,61 @@ private enum BoxReader {
             if editList.isEmpty {
                 emptyDurationMovieUnits = 0
                 mediaStart = 0
+                mediaEnd = nil
                 return
             }
+
             var empty: UInt64 = 0
-            var media: Int64?
+            var mediaEdit: MP4EditSegment?
             for item in editList {
+                guard item.mediaRate == 1.0 else {
+                    throw MP4DemuxerError.unsupportedEditList
+                }
                 if item.mediaTime == -1 {
+                    guard mediaEdit == nil,
+                          empty <= UInt64.max - item.segmentDuration else {
+                        throw MP4DemuxerError.unsupportedEditList
+                    }
                     empty += item.segmentDuration
-                } else if media == nil {
-                    media = item.mediaTime
+                } else if item.mediaTime >= 0, mediaEdit == nil {
+                    mediaEdit = item
                 } else {
                     throw MP4DemuxerError.unsupportedEditList
                 }
             }
-            guard let media else { throw MP4DemuxerError.unsupportedEditList }
-            emptyDurationMovieUnits = empty
-            mediaStart = media
+
+            guard let mediaEdit,
+                  empty <= UInt64(Int64.max),
+                  mediaEdit.segmentDuration <= UInt64(Int64.max) else {
+                throw MP4DemuxerError.unsupportedEditList
+            }
+            let durationInMediaScale = CMTimeConvertScale(
+                CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
+                timescale: mediaTimescale,
+                method: .roundTowardPositive
+            )
+            guard durationInMediaScale.isNumeric,
+                  mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
+                throw MP4DemuxerError.unsupportedEditList
+            }
+
+            emptyDurationMovieUnits = Int64(empty)
+            mediaStart = mediaEdit.mediaTime
+            mediaEnd = mediaEdit.mediaTime + durationInMediaScale.value
         }
 
-        func map(mediaPTS: Int64) throws -> CMTime {
-            let relative = mediaPTS - mediaStart
-            let mediaTime = CMTime(value: relative, timescale: mediaTimescale)
-            let emptyTime = CMTime(value: Int64(emptyDurationMovieUnits), timescale: movieTimescale)
-            return CMTimeAdd(emptyTime, mediaTime)
+        func map(mediaPTS: Int64) throws -> (time: CMTime, isInRange: Bool) {
+            let relative = CMTimeSubtract(
+                CMTime(value: mediaPTS, timescale: mediaTimescale),
+                CMTime(value: mediaStart, timescale: mediaTimescale)
+            )
+            let emptyTime = CMTime(value: emptyDurationMovieUnits, timescale: movieTimescale)
+            let result = CMTimeAdd(emptyTime, relative)
+            guard result.isNumeric else {
+                throw MP4DemuxerError.invalidSampleTable("edit-list time mapping overflow")
+            }
+            let inRange = mediaPTS >= mediaStart && (mediaEnd.map { mediaPTS < $0 } ?? true)
+            return (result, inRange)
         }
     }
 }
