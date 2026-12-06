@@ -59,10 +59,24 @@ public enum MP4AACSampleBufferError: Error, Equatable, LocalizedError {
 }
 
 public struct MP4AACAudioSpecificConfig: Equatable {
+    /// Audio object type signaled at the beginning of AudioSpecificConfig.
     public let audioObjectType: Int
+    /// Underlying AAC core object type. The supported subset currently requires AAC-LC (2).
+    public let coreAudioObjectType: Int
+    /// Decoded/output sample rate after SBR expansion, when present.
     public let sampleRate: Int
+    /// Core AAC sampling rate before SBR expansion.
+    public let coreSampleRate: Int
+    /// Decoded/output channel count after PS expansion, when present.
     public let channelCount: Int
+    /// Core AAC channel count signaled by channelConfiguration.
+    public let coreChannelCount: Int
+    /// Output PCM frames represented by one AAC access unit (2048 for normal HE-AAC).
     public let framesPerPacket: Int
+    /// Core AAC frames represented by one access unit (normally 1024).
+    public let coreFramesPerPacket: Int
+    public let isSBRPresent: Bool
+    public let isPSPresent: Bool
     public let audioSpecificConfig: Data
 }
 
@@ -102,9 +116,9 @@ private struct AACBitReader {
     }
 }
 
-/// Creates compressed AAC-LC sample buffers directly from progressive MP4
-/// sample-table entries. HE-AAC/SBR, PCE channel layouts and unknown object
-/// types fail closed; no decoder configuration is guessed.
+/// Creates compressed AAC sample buffers directly from progressive MP4
+/// sample-table entries. AAC-LC and CoreAudio-resolved HE-AAC v1/v2 are
+/// supported; PCE channel layouts and unknown AAC object types fail closed.
 public final class MP4AACSampleBufferFactory {
     private struct Descriptor {
         let tag: UInt8
@@ -134,26 +148,34 @@ public final class MP4AACSampleBufferFactory {
         }
         audioSpecificConfig = config
 
-        var streamDescription = AudioStreamBasicDescription(
-            mSampleRate: Float64(config.sampleRate),
-            mFormatID: kAudioFormatMPEG4AAC,
-            mFormatFlags: UInt32(config.audioObjectType),
-            mBytesPerPacket: 0,
-            mFramesPerPacket: UInt32(config.framesPerPacket),
-            mBytesPerFrame: 0,
-            mChannelsPerFrame: UInt32(config.channelCount),
-            mBitsPerChannel: 0,
-            mReserved: 0
-        )
-
-        var audioFormatDescription: CMAudioFormatDescription?
         // CoreMedia/AudioToolbox AAC decoders require the ES_Descriptor hierarchy
         // from MP4 esds, excluding only its 4-byte FullBox version/flags prefix.
-        // Parse the ASC independently above, but preserve the complete descriptor
-        // chain (0x03 -> 0x04 -> 0x05) as the decoder's magic cookie.
+        // Keep this complete 0x03 -> 0x04 -> 0x05 descriptor as the cookie for
+        // both CMAudioFormatDescription and AudioToolbox's format negotiation.
         let magicCookie = Data(esds.dropFirst(4))
+        let streamDescription: AudioStreamBasicDescription
+        if config.isSBRPresent {
+            streamDescription = try Self.resolveHighEfficiencyStreamDescription(
+                config,
+                magicCookie: magicCookie
+            )
+        } else {
+            streamDescription = AudioStreamBasicDescription(
+                mSampleRate: Float64(config.sampleRate),
+                mFormatID: kAudioFormatMPEG4AAC,
+                mFormatFlags: UInt32(config.coreAudioObjectType),
+                mBytesPerPacket: 0,
+                mFramesPerPacket: UInt32(config.framesPerPacket),
+                mBytesPerFrame: 0,
+                mChannelsPerFrame: UInt32(config.channelCount),
+                mBitsPerChannel: 0,
+                mReserved: 0
+            )
+        }
+
+        var audioFormatDescription: CMAudioFormatDescription?
         let status = magicCookie.withUnsafeBytes { cookieBytes in
-            withUnsafePointer(to: &streamDescription) { descriptionPointer in
+            withUnsafePointer(to: streamDescription) { descriptionPointer in
                 CMAudioFormatDescriptionCreate(
                     allocator: kCFAllocatorDefault,
                     asbd: descriptionPointer,
@@ -385,37 +407,42 @@ public final class MP4AACSampleBufferFactory {
         _ data: Data
     ) throws -> MP4AACAudioSpecificConfig {
         var reader = AACBitReader(data)
-        var objectType = try reader.read(5)
-        if objectType == 31 {
-            objectType = 32 + (try reader.read(6))
-        }
-        guard objectType == 2 else {
-            throw MP4AACSampleBufferError.unsupportedAudioObjectType(objectType)
+        let signaledObjectType = try readAudioObjectType(from: &reader)
+        guard signaledObjectType == 2 || signaledObjectType == 5 || signaledObjectType == 29 else {
+            throw MP4AACSampleBufferError.unsupportedAudioObjectType(signaledObjectType)
         }
 
-        let frequencyIndex = try reader.read(4)
-        let sampleRate: Int
-        let frequencyTable = [
-            96_000, 88_200, 64_000, 48_000, 44_100,
-            32_000, 24_000, 22_050, 16_000, 12_000,
-            11_025, 8_000, 7_350
-        ]
-        if frequencyIndex == 15 {
-            sampleRate = try reader.read(24)
-            guard sampleRate > 0 else {
-                throw MP4AACSampleBufferError.invalidAudioSpecificConfig
-            }
-        } else if frequencyTable.indices.contains(frequencyIndex) {
-            sampleRate = frequencyTable[frequencyIndex]
-        } else {
-            throw MP4AACSampleBufferError.unsupportedSamplingFrequencyIndex(frequencyIndex)
-        }
-
+        let coreSampleRate = try readSamplingFrequency(from: &reader)
         let channelConfiguration = try reader.read(4)
         let channelCounts = [0, 1, 2, 3, 4, 5, 6, 8]
         guard channelCounts.indices.contains(channelConfiguration),
               channelCounts[channelConfiguration] > 0 else {
+            // PCE (channelConfiguration == 0) requires parsing a ProgramConfigElement.
+            // Keep it fail-closed rather than guessing a channel layout.
             throw MP4AACSampleBufferError.unsupportedChannelConfiguration(channelConfiguration)
+        }
+        let coreChannelCount = channelCounts[channelConfiguration]
+
+        var coreAudioObjectType = signaledObjectType
+        var outputSampleRate = coreSampleRate
+        var sbrPresent = false
+        var psPresent = false
+
+        // Explicit HE-AAC v1/v2 signaling:
+        // AOT 5 / 29, core sampling frequency + channel config, extension/output
+        // sampling frequency, then the underlying AAC core object type.
+        if signaledObjectType == 5 || signaledObjectType == 29 {
+            sbrPresent = true
+            psPresent = signaledObjectType == 29
+            outputSampleRate = try readSamplingFrequency(from: &reader)
+            coreAudioObjectType = try readAudioObjectType(from: &reader)
+            guard coreAudioObjectType == 2 else {
+                throw MP4AACSampleBufferError.unsupportedAudioObjectType(coreAudioObjectType)
+            }
+        }
+
+        guard coreAudioObjectType == 2 else {
+            throw MP4AACSampleBufferError.unsupportedAudioObjectType(coreAudioObjectType)
         }
 
         let frameLengthFlag = try reader.read(1)
@@ -426,20 +453,177 @@ public final class MP4AACSampleBufferFactory {
         }
         let extensionFlag = try reader.read(1)
         guard extensionFlag == 0 else {
-            // SBR/PS and other sync extensions need an explicit decoder setup;
-            // never silently reinterpret them as plain AAC-LC.
             throw MP4AACSampleBufferError.unsupportedAACProfileFeature
         }
-        // Some muxers append up to two bytes of zero fill. Accept only bounded
-        // all-zero padding; non-zero sync-extension bits still fail closed.
+        let coreFramesPerPacket = frameLengthFlag == 0 ? 1_024 : 960
+
+        // Implicit/post-GASpecificConfig SBR/PS signaling (syncExtensionType
+        // 0x2B7 and optional PS syncExtensionType 0x548). Only accept the
+        // standardized HE-AAC extension path; unknown non-zero tail data fails closed.
+        if signaledObjectType == 2, reader.remainingBitCount >= 16 {
+            var probe = reader
+            if try probe.read(11) == 0x2B7 {
+                reader = probe
+                let extensionObjectType = try readAudioObjectType(from: &reader)
+                guard extensionObjectType == 5 else {
+                    throw MP4AACSampleBufferError.unsupportedAudioObjectType(extensionObjectType)
+                }
+                let sbrFlag = try reader.read(1)
+                if sbrFlag == 1 {
+                    sbrPresent = true
+                    outputSampleRate = try readSamplingFrequency(from: &reader)
+
+                    if reader.remainingBitCount >= 12 {
+                        var psProbe = reader
+                        if try psProbe.read(11) == 0x548 {
+                            reader = psProbe
+                            psPresent = try reader.read(1) == 1
+                        }
+                    }
+                }
+            }
+        }
+
+        if psPresent && coreChannelCount != 1 {
+            throw MP4AACSampleBufferError.unsupportedAACProfileFeature
+        }
+        // Explicit AOT 5/29 and implicit SBR both double the number of output
+        // samples represented by each AAC core access unit. The sample-table
+        // PTS/duration remain authoritative when CMSampleBuffers are timestamped.
+        let outputFramesPerPacket = sbrPresent ? coreFramesPerPacket * 2 : coreFramesPerPacket
+        let outputChannelCount = psPresent ? 2 : coreChannelCount
         try reader.consumeZeroPadding(maxBits: 16)
 
         return MP4AACAudioSpecificConfig(
-            audioObjectType: objectType,
-            sampleRate: sampleRate,
-            channelCount: channelCounts[channelConfiguration],
-            framesPerPacket: frameLengthFlag == 0 ? 1_024 : 960,
+            audioObjectType: signaledObjectType,
+            coreAudioObjectType: coreAudioObjectType,
+            sampleRate: outputSampleRate,
+            coreSampleRate: coreSampleRate,
+            channelCount: outputChannelCount,
+            coreChannelCount: coreChannelCount,
+            framesPerPacket: outputFramesPerPacket,
+            coreFramesPerPacket: coreFramesPerPacket,
+            isSBRPresent: sbrPresent,
+            isPSPresent: psPresent,
             audioSpecificConfig: data
         )
+    }
+
+    private static func readAudioObjectType(from reader: inout AACBitReader) throws -> Int {
+        let value = try reader.read(5)
+        return value == 31 ? 32 + (try reader.read(6)) : value
+    }
+
+    private static func readSamplingFrequency(from reader: inout AACBitReader) throws -> Int {
+        let frequencyIndex = try reader.read(4)
+        let frequencyTable = [
+            96_000, 88_200, 64_000, 48_000, 44_100,
+            32_000, 24_000, 22_050, 16_000, 12_000,
+            11_025, 8_000, 7_350
+        ]
+        if frequencyIndex == 15 {
+            let sampleRate = try reader.read(24)
+            guard sampleRate > 0 else {
+                throw MP4AACSampleBufferError.invalidAudioSpecificConfig
+            }
+            return sampleRate
+        }
+        guard frequencyTable.indices.contains(frequencyIndex) else {
+            throw MP4AACSampleBufferError.unsupportedSamplingFrequencyIndex(frequencyIndex)
+        }
+        return frequencyTable[frequencyIndex]
+    }
+
+    private static func resolveHighEfficiencyStreamDescription(
+        _ config: MP4AACAudioSpecificConfig,
+        magicCookie: Data
+    ) throws -> AudioStreamBasicDescription {
+        guard !magicCookie.isEmpty, magicCookie.count <= Int(UInt32.max) else {
+            throw MP4AACSampleBufferError.formatDescriptionCreationFailed(kAudio_ParamError)
+        }
+
+        return try magicCookie.withUnsafeBytes { cookieBytes -> AudioStreamBasicDescription in
+            guard let cookieBaseAddress = cookieBytes.baseAddress else {
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(kAudio_ParamError)
+            }
+
+            // Ask CoreAudio to resolve the complete ES_Descriptor instead of
+            // manufacturing HE-AAC v1/v2 ASBD values. Leave only mFormatID
+            // specified so FormatList can return the richest decoded format.
+            var inputASBD = AudioStreamBasicDescription(
+                mSampleRate: 0,
+                mFormatID: kAudioFormatMPEG4AAC,
+                mFormatFlags: 0,
+                mBytesPerPacket: 0,
+                mFramesPerPacket: 0,
+                mBytesPerFrame: 0,
+                mChannelsPerFrame: 0,
+                mBitsPerChannel: 0,
+                mReserved: 0
+            )
+            var formatInfo = AudioFormatInfo(
+                mASBD: inputASBD,
+                mMagicCookie: cookieBaseAddress,
+                mMagicCookieSize: UInt32(cookieBytes.count)
+            )
+            var listSize: UInt32 = 0
+            let infoStatus = withUnsafePointer(to: &formatInfo) { infoPointer in
+                AudioFormatGetPropertyInfo(
+                    kAudioFormatProperty_FormatList,
+                    UInt32(MemoryLayout<AudioFormatInfo>.size),
+                    UnsafeRawPointer(infoPointer),
+                    &listSize
+                )
+            }
+            guard infoStatus == noErr else {
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(infoStatus)
+            }
+
+            let itemStride = MemoryLayout<AudioFormatListItem>.stride
+            guard itemStride > 0,
+                  listSize >= UInt32(itemStride),
+                  listSize % UInt32(itemStride) == 0 else {
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(kAudio_ParamError)
+            }
+            let itemCount = Int(listSize / UInt32(itemStride))
+            guard itemCount <= 16 else {
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(kAudio_ParamError)
+            }
+            var formatList = [AudioFormatListItem](
+                repeating: AudioFormatListItem(),
+                count: itemCount
+            )
+            let propertyStatus = formatList.withUnsafeMutableBufferPointer { output in
+                withUnsafePointer(to: &formatInfo) { infoPointer in
+                    AudioFormatGetProperty(
+                        kAudioFormatProperty_FormatList,
+                        UInt32(MemoryLayout<AudioFormatInfo>.size),
+                        UnsafeRawPointer(infoPointer),
+                        &listSize,
+                        output.baseAddress.map(UnsafeMutableRawPointer.init)
+                    )
+                }
+            }
+            guard propertyStatus == noErr else {
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(propertyStatus)
+            }
+
+            // Apple orders the list from the richest format to the least rich.
+            // The first item for AOT 29 should therefore expose PS-expanded stereo.
+            let resolved = formatList[0].mASBD
+            let isAACFormat = resolved.mFormatID == kAudioFormatMPEG4AAC
+                || resolved.mFormatID == kAudioFormatMPEG4AAC_HE
+                || resolved.mFormatID == kAudioFormatMPEG4AAC_HE_V2
+            let valuesMatch = resolved.mSampleRate.isFinite
+                && abs(resolved.mSampleRate - Double(config.sampleRate)) < 0.5
+                && resolved.mChannelsPerFrame == UInt32(config.channelCount)
+                && resolved.mFramesPerPacket == UInt32(config.framesPerPacket)
+            guard isAACFormat, valuesMatch else {
+                // AudioFormatGetProperty can report noErr while returning an
+                // all-zero ASBD for an invalid cookie. Never mistake that for support.
+                throw MP4AACSampleBufferError.formatDescriptionCreationFailed(kAudio_ParamError)
+            }
+            return resolved
+        }
     }
 }
