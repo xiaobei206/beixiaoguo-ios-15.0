@@ -21,9 +21,9 @@ A green CI build is not a published release. This repository treats source, buil
 
 ## Release credentials
 
-The built-in `GITHUB_TOKEN` failed to create v1.0.49 with HTTP 403 even though the job displayed `Contents: write`. The publish job therefore uses the repository Actions secret `RELEASE_TOKEN`, not the automatic token. Configure it under **Settings → Secrets and variables → Actions**.
+The publish job uses the built-in `GITHUB_TOKEN`, with job-level `contents: write` permission. No user-created `RELEASE_TOKEN` secret is required.
 
-Use a fine-grained personal access token limited to this repository, with **Contents: Read and write** and **Workflows: Read and write**. Store the token value only as the `RELEASE_TOKEN` secret; never put it in source code or print it in logs. The workflow fails early in the publish step with a direct message if the secret is absent. If repository policy disallows that token, adjust the token's repository access or use an approved GitHub App token with equivalent repository permissions.
+If GitHub returns HTTP 403, do not add a personal access token as the first reaction. First inspect the failed request, effective job permissions, repository/organization Actions policy, rulesets, and whether the run is using the intended repository. Only if the repository's approved policy explicitly requires a separate credential should a maintainer configure one, and that decision must be documented before changing the workflow.
 
 ## Publish job's mandatory assertions
 
