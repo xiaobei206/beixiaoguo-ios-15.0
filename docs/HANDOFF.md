@@ -1,3 +1,9 @@
+## P1-5 rotation fixture compiler correction
+
+- Run #263 (`47637431212`, commit `aa156bb1e3cac97baf6ac72ee4842ab377269486`) failed during Swift compilation because the new synthetic tkhd test fixture used one large `Data` concatenation expression that exceeded Swift's type-checker complexity limit.
+- Rebuild the same byte-identical version-0 tkhd payload using explicit `Data.append` operations, preserving all header fields, the 3×3 matrix, width, and height.
+- Run #264 also exposed the separate iOS-only AVAudioSession availability issue; `c8609ec` wraps those APIs in `#if os(iOS)`. Current full CI run must validate both corrections.
+
 ## P1-4 CI portability correction — conditionally compile AVAudioSession observers
 
 - Run #264 (`47637629133`, commit `c195810513ef7136c7afc67087be22baa3f3b6ac`) passed static gates and SDK resolution, then failed during Swift compilation because SwiftPM also builds the shared Core target on macOS, where AVAudioSession is unavailable.

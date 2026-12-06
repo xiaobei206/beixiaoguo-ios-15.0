@@ -184,12 +184,20 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         rotationDegrees: Int
     ) -> Data {
         let mvhd = box("mvhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
-        let tkhdPayload = fullBox()
-            + be32(0) + be32(0) + be32(1) + be32(0) + be32(4_000)
-            + Data(repeating: 0, count: 8)
-            + be16(0) + be16(0) + be16(0) + be16(0)
-            + Self.trackMatrix(rotationDegrees: rotationDegrees)
-            + be32(0) + be32(0)
+        var tkhdPayload = fullBox()
+        tkhdPayload.append(be32(0)) // creation time
+        tkhdPayload.append(be32(0)) // modification time
+        tkhdPayload.append(be32(1)) // track ID
+        tkhdPayload.append(be32(0)) // reserved
+        tkhdPayload.append(be32(4_000)) // duration
+        tkhdPayload.append(Data(repeating: 0, count: 8))
+        tkhdPayload.append(be16(0)) // layer
+        tkhdPayload.append(be16(0)) // alternate group
+        tkhdPayload.append(be16(0)) // volume
+        tkhdPayload.append(be16(0)) // reserved
+        tkhdPayload.append(contentsOf: Self.trackMatrix(rotationDegrees: rotationDegrees))
+        tkhdPayload.append(be32(0)) // width
+        tkhdPayload.append(be32(0)) // height
         let tkhd = box("tkhd", payload: tkhdPayload)
         let mdhd = box("mdhd", payload: fullBox() + be32(0) + be32(0) + be32(1_000) + be32(4_000))
         let hdlr = box("hdlr", payload: fullBox() + be32(0) + Data("vide".utf8) + Data(repeating: 0, count: 12))
