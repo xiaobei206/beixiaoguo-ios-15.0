@@ -24,6 +24,6 @@ final class PlaybackEngineContractTests: XCTestCase {
 
     func testEngineKindsRemainExplicitAndStable() {
         XCTAssertEqual(PlaybackEngineKind.avPlayer.rawValue, "avPlayer")
-        XCTAssertEqual(PlaybackEngineKind.customMP4.rawValue, "customMP4")
+        XCTAssertEqual(PlaybackEngineKind.beixiaoguoPlaybackCore.rawValue, "beixiaoguoPlaybackCore")
     }
 }

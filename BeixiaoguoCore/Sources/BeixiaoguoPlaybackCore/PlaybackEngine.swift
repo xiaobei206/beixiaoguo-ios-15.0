@@ -2,11 +2,6 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-public enum PlaybackEngineKind: String, Equatable {
-    case avPlayer
-    case customMP4
-}
-
 /// Shared control surface used by PlayerManager for either playback engine.
 /// Rendering and seeking are opt-in capabilities because AVPlayer and the
 /// Sample Buffer engine have different display and seek lifecycles.
@@ -125,7 +120,7 @@ public final class AVPlayerEngine: PlaybackSeekableEngine {
 /// display refresh callback. Seeking is deliberately not advertised until
 /// decoder-generation rebuild and audio repreroll are integrated end to end.
 public final class CustomMP4Engine: DisplayTickPlaybackEngine {
-    public let kind: PlaybackEngineKind = .customMP4
+    public let kind: PlaybackEngineKind = .beixiaoguoPlaybackCore
     public let demuxer: MP4SampleTableDemuxer
     public let videoPipeline: VideoToolboxMP4PlaybackPipeline
     public let audioPipeline: MP4AACAudioPlaybackPipeline?

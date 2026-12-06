@@ -1,9 +1,14 @@
+## PlaybackEngine CI failure — 2026-12-06
+
+- Commit `d9ad467b9e0bab17f15d02a7da3b8eb7d4298c95` triggered Run #233 (`47599586442`). iOS 15 static checks and SDK v1.0.7 dependency resolution passed; SwiftPM compilation failed before tests, and smoke/Simulator/Archive/IPA steps were skipped.
+- Compiler diagnostics: `PlaybackEngineKind` was redeclared in `PlaybackEngine.swift`, although the canonical enum already exists in `PlaybackScheduling.swift` with cases `.beixiaoguoPlaybackCore` and `.avPlayer`. This caused ambiguous type lookup and protocol conformance cascades. `CustomMP4Engine` also passed `playbackClock:` to `VideoToolboxMP4PlaybackPipeline` while that initializer did not expose it. Fix reuses the canonical enum/case and adds an optional injected shared clock to the video pipeline. No test was removed.
+
 ## PlaybackEngine contract and AVPlayer-safe manager adapter — 2026-12-06
 
 - Added `PlaybackEngine`, `PlaybackSeekableEngine`, and `DisplayTickPlaybackEngine` capability protocols. Added `AVPlayerEngine` and `CustomMP4Engine` facades; the custom facade constructs the progressive MP4 demuxer, shared SampleBufferPlaybackClock, VT video pipeline and optional AAC audio pipeline, and exposes the display layer plus displayTick hook.
 - PlayerManager now owns AVPlayer through AVPlayerEngine while retaining its existing public AVPlayer access and all existing playback business logic. `activePlaybackEngine` deliberately remains AVPlayer; `PlaybackEngineRouter` still receives `customEngineEligible: false`.
 - Corrected disk diagnostics: policy says no intentional media-body write via RAM Range, but actual observed writes are UNKNOWN until device file-system instrumentation.
-- This engine facade commit still needs its own SwiftPM/iOS15/Simulator/Archive validation. CustomMP4Engine does not yet conform to PlaybackSeekableEngine; seek rebuild, UI display-layer attachment, display-link callback wiring, PiP and lifecycle recovery remain outstanding and are not advertised as supported capabilities.
+- This engine facade commit's Run #233 failed SwiftPM compile due duplicate PlaybackEngineKind and missing video initializer shared-clock argument; exact errors and corrective change are recorded above. CustomMP4Engine does not yet conform to PlaybackSeekableEngine; seek rebuild, UI display-layer attachment, display-link callback wiring, PiP and lifecycle recovery remain outstanding and are not advertised as supported capabilities.
 
 ## Shared-clock AAC playback worker — 2026-12-06
 

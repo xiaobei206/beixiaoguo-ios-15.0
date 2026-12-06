@@ -312,7 +312,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
         demuxer: MP4SampleTableDemuxer,
         videoTrack: MP4SampleTableTrack,
         maximumQueuedFrames: Int = 12,
-        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
+        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain,
+        playbackClock: SampleBufferPlaybackClock? = nil
     ) throws {
         guard (2...64).contains(maximumQueuedFrames) else {
             throw VideoToolboxMP4PipelineError.invalidQueueCapacity(maximumQueuedFrames)
@@ -355,8 +356,10 @@ public final class VideoToolboxMP4PlaybackPipeline {
         firstPresentationTime = firstDisplaySample.presentationTime
         let factory = try MP4VideoSampleBufferFactory(sampleDescription: videoTrack.sampleDescription)
         sampleFactory = factory
-        playbackClock = SampleBufferPlaybackClock(audioPitchAlgorithm: audioPitchAlgorithm)
-        let synchronizer = playbackClock.synchronizer
+        self.playbackClock = playbackClock ?? SampleBufferPlaybackClock(
+            audioPitchAlgorithm: audioPitchAlgorithm
+        )
+        let synchronizer = self.playbackClock.synchronizer
         let renderer = SampleBufferVideoRenderer(synchronizer: synchronizer)
         videoRenderer = renderer
 
