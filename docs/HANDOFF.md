@@ -215,3 +215,9 @@
 - Run #246 (`d98519e`) passed the newly added active-router checks and the iOS 15 static/UI compatibility gates, then stopped at a legacy diagnostic assertion requiring `player.avPlayer.rate` to be read directly inside PlayerScreen.
 - The UI now correctly displays the active engine clock; the complete diagnostic snapshot keeps the actual compatibility AVPlayer rate separately as `avPlayerRate=` alongside `activeEngineRate=`. Updated the static check to validate that manager-owned diagnostic field instead of requiring an inactive-engine read in UI.
 - No diagnostics were removed. The integrated commit still needs a successful static + compile + test + build Actions run.
+
+## Portrait AirPlay compatibility parity — 2026-12-06
+
+- Rechecked both player toolbar layouts after #247: landscape AirPlay already invokes AVPlayer fallback before route presentation, while portrait still used the old parameterless route picker.
+- Updated portrait to use the same explicit `airPlayVideoRequiresAVPlayer` fallback. The static gate now requires both layout instances to have pre-presentation fallback closures.
+- Output-pump code review confirms renderer backpressure retains the selected frame in `pendingEnqueue` and retries it on the next display tick. Late frames intentionally skipped by the scheduler remain counted separately as dropped decoded frames.

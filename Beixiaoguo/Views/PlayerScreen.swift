@@ -692,7 +692,14 @@ struct PlayerScreen: View {
                         // Portrait: rotation takes the old speed slot, so nothing crowds the notch.
                         HStack(spacing: 3) {
                             rotateButton(isLandscape: false)
-                            AirPlayRouteButton()
+                            AirPlayRouteButton {
+                                Task { @MainActor in
+                                    await player.fallbackToAVPlayer(
+                                        reason: "AirPlay external playback requires AVPlayer",
+                                        routeReason: .airPlayVideoRequiresAVPlayer
+                                    )
+                                }
+                            }
                                 .frame(width: 38, height: 42)
                                 .accessibilityLabel("AirPlay")
                             moreOptionsButton()

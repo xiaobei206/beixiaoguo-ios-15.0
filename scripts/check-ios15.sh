@@ -206,6 +206,12 @@ grep -Fq 'AVPlayerLayer' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "The custom player must render through AVPlayerLayer."
   exit 1
 }
+python3 - <<'PY'
+from pathlib import Path
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+assert screen.count("AirPlayRouteButton {") == 2, "Landscape and portrait AirPlay must both switch to AVPlayer before presenting routes."
+assert "airPlayVideoRequiresAVPlayer" in screen, "AirPlay fallback must keep an explicit diagnostic reason."
+PY
 if grep -Fq 'AVPlayerViewController' Beixiaoguo/Views/PlayerScreen.swift ||
    grep -Fq 'showsPlaybackControls' Beixiaoguo/Views/PlayerScreen.swift; then
   echo "Player must not mount a second native AVKit control layer."
