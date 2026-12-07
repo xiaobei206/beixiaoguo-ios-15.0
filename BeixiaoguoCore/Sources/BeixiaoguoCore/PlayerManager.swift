@@ -2356,6 +2356,11 @@ public final class PlayerManager: ObservableObject {
         onDiagnostic?("DANMAKU_OVERLAY_GATE \(value)")
     }
 
+    private func recordDanmakuDiagnostic(_ message: String) {
+        recordPlaybackTelemetry(message)
+        onDiagnostic?(message)
+    }
+
     private func loadDanmaku(seriesID: String, episodeID: String) {
         danmakuRequestID += 1
         let requestID = danmakuRequestID
@@ -2365,12 +2370,12 @@ public final class PlayerManager: ObservableObject {
 
         guard showDanmaku else {
             danmakuLoadStatus = "disabled"
-            onDiagnostic?("DANMAKU_LOAD_SKIPPED reason=disabled seriesID=\(seriesID) episodeID=\(episodeID)")
+            recordDanmakuDiagnostic("DANMAKU_LOAD_SKIPPED reason=disabled seriesID=\(seriesID) episodeID=\(episodeID)")
             return
         }
         guard let client else {
             danmakuLoadStatus = "failed(no-client)"
-            onDiagnostic?("DANMAKU_LOAD_SKIPPED reason=no-client seriesID=\(seriesID) episodeID=\(episodeID)")
+            recordDanmakuDiagnostic("DANMAKU_LOAD_SKIPPED reason=no-client seriesID=\(seriesID) episodeID=\(episodeID)")
             return
         }
 
@@ -2378,7 +2383,7 @@ public final class PlayerManager: ObservableObject {
         danmakuGeneration += 1
         danmakuRevision += 1
         danmakuLoadStatus = "loading"
-        onDiagnostic?(
+        recordDanmakuDiagnostic(
             "DANMAKU_LOAD_START requestID=\(requestID) generation=\(requestGeneration) " +
             "seriesID=\(seriesID) episodeID=\(episodeID)"
         )
@@ -2413,7 +2418,7 @@ public final class PlayerManager: ObservableObject {
                         self.danmaku.append(contentsOf: fresh)
                         self.danmakuRevision += 1
                     }
-                    self.onDiagnostic?(
+                    self.recordDanmakuDiagnostic(
                         "DANMAKU_PAGE requestID=\(requestID) page=\(pageNumber) " +
                         "serverItems=\(page.items.count) appended=\(fresh.count) " +
                         "total=\(self.danmaku.count) hasMore=\(page.hasMore)"
@@ -2429,7 +2434,7 @@ public final class PlayerManager: ObservableObject {
                           self.generation == requestGeneration,
                           self.currentEpisode?.id == episodeID else { return }
                     self.danmakuLoadStatus = "failed"
-                    self.onDiagnostic?(
+                    self.recordDanmakuDiagnostic(
                         "DANMAKU_LOAD_FAILED requestID=\(requestID) serverItems=\(serverItemCount) " +
                         "error=\(error.localizedDescription)"
                     )
@@ -2443,7 +2448,7 @@ public final class PlayerManager: ObservableObject {
                   self.generation == requestGeneration,
                   self.currentEpisode?.id == episodeID else { return }
             self.danmakuLoadStatus = "loaded"
-            self.onDiagnostic?(
+            self.recordDanmakuDiagnostic(
                 "DANMAKU_LOAD_COMPLETE requestID=\(requestID) pages=\(pageNumber) " +
                 "serverItems=\(serverItemCount) visibleItems=\(self.danmaku.count) " +
                 "generation=\(self.danmakuGeneration) revision=\(self.danmakuRevision)"
