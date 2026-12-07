@@ -458,8 +458,8 @@ grep -Fq 'onVideoRectChange: { rect in' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Danmaku must follow the actual AVPlayerLayer video rect."
   exit 1
 }
-grep -Fq '.position(x: playerVideoRect.midX, y: playerVideoRect.midY)' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Danmaku must be aligned to the actual video image bounds."
+grep -Fq '.position(x: effectiveVideoRect.midX, y: effectiveVideoRect.midY)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Danmaku must be aligned to the engine-specific effective video image bounds."
   exit 1
 }
 grep -Fq 'let portraitDanmakuTop = topInset + 88' Beixiaoguo/Views/PlayerScreen.swift || {
