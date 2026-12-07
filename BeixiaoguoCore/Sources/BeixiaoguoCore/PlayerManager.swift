@@ -85,6 +85,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var danmakuGeneration = 0
     @Published public private(set) var danmakuRevision = 0
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
+    @Published public private(set) var danmakuRenderDiagnostic = "not-mounted"
     @Published public private(set) var prewarmStatus = "待命"
     @Published public private(set) var retainedEpisodes: [Int] = []
     @Published public private(set) var prewarmEpisodes: [Int] = []
@@ -283,6 +284,8 @@ public final class PlayerManager: ObservableObject {
             "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(itemStatus)",
             "playbackEngine=\(playbackEngineDiagnostic)",
             "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision), danmakuLoadStatus=\(danmakuLoadStatus), danmakuRequestID=\(danmakuRequestID), danmakuTaskActive=\(danmakuTask != nil)",
+            "danmakuRender=\(danmakuRenderDiagnostic)",
+            "danmakuClockTime=\(activePlaybackEngine.mediaClock.currentTime.seconds), danmakuClockRate=\(activePlaybackEngine.mediaClock.rate), danmakuClockPaused=\(activePlaybackEngine.mediaClock.isPaused), danmakuClockID=\(String(describing: ObjectIdentifier(activePlaybackEngine.mediaClock)))",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
@@ -2333,6 +2336,14 @@ public final class PlayerManager: ObservableObject {
             duration: duration
         ))
         lastProgressWriteSecond = seconds
+    }
+
+    /// Records only meaningful overlay lifecycle changes; the display-link tick itself is never logged.
+    public func reportDanmakuRenderDiagnostic(_ value: String) {
+        guard danmakuRenderDiagnostic != value else { return }
+        danmakuRenderDiagnostic = value
+        recordPlaybackTelemetry("DANMAKU_RENDER \(value)")
+        onDiagnostic?("DANMAKU_RENDER \(value)")
     }
 
     private func loadDanmaku(seriesID: String, episodeID: String) {
