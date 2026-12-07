@@ -472,9 +472,17 @@ public final class PlayerManager: ObservableObject {
         } else {
             active = "NO_ACTIVE_ENGINE"
         }
+        let decision = PlaybackEngineRouter.route(
+            contentType: contentType,
+            policy: labConfig.enginePolicy,
+            customEngineEligible: customMP4Engine != nil,
+            failureReason: customEngineFallbackReason
+        )
         let noActivePlayback = currentEpisode == nil && !isLoading &&
             avPlayer.currentItem == nil && customMP4Engine == nil
-        let fallback = noActivePlayback ? "none" : (customEngineFallbackReason?.rawValue ?? "none")
+        let fallback = noActivePlayback
+            ? "none"
+            : (customEngineFallbackReason?.rawValue ?? decision.fallbackReason?.rawValue ?? "none")
         let detail = noActivePlayback || customEngineFallbackReason == nil
             ? ""
             : (customEngineFallbackDetail.map { ", fallbackDetail=\($0)" } ?? "")
