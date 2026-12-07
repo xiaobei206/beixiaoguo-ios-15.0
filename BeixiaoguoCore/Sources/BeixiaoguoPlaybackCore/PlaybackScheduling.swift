@@ -504,9 +504,37 @@ public enum PlaybackDecodeAheadPolicy {
     }
 }
 
-/// The media-time stall guard is rate-independent: a zero-rate clock is a bug
-/// unless the user paused or the engine is actively rebuilding a seek.
+/// Watchdog phases are explicit so user intent, startup, buffering, EOF and a
+/// genuine run-time clock stall cannot be collapsed into one generic failure.
+public enum PlaybackWatchdogPhase: String, Equatable {
+    case startup
+    case playback
+    case suspendedUserPause
+    case suspendedSeek
+    case suspendedBuffering
+    case endOfFile
+    case stopped
+}
+
 public enum PlaybackStartupWatchdogPolicy {
+    public static func shouldFailStartup(
+        elapsed: TimeInterval,
+        timeout: TimeInterval = 15,
+        userPaused: Bool,
+        seeking: Bool,
+        requestedRate: Float,
+        playbackExpected: Bool,
+        firstFrameEnqueued: Bool,
+        audioPrimed: Bool
+    ) -> Bool {
+        guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
+              !userPaused, !seeking, requestedRate.isFinite, requestedRate > 0,
+              playbackExpected else { return false }
+        return !(firstFrameEnqueued && audioPrimed)
+    }
+
+    /// Backwards-compatible helper retained for existing tests and call sites.
+    /// New runtime monitoring must use PlaybackStallWatchdogPolicy.
     public static func shouldFailStalledPlayback(
         elapsed: TimeInterval,
         timeout: TimeInterval = 3.0,
@@ -514,9 +542,138 @@ public enum PlaybackStartupWatchdogPolicy {
         seeking: Bool,
         mediaProgressed: Bool
     ) -> Bool {
+        PlaybackStallWatchdogPolicy.shouldFailStalledPlayback(
+            elapsed: elapsed, timeout: timeout, userPaused: userPaused,
+            seeking: seeking, requestedRate: 1, playbackExpected: true,
+            buffering: false, endOfFile: false, mediaProgressed: mediaProgressed
+        )
+    }
+}
+
+public enum PlaybackStallWatchdogPolicy {
+    public static func shouldFailStalledPlayback(
+        elapsed: TimeInterval,
+        timeout: TimeInterval = 3.0,
+        userPaused: Bool,
+        seeking: Bool,
+        requestedRate: Float,
+        playbackExpected: Bool,
+        buffering: Bool,
+        endOfFile: Bool,
+        mediaProgressed: Bool
+    ) -> Bool {
         guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
-              !userPaused, !seeking else { return false }
+              !userPaused, !seeking, !buffering, !endOfFile,
+              requestedRate.isFinite, requestedRate > 0, playbackExpected else { return false }
         return !mediaProgressed
+    }
+}
+
+/// A previously-started clock at rate zero must resume after explicit play intent.
+public enum PlaybackClockResumePolicy {
+    public static func shouldResume(
+        hasEnqueuedFirstFrame: Bool,
+        audioPrimed: Bool,
+        requestedRate: Float,
+        clockStarted: Bool,
+        synchronizerRate: Float,
+        userPaused: Bool,
+        seeking: Bool,
+        endOfFile: Bool
+    ) -> Bool {
+        guard hasEnqueuedFirstFrame, audioPrimed,
+              requestedRate.isFinite, requestedRate > 0, !userPaused, !seeking, !endOfFile else {
+            return false
+        }
+        return !clockStarted || !synchronizerRate.isFinite || synchronizerRate <= 0
+    }
+}
+
+public struct PlaybackFirstFrameCommitReadiness: Equatable {
+    public let sampleEnqueued: Bool
+    public let displayLayerRendering: Bool
+    public let displayLayerHasError: Bool
+    public let viewAttached: Bool
+    public let boundsValid: Bool
+    public let layoutTransactionCommitted: Bool
+
+    public init(
+        sampleEnqueued: Bool,
+        displayLayerRendering: Bool,
+        displayLayerHasError: Bool,
+        viewAttached: Bool,
+        boundsValid: Bool,
+        layoutTransactionCommitted: Bool
+    ) {
+        self.sampleEnqueued = sampleEnqueued
+        self.displayLayerRendering = displayLayerRendering
+        self.displayLayerHasError = displayLayerHasError
+        self.viewAttached = viewAttached
+        self.boundsValid = boundsValid
+        self.layoutTransactionCommitted = layoutTransactionCommitted
+    }
+
+    public var isCommitted: Bool {
+        sampleEnqueued && displayLayerRendering && !displayLayerHasError &&
+        viewAttached && boundsValid && layoutTransactionCommitted
+    }
+}
+
+public struct DanmakuOverlayGateConditions: Equatable {
+    public let enabled: Bool
+    public let firstFrameCommitted: Bool
+    public let viewAttached: Bool
+    public let boundsValid: Bool
+    public let layoutCommitted: Bool
+    public let loading: Bool
+    public let episodeTransitioning: Bool
+    public let sessionMatches: Bool
+    public let episodeMatches: Bool
+    public let generationMatches: Bool
+
+    public init(
+        enabled: Bool,
+        firstFrameCommitted: Bool,
+        viewAttached: Bool,
+        boundsValid: Bool,
+        layoutCommitted: Bool,
+        loading: Bool,
+        episodeTransitioning: Bool,
+        sessionMatches: Bool,
+        episodeMatches: Bool,
+        generationMatches: Bool
+    ) {
+        self.enabled = enabled
+        self.firstFrameCommitted = firstFrameCommitted
+        self.viewAttached = viewAttached
+        self.boundsValid = boundsValid
+        self.layoutCommitted = layoutCommitted
+        self.loading = loading
+        self.episodeTransitioning = episodeTransitioning
+        self.sessionMatches = sessionMatches
+        self.episodeMatches = episodeMatches
+        self.generationMatches = generationMatches
+    }
+}
+
+public enum DanmakuOverlayGateDecision: Equatable {
+    case open
+    case closed(String)
+}
+
+public enum DanmakuOverlayGatePolicy {
+    public static func evaluate(_ conditions: DanmakuOverlayGateConditions) -> DanmakuOverlayGateDecision {
+        guard conditions.enabled else { return .closed("disabled") }
+        guard conditions.sessionMatches else { return .closed("session-mismatch") }
+        guard conditions.episodeMatches else { return .closed("episode-mismatch") }
+        guard conditions.generationMatches else { return .closed("generation-mismatch") }
+        guard !conditions.episodeTransitioning else { return .closed("episode-transition") }
+        guard !conditions.loading else { return .closed("loading") }
+        guard conditions.firstFrameCommitted else { return .closed("waiting-for-committed-frame") }
+        guard conditions.viewAttached else { return .closed("view-detached") }
+        guard conditions.boundsValid else { return .closed("video-bounds-invalid") }
+        guard conditions.layoutCommitted else { return .closed("layout-transaction-pending") }
+        return .open
     }
 }
 
@@ -548,6 +705,8 @@ public enum PlaybackFallbackReason: String, Codable {
     case unsupportedContainer
     case customEngineUnavailable
     case customEngineInitializationFailed
+    case customEngineStartupFailed
+    case customEnginePlaybackStalled
     case unsupportedCodec
     case unsupportedEncryption
 }

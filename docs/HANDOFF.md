@@ -1,3 +1,38 @@
+## 2026-12-07 · v1.0.51 P0 状态机修复候选（Build 51 · iOS 15.0+ · 未正式发布）
+
+基线：合并 v1.0.51 弹幕诊断 PR 后的 main `467c1e37f63be322550e29c2a3344638d152a0cd`。本条记录覆盖该基线之后的本次代码改动；CI/真机验收结果须在构建完成后回填，不得把静态检查或模拟器构建当作目标设备验收。
+
+### P0-1 · 自研引擎暂停/恢复
+
+- 根因确认：`CustomMP4Engine.resume()`会进入 `startPlaybackClockIfReady()`，但原逻辑以 `!video.isClockStarted` 为唯一启动条件。第一次启动后该标记保持 true；手动暂停把同步器速率降至 0，之后恢复因 guard 提前返回，导致 synchronizer 继续 0 速。
+- 恢复现在由明确 Play 命令触发，在引擎状态锁内校验当前 engine、首帧入队、AAC primed、用户暂停/seek/EOF、最新 requestedRate 与 synchronizer 实际速率；若时钟已启动但实际为 0，执行底层 `video.resume()`，复用现有队列与媒体时间，不重新 enqueue、不无故 flush。
+- `setRate()` 在用户暂停期间只更新请求速率和解码前视窗口，不构成恢复命令；Pause/Resume/Seek 通过 control generation 串行化，阻止迟到的 display tick 反向启动时钟。
+- PlayerManager 的 Pause/Resume/Toggle 依据 active engine 路由，不再以 AVPlayer item/rate 推断自研引擎状态；UI 的播放意图立即响应，并新增命令前后状态与媒体时间日志。
+
+### P0-2 · 启动与运行期 watchdog 分离
+
+- 独立 250ms 异步 Startup/Playback Stall 观察器。启动阶段只验证首帧入队与音频 priming；用户暂停、Seek 和显式数据源等待不计入启动/停滞超时。
+- 启动通过后转为运行期媒体时钟推进验证；Resume/Seek/缓冲恢复给予 2 秒宽限，随后按媒体时钟真实推进判断。EOF、暂停、Seek、requestedRate≤0、Range 样本读取等待不触发 stall fallback。
+- 控制代数校验 fallback，避免 Resume 后立即 Pause 时旧检测结果回退新会话；Startup timeout 与运行期 stall 分别映射为 `customEngineStartupFailed` / `customEnginePlaybackStalled`，不再误报为启动初始化失败。
+- 音视频 Range 样本读取阶段分别暴露等待状态，作为已识别 buffering 条件；watchdog 在 stop/stopAndWait/failure 时取消。
+
+### P0-3 · firstFrameCommitted 与 Danmaku Overlay Gate
+
+- iOS 15.0+ 统一 `firstFrameCommitted` 工程状态：当前 session 的有效首帧已 enqueue、`AVSampleBufferDisplayLayer.status == .rendering`、`error == nil`、UIView 已附着 window、bounds 非零，并且对应 CATransaction 布局提交完成后才发布。
+- CATransaction 仅作为图层布局提交边界；CADisplayLink 仅是辅助重评估事件；不声称物理 scan-out 完成，也不依赖私有 API 或 iOS 17.4-only 的 `isReadyForDisplay`。
+- Overlay Gate 校验启用状态、首帧提交、window/bounds/layout、loading、切集状态、sessionID、episodeID、generation。loading=true 时保留已提交帧；loading=false 再评估；普通 Pause 不重置首帧；切集必须换 session/engine 身份。旧回调无法污染新集。
+- 移除切集 600ms 无条件放行；加载超过诊断等待窗口时保持门控关闭，不伪造首帧成功。实际加载错误才清除切集遮罩。
+- DanmakuOverlay 绑定 active PlaybackMediaClock；诊断比较 danmakuClockID/playbackClockID，并在顶部快照实时采样 clockTime/clockRate。
+
+### 回归与交付状态
+
+- 新增纯策略测试：已启动但同步器 0 速时必须恢复；requestedRate 1×/2×/3×/5×；10 秒用户暂停不触发 stall；启动暂停门控；buffer/EOF/seek 排除；首帧组合条件；Gate 保留 loading 前的 firstFrameCommitted 并拒绝 stale identity。
+- 更新 `scripts/check-ios15.sh`，以新状态机与提交式首帧逻辑为准，不再要求旧的 displayTick/ready 回调。
+- 当前仍需完成：GitHub Actions 主分支 CI、SwiftPM 自动化测试、模拟器 Release / Device Archive / IPA 构建核验；iPhone 13 Pro Max / iOS 16.1 与 iPhone 11 / iOS 15.7 真机回归尚未执行，不能标为通过。
+- 这是一版修复候选，未创建正式 v1.0.51 Release；CI 产物若生成，仅作为待真机验收的测试构建。
+
+---
+
 ## v1.0.48 / Build 48 — HE-AAC v1/v2 CoreAudio negotiation
 
 - Base: v1.0.47 `ff07569e023b2bd87159ffe28a7b0b0e2b755989`; retain all v1.0.47 1× startup, seek, readiness-race and zero-rate watchdog fixes.

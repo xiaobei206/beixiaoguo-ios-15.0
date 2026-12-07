@@ -1,10 +1,19 @@
-## v1.0.51 · 弹幕专项诊断版（Build 51 · iOS 15.0+）
+## v1.0.51 · P0 状态机修复候选（Build 51 · iOS 15.0+ · 未正式发布）
 
-- 本版本用于定位 v1.0.49 正常、v1.0.50 无弹幕的回归，不宣称已经修复显示问题。
-- 诊断报告增加弹幕开关、加载状态、请求 ID、弹幕条数、代数/修订号，以及每页服务端返回、去重追加、失败原因。
+- 修复自研引擎已启动时 Pause → Resume 因 `isClockStarted` 仍为 true 而跳过 synchronizer 恢复的死锁；显式 Resume 复用当前媒体时间和已入队样本，不重复 enqueue、不无故 flush。
+- `setRate()` 在用户暂停期间只更新 requestedRate；只有明确 Play/Resume 才恢复时钟。Pause/Resume/Seek 控制代数防止迟到异步回调反向启动或误杀新状态。
+- 拆分 Startup Watchdog 与 Playback Stall Watchdog；用户暂停、Seek、EOF、Range 数据等待不触发 stall fallback；启动通过后仍持续检测真正的媒体时钟停滞。
+- 首帧提交要求有效首个 sample 已 enqueue、`AVSampleBufferDisplayLayer.status == .rendering`、无 renderer error、window 已挂载、bounds 有效、对应 CATransaction 已完成；不依赖 iOS 17.4-only API，也不把 CATransaction 当成物理 scan-out 证明。
+- Danmaku Overlay Gate 校验 firstFrameCommitted、布局、loading、切集及 session/episode/generation；移除 600ms 无条件放行。旧 AVPlayerLayer readiness 只在 AVPlayerEngine 活跃时有效。
+- 新增 1×/2×/3×/5×恢复策略、10 秒暂停、watchdog 分类、首帧组合条件和 stale Gate identity 自动化回归测试。
+- 当前 CI 与目标真机验收未完成；iPhone 13 Pro Max / iOS 16.1、iPhone 11 / iOS 15.7 尚未执行安装/播放验收。当前不是正式 Release。
+
+### v1.0.51 诊断基线延续
+
+- 诊断报告包含弹幕开关、加载状态、请求 ID、弹幕条数、代数/修订号，以及每页服务端返回、去重追加、失败原因。
 - 渲染侧增加 overlay 挂载/卸载、窗口附着状态、实际 bounds、排程条数、活动图层数、DisplayLink 状态和媒体时钟读数。
 - 视频矩形变为无效或零尺寸时会记录 overlay 门禁原因，区分 portrait 显示区域不满足、播放器几何未就绪与渲染层未挂载。
-- 该诊断版保留 v1.0.50 的引擎选择策略，不回退到未经证实的 AVPlayer 预就绪实验；通过 PR CI 生成的 IPA/模拟器包作为诊断构建分发，不创建正式 GitHub Release。
+- 诊断基线保留 v1.0.50 的引擎选择策略，不回退到未经证实的 AVPlayer 预就绪实验；本候选仅在 CI 构建成功后作为测试包分发，不创建正式 GitHub Release。
 
 ## v1.0.50 · 自研 MP4 优先启动、切集生命周期与解码背压修复（Build 50 · iOS 15.0+）
 

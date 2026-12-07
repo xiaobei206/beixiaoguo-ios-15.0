@@ -64,6 +64,143 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(CMTimeGetSeconds(memoryLimited4K!), 24.0 / 60.0, accuracy: 0.0001)
     }
 
+    func testPreviouslyStartedClockMustResumeWhenSynchronizerRateIsZero() {
+        for rate: Float in [1, 2, 3, 5] {
+            XCTAssertTrue(PlaybackClockResumePolicy.shouldResume(
+                hasEnqueuedFirstFrame: true, audioPrimed: true,
+                requestedRate: rate,
+                clockStarted: true, synchronizerRate: 0,
+                userPaused: false, seeking: false, endOfFile: false
+            ), "Resume must restart a clock that was already started at \(rate)x")
+        }
+        XCTAssertFalse(PlaybackClockResumePolicy.shouldResume(
+            hasEnqueuedFirstFrame: true, audioPrimed: true,
+            requestedRate: 1,
+            clockStarted: true, synchronizerRate: 1,
+            userPaused: false, seeking: false, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackClockResumePolicy.shouldResume(
+            hasEnqueuedFirstFrame: true, audioPrimed: true,
+            requestedRate: 1,
+            clockStarted: true, synchronizerRate: 0,
+            userPaused: true, seeking: false, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackClockResumePolicy.shouldResume(
+            hasEnqueuedFirstFrame: false, audioPrimed: true,
+            requestedRate: 1,
+            clockStarted: false, synchronizerRate: 0,
+            userPaused: false, seeking: false, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackClockResumePolicy.shouldResume(
+            hasEnqueuedFirstFrame: true, audioPrimed: false,
+            requestedRate: 1,
+            clockStarted: false, synchronizerRate: 0,
+            userPaused: false, seeking: false, endOfFile: false
+        ))
+    }
+
+    func testStartupWatchdogSuspendsForPauseAndRequiresFirstFramePlusAudio() {
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
+            elapsed: 30, userPaused: true, seeking: false, requestedRate: 1,
+            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: false
+        ))
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
+            elapsed: 30, userPaused: false, seeking: false, requestedRate: 0,
+            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: false
+        ))
+        XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
+            elapsed: 30, userPaused: false, seeking: false, requestedRate: 1,
+            playbackExpected: true, firstFrameEnqueued: true, audioPrimed: true
+        ))
+        XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStartup(
+            elapsed: 15.1, userPaused: false, seeking: false, requestedRate: 1,
+            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: true
+        ))
+    }
+
+    func testPlaybackStallWatchdogExcludesPauseSeekBufferingAndEOFButCatchesZeroClockDeadlock() {
+        let check: (Bool, Bool, Float, Bool, Bool, Bool, Bool) -> Bool = {
+            paused, seeking, rate, expected, buffering, eof, progressed in
+            PlaybackStallWatchdogPolicy.shouldFailStalledPlayback(
+                elapsed: 3.1, userPaused: paused, seeking: seeking,
+                requestedRate: rate, playbackExpected: expected,
+                buffering: buffering, endOfFile: eof, mediaProgressed: progressed
+            )
+        }
+        XCTAssertFalse(PlaybackStallWatchdogPolicy.shouldFailStalledPlayback(
+            elapsed: 10.0, userPaused: true, seeking: false,
+            requestedRate: 3, playbackExpected: true, buffering: false,
+            endOfFile: false, mediaProgressed: false
+        ), "A ten-second user pause must never trigger playback-stall fallback.")
+        XCTAssertTrue(check(false, false, 1, true, false, false, false))
+        XCTAssertTrue(check(false, false, 5, true, false, false, false))
+        XCTAssertFalse(check(true, false, 1, true, false, false, false))
+        XCTAssertFalse(check(false, true, 1, true, false, false, false))
+        XCTAssertFalse(check(false, false, 1, true, true, false, false))
+        XCTAssertFalse(check(false, false, 1, true, false, true, false))
+        XCTAssertFalse(check(false, false, 0, true, false, false, false))
+        XCTAssertFalse(check(false, false, 1, false, false, false, false))
+        XCTAssertFalse(check(false, false, 1, true, false, false, true))
+    }
+
+    func testFirstFrameCommitRequiresEnqueueRenderingHealthyAttachedBoundsAndLayoutCommit() {
+        XCTAssertTrue(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: true,
+            displayLayerHasError: false, viewAttached: true,
+            boundsValid: true, layoutTransactionCommitted: true
+        ).isCommitted)
+        XCTAssertFalse(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: false,
+            displayLayerHasError: false, viewAttached: true,
+            boundsValid: true, layoutTransactionCommitted: true
+        ).isCommitted)
+        XCTAssertFalse(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: true,
+            displayLayerHasError: true, viewAttached: true,
+            boundsValid: true, layoutTransactionCommitted: true
+        ).isCommitted)
+        XCTAssertFalse(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: true,
+            displayLayerHasError: false, viewAttached: false,
+            boundsValid: true, layoutTransactionCommitted: true
+        ).isCommitted)
+        XCTAssertFalse(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: true,
+            displayLayerHasError: false, viewAttached: true,
+            boundsValid: false, layoutTransactionCommitted: true
+        ).isCommitted)
+        XCTAssertFalse(PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: true, displayLayerRendering: true,
+            displayLayerHasError: false, viewAttached: true,
+            boundsValid: true, layoutTransactionCommitted: false
+        ).isCommitted)
+    }
+
+    func testDanmakuGatePreservesCommitDuringLoadingButDoesNotOpenUntilLoadingEnds() {
+        let loading = DanmakuOverlayGateConditions(
+            enabled: true, firstFrameCommitted: true, viewAttached: true,
+            boundsValid: true, layoutCommitted: true, loading: true, episodeTransitioning: false,
+            sessionMatches: true, episodeMatches: true, generationMatches: true
+        )
+        XCTAssertEqual(DanmakuOverlayGatePolicy.evaluate(loading), .closed("loading"))
+        let ready = DanmakuOverlayGateConditions(
+            enabled: true, firstFrameCommitted: true, viewAttached: true,
+            boundsValid: true, layoutCommitted: true, loading: false, episodeTransitioning: false,
+            sessionMatches: true, episodeMatches: true, generationMatches: true
+        )
+        XCTAssertEqual(DanmakuOverlayGatePolicy.evaluate(ready), .open)
+        XCTAssertEqual(DanmakuOverlayGatePolicy.evaluate(DanmakuOverlayGateConditions(
+            enabled: true, firstFrameCommitted: false, viewAttached: true,
+            boundsValid: true, layoutCommitted: true, loading: false, episodeTransitioning: false,
+            sessionMatches: true, episodeMatches: true, generationMatches: true
+        )), .closed("waiting-for-committed-frame"))
+        XCTAssertEqual(DanmakuOverlayGatePolicy.evaluate(DanmakuOverlayGateConditions(
+            enabled: true, firstFrameCommitted: true, viewAttached: true,
+            boundsValid: true, layoutCommitted: true, loading: false, episodeTransitioning: false,
+            sessionMatches: false, episodeMatches: true, generationMatches: true
+        )), .closed("session-mismatch"))
+    }
+
     func testStalledPlaybackWatchdogCatchesZeroRateAndNonzeroRateDeadlocks() {
         XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStalledPlayback(
             elapsed: 3.1,

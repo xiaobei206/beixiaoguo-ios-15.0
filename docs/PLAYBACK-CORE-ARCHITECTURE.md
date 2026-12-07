@@ -21,6 +21,17 @@
 
 不以“代码已经能播放”为完成标准。Gate A/B/C 的人工审批不再阻塞连续开发或主 App 集成；自动化测试、静态门禁与构建仍须通过。iPhone 13 Pro Max / iOS 15.6、16.1 的真实设备测试仍是最终验收必做项，未经测试不得宣称设备验收或把 UNKNOWN 诊断写成实测值；设备验收未完成时可以继续集成，但交付状态必须明确标记。
 
+## 0.1 · 当前接入后的运行期状态机约束（2026-12-07）
+
+主 App 当前已采用 AVPlayerEngine + CustomMP4Engine 双引擎。下列约束适用于 iOS 15.0+，是当前实现与后续修改的要求：
+
+1. **用户播放意图属于 Engine，不属于 AVPlayer。** Pause/Resume/Toggle 必须根据 activeEngine 路由。自研引擎状态不得由 AVPlayer.currentItem、AVPlayer.rate 或 AVPlayer.isPlaying 推断。
+2. **Resume 与 setRate 是两种不同命令。** setRate 在 userPaused=true 时只更新 requestedRate；只有显式 Resume 可以清除 userPaused 并恢复 synchronizer。即使 clockStarted 已为 true，只要同步器仍为 0 速且首帧/AAC priming 条件满足，也必须走底层 resume。恢复应保留当前媒体时间和有效队列，不重提已 enqueue 的 sample buffer。
+3. **Watchdog 分阶段。** Startup 只确认首帧入队与音频 priming；首帧/音频门槛满足后转 Playback Stall。用户 Pause、Seek、Range 数据读取等待与 EOF 必须独立挂起；Resume/Seek/缓冲重新开始后设短宽限期。运行期媒体时钟持续无推进仍要触发 stall recovery，且用控制代数取消旧 Pause/Resume 状态的迟到检测。
+4. **firstFrameCommitted 不是物理扫描回调。** iOS 15/16 的组合判定是当前 session 首个有效视频 sample 已 enqueue、displayLayer 为 rendering、error=nil、view 已附着 window、bounds 有效、对应 CATransaction 完成。CATransaction 只表示布局/图层提交边界；CADisplayLink 只用于辅助重评估，不代表逐帧呈现通知。
+5. **Overlay Gate 独立于 AVPlayerLayer。** Gate 条件包括 showDanmaku、firstFrameCommitted、window/bounds/layout、loading、episode transition、sessionID、episodeID、generation。loading=true 不清除已提交帧；普通 Pause 不重新锁首帧；切集清除旧身份并重新评估；旧回调必须被拒绝。不得因固定超时无条件放行。
+6. **弹幕时间源必须是当前 activeEngine 的 PlaybackMediaClock。** DanmakuClock 与 PlaybackClock 的 ObjectIdentifier 必须相同；最终诊断快照实时读取 clockTime/clockRate，历史生命周期日志不得冒充当前时钟状态。
+
 ## 1. 为什么选这条路线
 
 现有贝小果已经拥有 SDK、CENC 解密、MP4 Range 资源加载、RAM 缓存和自定义 UI；当前真正交给 AVPlayer 的部分包括解码时序、播放时钟、缓冲调度和画面呈现。

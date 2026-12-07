@@ -353,6 +353,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var didSubmitAllSamples = false
     private var hasFinishedSubmitting = false
     private var started = false
+    private var waitingForSourceData = false
     private var clockStartState = PlaybackClockStartState()
     private var requestedRate: Float = 1.0
     private var stopped = false
@@ -552,6 +553,19 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         defer { lock.unlock() }
         return clockStartState.isClockStarted
+    }
+
+    /// True only while this pipeline is awaiting a compressed sample read.
+    public var isWaitingForSourceData: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return waitingForSourceData
+    }
+
+    private func setWaitingForSourceData(_ value: Bool) {
+        lock.lock()
+        waitingForSourceData = value
+        lock.unlock()
     }
 
     /// All in-range compressed video samples have been accepted by VT.
@@ -796,7 +810,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
             }
 
             do {
-                let payload = try await demuxer.readSample(sample)
+                setWaitingForSourceData(true)
+                let payload: Data
+                do {
+                    payload = try await demuxer.readSample(sample)
+                    setWaitingForSourceData(false)
+                } catch {
+                    setWaitingForSourceData(false)
+                    throw error
+                }
                 let compressedSample = try sampleFactory.makeSampleBuffer(
                     payload: payload,
                     indexedSample: sample

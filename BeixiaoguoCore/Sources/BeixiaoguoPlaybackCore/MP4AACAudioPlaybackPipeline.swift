@@ -147,6 +147,7 @@ public final class MP4AACAudioPlaybackPipeline {
     private var stopped = false
     private var finished = false
     private var primed = false
+    private var waitingForSourceData = false
     private var terminalError: Error?
     private var submittedSampleCount = 0
     private var skippedPrerollSampleCount = 0
@@ -224,6 +225,19 @@ public final class MP4AACAudioPlaybackPipeline {
         lock.lock()
         defer { lock.unlock() }
         return primed
+    }
+
+    /// True while an AAC sample is waiting on the byte source.
+    public var isWaitingForSourceData: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return waitingForSourceData
+    }
+
+    private func setWaitingForSourceData(_ value: Bool) {
+        lock.lock()
+        waitingForSourceData = value
+        lock.unlock()
     }
 
     public var leadWindow: CMTime {
@@ -330,7 +344,15 @@ public final class MP4AACAudioPlaybackPipeline {
             }
 
             do {
-                let payload = try await demuxer.readSample(sample)
+                setWaitingForSourceData(true)
+                let payload: Data
+                do {
+                    payload = try await demuxer.readSample(sample)
+                    setWaitingForSourceData(false)
+                } catch {
+                    setWaitingForSourceData(false)
+                    throw error
+                }
                 let sampleBuffer = try sampleFactory.makeSampleBuffer(
                     payload: payload,
                     indexedSample: sample

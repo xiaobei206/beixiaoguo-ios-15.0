@@ -5,6 +5,7 @@ import UIKit
 import SwiftUI
 import Combine
 import BeixiaoguoCore
+import BeixiaoguoPlaybackCore
 
 private enum PlayerMenuPage: Equatable {
     case main, speed, quality, sleep
@@ -235,6 +236,26 @@ struct PlayerScreen: View {
             } else {
                 clearCommittedIncomingFrameIfReady()
             }
+            evaluateDanmakuOverlayGate(trigger: loading ? "loading-started" : "loading-finished")
+        }
+        .onChange(of: player.firstFrameCommitted) { committed in
+            if committed { clearCommittedIncomingFrameIfReady() }
+            evaluateDanmakuOverlayGate(trigger: "first-frame-committed-\(committed)")
+        }
+        .onChange(of: player.videoPresentationAttached) { attached in
+            evaluateDanmakuOverlayGate(trigger: attached ? "window-attached" : "window-detached")
+        }
+        .onChange(of: player.videoPresentationBoundsValid) { valid in
+            evaluateDanmakuOverlayGate(trigger: "video-bounds-\(valid)")
+        }
+        .onChange(of: player.videoPresentationLayoutCommitted) { committed in
+            evaluateDanmakuOverlayGate(trigger: "layout-transaction-\(committed)")
+        }
+        .onChange(of: isEpisodeTransitioning) { transitioning in
+            evaluateDanmakuOverlayGate(trigger: transitioning ? "episode-transition-started" : "episode-transition-finished")
+        }
+        .onChange(of: waitingForCommittedFrame) { waiting in
+            evaluateDanmakuOverlayGate(trigger: waiting ? "waiting-for-committed-frame" : "committed-frame-cleared")
         }
         .onChange(of: player.currentEpisode?.id) { newEpisodeID in
             if let newEpisodeID {
@@ -250,6 +271,16 @@ struct PlayerScreen: View {
             // This path also handles autoplay/selection where isPlaying changed first.
             if player.isPlaying { scheduleAutoHide() }
             clearCommittedIncomingFrameIfReady()
+            evaluateDanmakuOverlayGate(trigger: "episode-identity-changed")
+        }
+        .onChange(of: player.playbackSessionGeneration) { _ in
+            evaluateDanmakuOverlayGate(trigger: "playback-session-changed")
+        }
+        .onChange(of: player.presentationEngineID) { _ in
+            evaluateDanmakuOverlayGate(trigger: "active-engine-established")
+        }
+        .onChange(of: player.presentationSessionID) { _ in
+            evaluateDanmakuOverlayGate(trigger: "presentation-session-bound")
         }
         .onChange(of: player.position) { position in
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
@@ -310,6 +341,49 @@ struct PlayerScreen: View {
         }
     }
 
+    private var currentDanmakuGateConditions: DanmakuOverlayGateConditions {
+        DanmakuOverlayGateConditions(
+            enabled: player.showDanmaku,
+            firstFrameCommitted: player.firstFrameCommitted,
+            viewAttached: player.videoPresentationAttached,
+            boundsValid: player.videoPresentationBoundsValid,
+            layoutCommitted: player.videoPresentationLayoutCommitted,
+            loading: player.isLoading,
+            episodeTransitioning: isEpisodeTransitioning || waitingForCommittedFrame,
+            sessionMatches: player.presentationSessionID == player.playbackSessionGeneration &&
+                player.presentationEngineID == player.activePlaybackEngineID,
+            episodeMatches: player.presentationEpisodeID == player.currentEpisode?.id,
+            generationMatches: player.presentationGeneration == player.playbackSessionGeneration &&
+                player.presentationIdentityMatchesCurrentPlayback
+        )
+    }
+
+    private var danmakuOverlayGateIsOpen: Bool {
+        DanmakuOverlayGatePolicy.evaluate(currentDanmakuGateConditions) == .open
+    }
+
+    private func evaluateDanmakuOverlayGate(trigger: String) {
+        let conditions = currentDanmakuGateConditions
+        let decision = DanmakuOverlayGatePolicy.evaluate(conditions)
+        let state: String
+        switch decision {
+        case .open:
+            state = "open"
+        case let .closed(reason):
+            state = "closed:\(reason)"
+        }
+        player.reportDanmakuOverlayGateDiagnostic(
+            "trigger=\(trigger),state=\(state),enabled=\(conditions.enabled)," +
+            "firstFrameCommitted=\(conditions.firstFrameCommitted),viewAttached=\(conditions.viewAttached)," +
+            "boundsValid=\(conditions.boundsValid),layoutCommitted=\(conditions.layoutCommitted)," +
+            "loading=\(conditions.loading),episodeTransitioning=\(conditions.episodeTransitioning)," +
+            "sessionID=\(player.playbackSessionGeneration),presentationSessionID=\(player.presentationSessionID)," +
+            "episodeID=\(player.currentEpisode?.id ?? "none"),presentationEpisodeID=\(player.presentationEpisodeID ?? "none")," +
+            "generation=\(player.playbackSessionGeneration),presentationGeneration=\(player.presentationGeneration)," +
+            "engineID=\(player.activePlaybackEngineID),presentationEngineID=\(player.presentationEngineID ?? "none")"
+        )
+    }
+
     private func videoArea(
         size: CGSize,
         isLandscape: Bool,
@@ -319,6 +393,10 @@ struct PlayerScreen: View {
     ) -> some View {
         let portraitDanmakuTop = topInset + 88
         let portraitDanmakuBandHeight: CGFloat = 96
+        let presentationSessionID = player.playbackSessionGeneration
+        let presentationEpisodeID = player.currentEpisode?.id ?? ""
+        let presentationEngineID = player.activePlaybackEngineID
+        let usesAVPlayerPresentation = player.activePlaybackUsesAVPlayer
 
         let liveVideoOffsetY: CGFloat = isEpisodeTransitioning
             ? CGFloat(transitionDirection) * size.height + swipeOffset
@@ -355,6 +433,22 @@ struct PlayerScreen: View {
                 pictureInPicture: pictureInPicture,
                 sampleBufferDisplayLayer: player.sampleBufferDisplayLayer,
                 sampleBufferPresentationSize: player.sampleBufferPresentationSize,
+                sessionID: presentationSessionID,
+                episodeID: presentationEpisodeID,
+                engineID: presentationEngineID,
+                usesAVPlayer: usesAVPlayerPresentation,
+                hasEnqueuedFirstFrame: { player.activePlaybackHasEnqueuedFirstFrame },
+                onPresentationStateChange: { attached, bounds, layoutCommitted in
+                    player.updateVideoPresentationState(
+                        attached: attached,
+                        bounds: bounds,
+                        layoutCommitted: layoutCommitted,
+                        sessionID: presentationSessionID,
+                        episodeID: presentationEpisodeID,
+                        engineID: presentationEngineID
+                    )
+                    evaluateDanmakuOverlayGate(trigger: attached ? "window-attach-or-layout" : "window-detach")
+                },
                 onDisplayTick: { player.displayTick() },
                 onDisplayFailure: { detail in
                     Task { @MainActor in
@@ -365,19 +459,25 @@ struct PlayerScreen: View {
                     }
                 },
                 onReadyForDisplay: { ready in
-                    if waitingForCommittedFrame {
-                        if ready,
-                           committedTargetEpisodeID == player.currentEpisode?.id,
-                           !player.isLoading {
-                            isVideoFrameReady = true
-                            clearCommittedIncomingFrameIfReady()
-                        }
-                    } else {
-                        isVideoFrameReady = ready
+                    guard ready else {
+                        if player.sampleBufferDisplayLayer == nil { isVideoFrameReady = false }
+                        return
                     }
+                    player.commitPlaybackFirstFrame(
+                        sessionID: presentationSessionID,
+                        episodeID: presentationEpisodeID,
+                        engineID: presentationEngineID,
+                        source: usesAVPlayerPresentation
+                            ? "AVPlayerLayer.isReadyForDisplay"
+                            : "AVSampleBufferDisplayLayer.composite-commit"
+                    )
+                    isVideoFrameReady = true
+                    clearCommittedIncomingFrameIfReady()
+                    evaluateDanmakuOverlayGate(trigger: "first-frame-readiness-callback")
                 },
                 onVideoRectChange: { rect in
                     let rectIsValid = rect.width > 1 && rect.height > 1
+                    evaluateDanmakuOverlayGate(trigger: "video-layout")
                     let gateReason: String
                     if !player.showDanmaku {
                         gateReason = "disabled"
@@ -443,12 +543,14 @@ struct PlayerScreen: View {
             // Danmaku follows the current frame during a finger drag. It is
             // hidden as soon as the transition commits, avoiding old comments
             // being painted over the incoming episode.
-            if !isEpisodeTransitioning && !waitingForCommittedFrame &&
+            if danmakuOverlayGateIsOpen &&
                playerVideoRect.width > 1 && playerVideoRect.height > 1 {
                 if isLandscape {
                     DanmakuOverlay(
                         player: player,
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        sessionID: player.playbackSessionGeneration,
+                        episodeID: player.currentEpisode?.id ?? "",
                         generation: player.danmakuGeneration,
                         revision: player.danmakuRevision,
                         showDanmaku: player.showDanmaku
@@ -463,6 +565,8 @@ struct PlayerScreen: View {
                     DanmakuOverlay(
                         player: player,
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        sessionID: player.playbackSessionGeneration,
+                        episodeID: player.currentEpisode?.id ?? "",
                         generation: player.danmakuGeneration,
                         revision: player.danmakuRevision,
                         showDanmaku: player.showDanmaku
@@ -2087,7 +2191,11 @@ struct PlayerScreen: View {
               player.currentEpisode?.id == targetID,
               !player.isLoading else { return }
 
-        guard isVideoFrameReady || player.playbackIsActivelyPlaying else { return }
+        guard player.firstFrameCommitted,
+              player.presentationIdentityMatchesCurrentPlayback,
+              player.videoPresentationAttached,
+              player.videoPresentationBoundsValid,
+              player.videoPresentationLayoutCommitted else { return }
         isVideoFrameReady = true
         waitingForCommittedFrame = false
         incomingTransitionFrame = nil
@@ -2188,20 +2296,13 @@ struct PlayerScreen: View {
             while Date() < loadDeadline {
                 guard transition == episodeTransitionGeneration else { return }
                 if player.currentEpisode?.id == targetEpisode.id && !player.isLoading {
-                    let frameDeadline = Date().addingTimeInterval(0.6)
-                    while waitingForCommittedFrame && Date() < frameDeadline {
-                        clearCommittedIncomingFrameIfReady()
-                        if !waitingForCommittedFrame { break }
-                        try? await Task.sleep(nanoseconds: 16_000_000)
-                    }
-                    if waitingForCommittedFrame,
-                       player.currentEpisode?.id == targetEpisode.id,
-                       !player.isLoading {
-                        isVideoFrameReady = true
-                        waitingForCommittedFrame = false
-                        incomingTransitionFrame = nil
-                        incomingEpisodeNumber = nil
-                        committedTargetEpisodeID = nil
+                    clearCommittedIncomingFrameIfReady()
+                    if waitingForCommittedFrame {
+                        player.reportDanmakuRenderDiagnostic(
+                            "first-frame-still-pending,sessionID=\(player.playbackSessionGeneration)," +
+                            "episodeID=\(targetEpisode.id),firstFrameCommitted=\(player.firstFrameCommitted)," +
+                            "layoutCommitted=\(player.videoPresentationLayoutCommitted)"
+                        )
                     }
                     break
                 }
@@ -2216,10 +2317,11 @@ struct PlayerScreen: View {
             }
 
             if waitingForCommittedFrame && transition == episodeTransitionGeneration {
-                waitingForCommittedFrame = false
-                incomingTransitionFrame = nil
-                incomingEpisodeNumber = nil
-                committedTargetEpisodeID = nil
+                player.reportDanmakuRenderDiagnostic(
+                    "transition-wait-kept-closed,sessionID=\(player.playbackSessionGeneration)," +
+                    "episodeID=\(targetEpisode.id),error=\(player.errorMessage ?? "none")"
+                )
+                evaluateDanmakuOverlayGate(trigger: "transition-timeout-no-fail-open")
             }
         }
     }
@@ -2768,21 +2870,31 @@ private final class PlayerSampleBufferDisplayLinkProxy: NSObject {
 private final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
 
-    var playerLayer: AVPlayerLayer {
-        layer as! AVPlayerLayer
-    }
-
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     var onReadyForDisplay: ((Bool) -> Void)?
     var onVideoRectChange: ((CGRect) -> Void)?
     var onDisplayTick: (() -> Bool)?
     var onDisplayFailure: ((String) -> Void)?
+    var onPresentationStateChange: ((Bool, CGRect, Bool) -> Void)?
+    private var usesAVPlayer = true
+
     private var readyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
     private var didReportSampleBufferReady = false
+    private var didReportDisplayFailure = false
     private var sampleBufferPresentationSize: CGSize?
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
     private var lastReportedVideoRect = CGRect.null
+    private var presentationSessionID = -1
+    private var presentationEpisodeID = ""
+    private var presentationEngineID = ""
+    private var hasEnqueuedFirstFrameProvider: () -> Bool = { false }
+    private var layoutRevision = 0
+    private var layoutTransactionCommitted = false
+    private var lastReportedAttached: Bool?
+    private var lastReportedBoundsValid: Bool?
+    private var lastReportedLayoutCommitted: Bool?
 
     func reportVideoRect() {
         let rect: CGRect
@@ -2828,74 +2940,136 @@ private final class PlayerLayerView: UIView {
         onVideoRectChange?(rect)
     }
 
-    private func updateAttachedSampleBufferLayerFrameIfNeeded() {
-        guard let attachedSampleBufferLayer,
-              attachedSampleBufferLayer.frame != bounds else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        attachedSampleBufferLayer.frame = bounds
-        CATransaction.commit()
-    }
 
     func configureSampleBufferLayer(
         _ sampleBufferLayer: AVSampleBufferDisplayLayer?,
         presentationSize: CGSize?,
+        sessionID: Int,
+        episodeID: String,
+        engineID: String,
+        usesAVPlayer: Bool,
+        hasEnqueuedFirstFrame: @escaping () -> Bool,
+        onPresentationStateChange: @escaping (Bool, CGRect, Bool) -> Void,
         onDisplayTick: @escaping () -> Bool,
         onDisplayFailure: @escaping (String) -> Void
     ) {
         self.onDisplayTick = onDisplayTick
         self.onDisplayFailure = onDisplayFailure
+        self.onPresentationStateChange = onPresentationStateChange
+        self.usesAVPlayer = usesAVPlayer
+        self.hasEnqueuedFirstFrameProvider = hasEnqueuedFirstFrame
         sampleBufferPresentationSize = presentationSize
+
+        let identityChanged = presentationSessionID != sessionID ||
+            presentationEpisodeID != episodeID || presentationEngineID != engineID
+        if identityChanged {
+            presentationSessionID = sessionID
+            presentationEpisodeID = episodeID
+            presentationEngineID = engineID
+            didReportSampleBufferReady = false
+            didReportDisplayFailure = false
+            layoutTransactionCommitted = false
+            lastReportedAttached = nil
+            lastReportedBoundsValid = nil
+            lastReportedLayoutCommitted = nil
+        }
+
         if attachedSampleBufferLayer !== sampleBufferLayer {
             didReportSampleBufferReady = false
+            didReportDisplayFailure = false
+            layoutTransactionCommitted = false
             attachedSampleBufferLayer?.removeFromSuperlayer()
             attachedSampleBufferLayer = sampleBufferLayer
             if let sampleBufferLayer {
                 sampleBufferLayer.videoGravity = .resizeAspect
                 layer.addSublayer(sampleBufferLayer)
-                DispatchQueue.main.async { [weak self, weak sampleBufferLayer] in
-                    guard let self,
-                          let sampleBufferLayer,
-                          self.attachedSampleBufferLayer === sampleBufferLayer,
-                          !self.didReportSampleBufferReady,
-                          sampleBufferLayer.status != .rendering else { return }
-                    self.onReadyForDisplay?(false)
-                }
                 startDisplayLink()
             } else {
                 stopDisplayLink()
             }
         }
-        // Frame changes only when UIView bounds or the attached renderer changes.
         updateAttachedSampleBufferLayerFrameIfNeeded()
+        reportPresentationStateIfChanged(force: identityChanged)
         reportVideoRect()
+        evaluateSampleBufferFirstFrameCommit()
+    }
+
+    private func updateAttachedSampleBufferLayerFrameIfNeeded() {
+        guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
+        guard sampleBufferLayer.frame != bounds || !layoutTransactionCommitted else { return }
+
+        layoutRevision += 1
+        let revision = layoutRevision
+        layoutTransactionCommitted = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sampleBufferLayer.frame = bounds
+        CATransaction.setCompletionBlock { [weak self, weak sampleBufferLayer] in
+            DispatchQueue.main.async {
+                guard let self,
+                      let sampleBufferLayer,
+                      self.attachedSampleBufferLayer === sampleBufferLayer,
+                      self.layoutRevision == revision else { return }
+                self.layoutTransactionCommitted = true
+                self.reportPresentationStateIfChanged()
+                self.evaluateSampleBufferFirstFrameCommit()
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func reportPresentationStateIfChanged(force: Bool = false) {
+        let attached = window != nil
+        let boundsValid = bounds.width.isFinite && bounds.height.isFinite &&
+            bounds.width > 1 && bounds.height > 1
+        let layoutCommitted = attachedSampleBufferLayer == nil ? true : layoutTransactionCommitted
+        guard force ||
+              lastReportedAttached != attached ||
+              lastReportedBoundsValid != (attached && boundsValid) ||
+              lastReportedLayoutCommitted != layoutCommitted else { return }
+        lastReportedAttached = attached
+        lastReportedBoundsValid = attached && boundsValid
+        lastReportedLayoutCommitted = layoutCommitted
+        onPresentationStateChange?(
+            attached,
+            bounds,
+            layoutCommitted
+        )
+    }
+
+    private func evaluateSampleBufferFirstFrameCommit() {
+        guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
+        let boundsValid = bounds.width.isFinite && bounds.height.isFinite &&
+            bounds.width > 1 && bounds.height > 1 &&
+            sampleBufferLayer.frame.width > 1 && sampleBufferLayer.frame.height > 1
+        let readiness = PlaybackFirstFrameCommitReadiness(
+            sampleEnqueued: hasEnqueuedFirstFrameProvider(),
+            displayLayerRendering: sampleBufferLayer.status == .rendering,
+            displayLayerHasError: sampleBufferLayer.error != nil,
+            viewAttached: window != nil,
+            boundsValid: boundsValid,
+            layoutTransactionCommitted: layoutTransactionCommitted
+        )
+        guard readiness.isCommitted, !didReportSampleBufferReady else { return }
+        didReportSampleBufferReady = true
+        // This marks a committed presentation pipeline, not physical display scan-out.
+        onReadyForDisplay?(true)
     }
 
     func displayRefreshTick() {
         guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
         if sampleBufferLayer.status == .failed {
+            guard !didReportDisplayFailure else { return }
+            didReportDisplayFailure = true
             onDisplayFailure?(
                 "AVSampleBufferDisplayLayer failed: " +
                 (sampleBufferLayer.error?.localizedDescription ?? "unknown renderer error")
             )
             return
         }
-        let didEnqueueFirstFrame = onDisplayTick?() == true
-        // An accepted first SampleBuffer is valid readiness on iOS 15/16;
-        // layer.status can lag that callback or remain short of .rendering.
-        if didEnqueueFirstFrame {
-            reportSampleBufferReadyIfNeeded()
-            return
-        }
-        if !didReportSampleBufferReady, sampleBufferLayer.status == .rendering {
-            reportSampleBufferReadyIfNeeded()
-        }
-    }
-
-    private func reportSampleBufferReadyIfNeeded() {
-        guard !didReportSampleBufferReady else { return }
-        didReportSampleBufferReady = true
-        onReadyForDisplay?(true)
+        // CADisplayLink is an auxiliary re-evaluation event, not a presented-frame callback.
+        _ = onDisplayTick?()
+        evaluateSampleBufferFirstFrameCommit()
     }
 
     private func startDisplayLink() {
@@ -2919,17 +3093,30 @@ private final class PlayerLayerView: UIView {
         readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             let ready = layer.isReadyForDisplay
             DispatchQueue.main.async {
-                guard let self, self.attachedSampleBufferLayer == nil else { return }
+                guard let self, self.usesAVPlayer, self.attachedSampleBufferLayer == nil else { return }
                 self.onReadyForDisplay?(ready)
                 self.reportVideoRect()
             }
         }
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            layoutTransactionCommitted = false
+        } else {
+            updateAttachedSampleBufferLayerFrameIfNeeded()
+        }
+        reportPresentationStateIfChanged()
+        evaluateSampleBufferFirstFrameCommit()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         updateAttachedSampleBufferLayerFrameIfNeeded()
+        reportPresentationStateIfChanged()
         reportVideoRect()
+        evaluateSampleBufferFirstFrameCommit()
     }
 
     override init(frame: CGRect) {
@@ -2956,6 +3143,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let pictureInPicture: PictureInPictureManager
     let sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
     let sampleBufferPresentationSize: CGSize?
+    let sessionID: Int
+    let episodeID: String
+    let engineID: String
+    let usesAVPlayer: Bool
+    let hasEnqueuedFirstFrame: () -> Bool
+    let onPresentationStateChange: (Bool, CGRect, Bool) -> Void
     let onDisplayTick: () -> Bool
     let onDisplayFailure: (String) -> Void
     let onReadyForDisplay: (Bool) -> Void
@@ -2967,10 +3160,16 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         view.onVideoRectChange = onVideoRectChange
         view.onDisplayTick = onDisplayTick
         view.onDisplayFailure = onDisplayFailure
-        view.playerLayer.player = sampleBufferDisplayLayer == nil ? player : nil
+        view.playerLayer.player = usesAVPlayer ? player : nil
         view.configureSampleBufferLayer(
             sampleBufferDisplayLayer,
             presentationSize: sampleBufferPresentationSize,
+            sessionID: sessionID,
+            episodeID: episodeID,
+            engineID: engineID,
+            usesAVPlayer: usesAVPlayer,
+            hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
+            onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )
@@ -2984,7 +3183,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         uiView.onVideoRectChange = onVideoRectChange
         uiView.onDisplayTick = onDisplayTick
         uiView.onDisplayFailure = onDisplayFailure
-        let desiredPlayer: AVPlayer? = sampleBufferDisplayLayer == nil ? player : nil
+        let desiredPlayer: AVPlayer? = usesAVPlayer ? player : nil
         if uiView.playerLayer.player !== desiredPlayer {
             uiView.playerLayer.player = desiredPlayer
         }
@@ -2992,6 +3191,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         uiView.configureSampleBufferLayer(
             sampleBufferDisplayLayer,
             presentationSize: sampleBufferPresentationSize,
+            sessionID: sessionID,
+            episodeID: episodeID,
+            engineID: engineID,
+            usesAVPlayer: usesAVPlayer,
+            hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
+            onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )
@@ -3003,6 +3208,12 @@ private struct PlayerLayerSurface: UIViewRepresentable {
         uiView.configureSampleBufferLayer(
             nil,
             presentationSize: nil,
+            sessionID: -1,
+            episodeID: "",
+            engineID: "",
+            usesAVPlayer: false,
+            hasEnqueuedFirstFrame: { false },
+            onPresentationStateChange: { _, _, _ in },
             onDisplayTick: { false },
             onDisplayFailure: { _ in }
         )
@@ -3015,27 +3226,33 @@ private struct DanmakuRenderItem {
 }
 
 private struct DanmakuOverlay: UIViewRepresentable {
-    // Avoid observing playback.position; value-type tokens still invalidate the
-    // representable when comments, enablement or the active media clock changes.
     let player: PlayerManager
     let clockIdentity: ObjectIdentifier
+    let sessionID: Int
+    let episodeID: String
     let generation: Int
     let revision: Int
     let showDanmaku: Bool
 
     final class Coordinator {
         private var clockIdentity: ObjectIdentifier?
+        private var sessionID = Int.min
+        private var episodeID = ""
         private var generation = Int.min
         private var revision = Int.min
         private var enabled: Bool?
 
         func record(
             clockIdentity: ObjectIdentifier,
+            sessionID: Int,
+            episodeID: String,
             generation: Int,
             revision: Int,
             enabled: Bool
         ) {
             self.clockIdentity = clockIdentity
+            self.sessionID = sessionID
+            self.episodeID = episodeID
             self.generation = generation
             self.revision = revision
             self.enabled = enabled
@@ -3043,16 +3260,22 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
         func needsRefresh(
             clockIdentity nextClockIdentity: ObjectIdentifier,
+            sessionID nextSessionID: Int,
+            episodeID nextEpisodeID: String,
             generation nextGeneration: Int,
             revision nextRevision: Int,
             enabled nextEnabled: Bool
         ) -> Bool {
             guard clockIdentity != nextClockIdentity ||
+                  sessionID != nextSessionID ||
+                  episodeID != nextEpisodeID ||
                   generation != nextGeneration ||
                   revision != nextRevision ||
                   enabled != nextEnabled else { return false }
             record(
                 clockIdentity: nextClockIdentity,
+                sessionID: nextSessionID,
+                episodeID: nextEpisodeID,
                 generation: nextGeneration,
                 revision: nextRevision,
                 enabled: nextEnabled
@@ -3061,9 +3284,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> DanmakuDrawingView {
         let view = DanmakuDrawingView()
@@ -3071,17 +3292,22 @@ private struct DanmakuOverlay: UIViewRepresentable {
             player?.reportDanmakuRenderDiagnostic(report)
         }
         let clock = player.playbackMediaClock
+        player.reportDanmakuClockBinding(
+            clock: clock, sessionID: sessionID, episodeID: episodeID, generation: generation
+        )
         context.coordinator.record(
             clockIdentity: clockIdentity,
+            sessionID: sessionID,
+            episodeID: episodeID,
             generation: generation,
             revision: revision,
             enabled: showDanmaku
         )
         view.update(
             clock: clock,
-            comments: player.danmaku.map {
-                DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs))
-            },
+            comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
+            sessionID: sessionID,
+            episodeID: episodeID,
             generation: generation,
             revision: revision,
             enabled: showDanmaku
@@ -3093,19 +3319,23 @@ private struct DanmakuOverlay: UIViewRepresentable {
         let clock = player.playbackMediaClock
         guard context.coordinator.needsRefresh(
             clockIdentity: clockIdentity,
+            sessionID: sessionID,
+            episodeID: episodeID,
             generation: generation,
             revision: revision,
             enabled: showDanmaku
         ) else { return }
-
         view.onDiagnostic = { [weak player] report in
             player?.reportDanmakuRenderDiagnostic(report)
         }
+        player.reportDanmakuClockBinding(
+            clock: clock, sessionID: sessionID, episodeID: episodeID, generation: generation
+        )
         view.update(
             clock: clock,
-            comments: player.danmaku.map {
-                DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs))
-            },
+            comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
+            sessionID: sessionID,
+            episodeID: episodeID,
             generation: generation,
             revision: revision,
             enabled: showDanmaku
@@ -3149,6 +3379,8 @@ private final class DanmakuDrawingView: UIView {
     private var anchorRate: Double = 0
 
     private var enabled = true
+    private var sourceSessionID = -1
+    private var sourceEpisodeID = ""
     private var sourceGeneration = -1
     private var sourceRevision = -1
     private var sourceComments: [DanmakuRenderItem] = []
@@ -3183,6 +3415,8 @@ private final class DanmakuDrawingView: UIView {
     func update(
         clock: PlaybackMediaClock,
         comments: [DanmakuRenderItem],
+        sessionID: Int,
+        episodeID: String,
         generation: Int,
         revision: Int,
         enabled: Bool
@@ -3203,7 +3437,12 @@ private final class DanmakuDrawingView: UIView {
         self.enabled = enabled
         isHidden = !enabled
 
-        let generationChanged = sourceGeneration != generation
+        let identityChanged = sourceSessionID != sessionID || sourceEpisodeID != episodeID
+        if identityChanged {
+            sourceSessionID = sessionID
+            sourceEpisodeID = episodeID
+        }
+        let generationChanged = sourceGeneration != generation || identityChanged
         if generationChanged {
             sourceGeneration = generation
             sourceRevision = -1
@@ -3300,8 +3539,11 @@ private final class DanmakuDrawingView: UIView {
             "activeLayers=\(activeLayers.count)",
             "displayLink=\(displayLink == nil ? "stopped" : "running")",
             "enabled=\(enabled)",
+            "sessionID=\(sourceSessionID)",
+            "episodeID=\(sourceEpisodeID)",
             "generation=\(sourceGeneration)",
             "revision=\(sourceRevision)",
+            "danmakuClockID=\(sourceClock.map { String(describing: ObjectIdentifier($0)) } ?? "none")",
             "clockTime=\(clockTimeText)",
             "clockRate=\(clockRate)"
         ].joined(separator: ",")

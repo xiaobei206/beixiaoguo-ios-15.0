@@ -22,6 +22,9 @@ targets:
       - path: Assets.xcassets
     dependencies:
       - package: BeixiaoguoCore
+        product: BeixiaoguoCore
+      - package: BeixiaoguoCore
+        product: BeixiaoguoPlaybackCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xiaobei206.beixiaoguo

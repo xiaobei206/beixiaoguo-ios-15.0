@@ -612,7 +612,7 @@ surface_start = screen.index("private struct PlayerLayerSurface")
 surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
 surface = screen[surface_start:surface_end]
 assert surface.count("presentationSize: sampleBufferPresentationSize") == 2, "Both makeUIView and updateUIView must pass SampleBuffer presentation geometry."
-assert "nil,\n            presentationSize: nil" in surface, "SampleBuffer teardown must clear presentation geometry."
+assert "presentationSize: nil" in surface, "SampleBuffer teardown must clear presentation geometry."
 assert "sampleBufferLayer.observe(" not in sample_layer_host and "sampleBufferLayer.isReadyForDisplay" not in sample_layer_host, "Do not use the iOS 17.4-only SampleBuffer isReadyForDisplay API on the iOS 15 target."
 assert "playerLayer.observe(\\.isReadyForDisplay" in sample_layer_host, "Preserve the AVPlayerLayer readiness observation for AVPlayer fallback."
 PY
@@ -982,7 +982,11 @@ surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
 surface = screen[surface_start:surface_end]
 assert "uiView.setNeedsLayout()" not in surface
 assert "updateAttachedSampleBufferLayerFrameIfNeeded()" in screen
-assert "CATransaction.setDisableActions(true)" in screen[screen.index("private func updateAttachedSampleBufferLayerFrameIfNeeded"):screen.index("func configureSampleBufferLayer")]
+frame_start = screen.index("private func updateAttachedSampleBufferLayerFrameIfNeeded")
+frame_end = screen.index("private func reportPresentationStateIfChanged", frame_start)
+frame_method = screen[frame_start:frame_end]
+assert "CATransaction.setDisableActions(true)" in frame_method
+assert "CATransaction.setCompletionBlock" in frame_method
 
 advance = danmaku[danmaku.index("private func advance(to mediaTime: Double)"):danmaku.index("private func addLayer(for flight: Flight)")]
 assert "position =" not in advance and "update(" not in advance
@@ -1009,40 +1013,103 @@ print("PlayerLayerSurface no-op layout and transaction-safe frame checks passed.
 PY
 
 
-# Regression guards for first-frame readiness, VSync resume deadlock and paused-clock recovery.
+# Regression guards for the explicit custom-engine resume, watchdog phases and
+# the deployment-compatible committed-frame/danmaku gate.
 python3 - <<'PY'
 from pathlib import Path
 
 screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
-demux = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
 video = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift").read_text()
 audio = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4AACAudioPlaybackPipeline.swift").read_text()
 engine = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackEngine.swift").read_text()
+tests = Path("BeixiaoguoCore/Tests/BeixiaoguoPlaybackCoreTests/PlaybackSchedulingTests.swift").read_text()
 
 view_start = screen.index("private final class PlayerLayerView")
 view_end = screen.index("private struct PlayerLayerSurface", view_start)
 view = screen[view_start:view_end]
-async_start = view.index("DispatchQueue.main.async { [weak self, weak sampleBufferLayer] in")
-async_end = view.index("startDisplayLink()", async_start)
-async_block = view[async_start:async_end]
-assert "!self.didReportSampleBufferReady" in async_block
-assert "sampleBufferLayer.status != .rendering" in async_block
-assert "let didEnqueueFirstFrame = onDisplayTick?() == true" in view
-assert "if didEnqueueFirstFrame" in view and "reportSampleBufferReadyIfNeeded()" in view
-assert "private func reportSampleBufferReadyIfNeeded()" in view
+assert "hasEnqueuedFirstFrameProvider()" in view
+assert "sampleBufferLayer.status == .rendering" in view
+assert "sampleBufferLayer.error != nil" in view
+assert "viewAttached: window != nil" in view
+assert "layoutTransactionCommitted: layoutTransactionCommitted" in view
+assert "CATransaction.setCompletionBlock" in view
+assert "didReportSampleBufferReady" in view
+assert "CADisplayLink is an auxiliary re-evaluation event" in view
+assert "physical display scan-out" in view
+assert "sampleBufferLayer.isReadyForDisplay" not in view
+assert "playerLayer.observe(\\.isReadyForDisplay" in view
+assert "self.usesAVPlayer, self.attachedSampleBufferLayer == nil" in view
 
-expose_at = manager.index("sampleBufferDisplayLayer = engine.videoDisplayLayer")
-start_at = manager.index("try engine.start(rate: speed")
-assert expose_at > start_at, "SampleBuffer layer must not be exposed before engine.start/seek completes."
-assert "if !engine.mediaClock.isPaused { isPlaying = true }" in manager
-assert "targetPresentationTime: targetSample.presentationTime" in demux
-assert "discardDecodedFramesBefore: targetSample.presentationTime" in demux
-assert "allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame" in video
-assert "firstPresentationTime = firstDisplaySample.presentationTime" in video
-assert "primingTarget" in audio and "CMTime(value: 1, timescale: 4)" in audio
-assert "shouldReleaseStartupOnBackpressure" in audio
-assert "timeout: 3.0" in engine and "synchronizerRate=%.2fx" in engine
-assert "submittedVideo=%d, decodedQueue=%d, submittedAAC=%d" in engine
-print("First-frame readiness race, resume seek, AAC priming and rate-independent stall guards passed.")
+surface_start = screen.index("private struct PlayerLayerSurface")
+surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
+surface = screen[surface_start:surface_end]
+assert surface.count("presentationSize: sampleBufferPresentationSize") == 2
+assert "sessionID: sessionID" in surface and "episodeID: episodeID" in surface
+assert "onPresentationStateChange: onPresentationStateChange" in surface
+assert "hasEnqueuedFirstFrame: hasEnqueuedFirstFrame" in surface
+assert "view.playerLayer.player = usesAVPlayer ? player : nil" in surface
+assert "let desiredPlayer: AVPlayer? = usesAVPlayer ? player : nil" in surface
+assert "presentationSize: nil" in surface
+
+assert "PlaybackClockResumePolicy.shouldResume(" in engine
+resume_policy = engine[engine.index("private func startPlaybackClockIfReadyLocked"):engine.index("private func startWatchdog")]
+assert "requestedRate: requestedRate" in resume_policy
+assert "synchronizerRate: playbackClock.rate" in resume_policy
+assert "try video.resume()" in resume_policy
+assert "!video.isClockStarted" not in resume_policy
+assert "startPlaybackClockIfReadyLocked(currentVideo)" in engine
+
+assert "PlaybackStartupWatchdogPolicy.shouldFailStartup(" in engine
+assert "PlaybackStallWatchdogPolicy.shouldFailStalledPlayback(" in engine
+assert "WATCHDOG_STARTUP_PASSED" in engine
+assert "WATCHDOG_STALL_DETECTED" in engine
+assert "WATCHDOG_SUSPENDED_USER_PAUSE" in engine
+assert "WATCHDOG_SUSPENDED_SEEK" in engine
+assert "CUSTOM_ENGINE_FALLBACK" in engine
+assert "cancelWatchdogLocked()" in engine
+assert "isWaitingForData" in engine
+assert "endOfStreamGate.didEmit" in engine
+assert "controlGeneration" in engine
+assert "playbackClockStallErrorIfNeeded" not in engine
+
+assert "isWaitingForSourceData" in video
+assert "isWaitingForSourceData" in audio
+assert "PLAYBACK_USER_PAUSE" in manager
+assert "PLAYBACK_USER_RESUME" in manager
+assert "PLAYBACK_RESUME_RESULT" in manager
+assert "PLAYBACK_RATE_CHANGE_RESULT" in manager
+assert "lastDanmakuBoundClockID" in manager
+assert "danmakuClockMatchesPlayback" in manager
+assert "clockMatches=\\(danmakuClockID == playbackClockID)" in manager
+assert "routeReason = .customEngineStartupFailed" in manager
+assert "routeReason = .customEnginePlaybackStalled" in manager
+
+assert "DanmakuOverlayGatePolicy.evaluate" in screen
+assert "firstFrameCommitted: player.firstFrameCommitted" in screen
+assert "layoutCommitted: player.videoPresentationLayoutCommitted" in screen
+assert "presentationSessionID" in screen and "presentationGeneration" in screen
+assert "player.presentationEngineID == player.activePlaybackEngineID" in screen
+assert "player.presentationIdentityMatchesCurrentPlayback" in screen
+assert "frameDeadline" not in screen
+move_start = screen.index("private func moveEpisode(")
+move_end = screen.index("private func ", move_start + 20)
+transition = screen[move_start:move_end]
+assert "transition-wait-kept-closed" in transition
+error_start = transition.index("if player.errorMessage != nil")
+assert "waitingForCommittedFrame = false" not in transition[:error_start], "Timeout must not fail-open the Gate."
+assert "waitingForCommittedFrame = false" in transition[error_start:], "An actual load error may clear the transition cover."
+clear_start = screen.index("private func clearCommittedIncomingFrameIfReady()")
+clear_end = screen.index("private func moveEpisode(", clear_start)
+clear = screen[clear_start:clear_end]
+assert "player.firstFrameCommitted" in clear
+assert "player.videoPresentationLayoutCommitted" in clear
+assert "player.playbackIsActivelyPlaying" not in clear
+
+assert "func testPreviouslyStartedClockMustResumeWhenSynchronizerRateIsZero" in tests
+assert "for rate: Float in [1, 2, 3, 5]" in tests
+assert "ten-second user pause" in tests
+assert "func testFirstFrameCommitRequiresEnqueueRenderingHealthyAttachedBoundsAndLayoutCommit" in tests
+assert "func testDanmakuGatePreservesCommitDuringLoadingButDoesNotOpenUntilLoadingEnds" in tests
+print("Custom-engine resume, split watchdog, committed first-frame and danmaku gate regression checks passed.")
 PY

@@ -86,6 +86,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var danmakuRevision = 0
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
     @Published public private(set) var danmakuRenderDiagnostic = "not-mounted"
+    private var lastDanmakuBoundClockID: String?
     @Published public private(set) var danmakuOverlayGateDiagnostic = "not-evaluated"
     @Published public private(set) var prewarmStatus = "待命"
     @Published public private(set) var retainedEpisodes: [Int] = []
@@ -104,6 +105,14 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault
     @Published public private(set) var sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
     @Published public private(set) var sampleBufferPresentationSize: CGSize?
+    @Published public private(set) var firstFrameCommitted = false
+    @Published public private(set) var videoPresentationAttached = false
+    @Published public private(set) var videoPresentationBoundsValid = false
+    @Published public private(set) var videoPresentationLayoutCommitted = false
+    @Published public private(set) var presentationSessionID = -1
+    @Published public private(set) var presentationGeneration = -1
+    @Published public private(set) var presentationEpisodeID: String?
+    @Published public private(set) var presentationEngineID: String?
     @Published public private(set) var isCustomSampleBufferPiPActive = false
     private var sampleBufferPiPSession: SampleBufferPiPSession?
     private weak var sampleBufferPiPEngine: CustomMP4Engine?
@@ -128,6 +137,20 @@ public final class PlayerManager: ObservableObject {
         if let customMP4Engine { return customMP4Engine }
         return avPlayerEngine
     }
+    public var playbackSessionGeneration: Int { generation }
+    public var activePlaybackEngineID: String {
+        String(describing: ObjectIdentifier(activePlaybackEngine))
+    }
+    public var activePlaybackUsesAVPlayer: Bool { customMP4Engine == nil }
+    public var activePlaybackHasEnqueuedFirstFrame: Bool {
+        customMP4Engine?.hasEnqueuedFirstFrame ?? false
+    }
+    public var presentationIdentityMatchesCurrentPlayback: Bool {
+        presentationSessionID == generation &&
+        presentationGeneration == generation &&
+        presentationEpisodeID == currentEpisode?.id &&
+        presentationEngineID == activePlaybackEngineID
+    }
     public var isUsingCustomMP4Engine: Bool { customMP4Engine != nil }
     public var playbackIsActivelyPlaying: Bool {
         if let customMP4Engine {
@@ -138,6 +161,112 @@ public final class PlayerManager: ObservableObject {
     /// Shared engine-independent clock used by synchronized overlays.
     public var playbackMediaClock: PlaybackMediaClock { activePlaybackEngine.mediaClock }
     public var onProgress: ((ProgressSnapshot) -> Void)?
+    private func resetPlaybackPresentationState(
+        sessionID: Int,
+        episodeID: String,
+        reason: String
+    ) {
+        firstFrameCommitted = false
+        videoPresentationAttached = false
+        videoPresentationBoundsValid = false
+        videoPresentationLayoutCommitted = false
+        presentationSessionID = sessionID
+        presentationGeneration = sessionID
+        presentationEpisodeID = episodeID
+        presentationEngineID = nil
+        lastDanmakuBoundClockID = nil
+        recordPlaybackTelemetry(
+            "PLAYBACK_PRESENTATION_RESET sessionID=\(sessionID) episodeID=\(episodeID) reason=\(reason)"
+        )
+    }
+
+    private func bindPlaybackPresentationIdentity(sessionID: Int, episodeID: String) {
+        let engineID = activePlaybackEngineID
+        if presentationSessionID != sessionID ||
+           presentationEpisodeID != episodeID ||
+           presentationEngineID != engineID {
+            firstFrameCommitted = false
+            videoPresentationAttached = false
+            videoPresentationBoundsValid = false
+            videoPresentationLayoutCommitted = false
+            lastDanmakuBoundClockID = nil
+        }
+        presentationSessionID = sessionID
+        presentationGeneration = sessionID
+        presentationEpisodeID = episodeID
+        presentationEngineID = engineID
+    }
+
+    public func updateVideoPresentationState(
+        attached: Bool,
+        bounds: CGRect,
+        layoutCommitted: Bool,
+        sessionID: Int,
+        episodeID: String,
+        engineID: String
+    ) {
+        guard sessionID == generation,
+              episodeID == currentEpisode?.id,
+              engineID == activePlaybackEngineID,
+              presentationSessionID == sessionID,
+              presentationEpisodeID == episodeID,
+              presentationEngineID == engineID else { return }
+        let validBounds = bounds.width.isFinite && bounds.height.isFinite &&
+            bounds.width > 1 && bounds.height > 1
+        guard videoPresentationAttached != attached ||
+              videoPresentationBoundsValid != (attached && validBounds) ||
+              videoPresentationLayoutCommitted != layoutCommitted else { return }
+        videoPresentationAttached = attached
+        videoPresentationBoundsValid = attached && validBounds
+        videoPresentationLayoutCommitted = layoutCommitted
+        recordPlaybackTelemetry(
+            "PLAYBACK_PRESENTATION_STATE sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
+            "attached=\(attached) boundsValid=\(attached && validBounds) layoutCommitted=\(layoutCommitted) " +
+            "bounds=\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))"
+        )
+    }
+
+    public func commitPlaybackFirstFrame(
+        sessionID: Int,
+        episodeID: String,
+        engineID: String,
+        source: String
+    ) {
+        guard sessionID == generation,
+              episodeID == currentEpisode?.id,
+              engineID == activePlaybackEngineID,
+              presentationSessionID == sessionID,
+              presentationEpisodeID == episodeID,
+              presentationEngineID == engineID else { return }
+        guard !firstFrameCommitted else { return }
+        firstFrameCommitted = true
+        recordPlaybackTelemetry(
+            "PLAYBACK_FIRST_FRAME_COMMITTED sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
+            "source=\(source) presentationReady=true physicalScanout=not-claimed"
+        )
+    }
+
+    public func reportDanmakuClockBinding(
+        clock: PlaybackMediaClock,
+        sessionID: Int,
+        episodeID: String,
+        generation: Int
+    ) {
+        guard sessionID == self.generation,
+              episodeID == currentEpisode?.id,
+              generation == danmakuGeneration else { return }
+        let activeClock = activePlaybackEngine.mediaClock
+        let danmakuClockID = String(describing: ObjectIdentifier(clock))
+        let playbackClockID = String(describing: ObjectIdentifier(activeClock))
+        let time = clock.currentTime.seconds
+        lastDanmakuBoundClockID = danmakuClockID
+        recordPlaybackTelemetry(
+            "DANMAKU_CLOCK_BINDING sessionID=\(sessionID) episodeID=\(episodeID) generation=\(generation) " +
+            "engineID=\(activePlaybackEngineID) danmakuClockID=\(danmakuClockID) playbackClockID=\(playbackClockID) " +
+            "clockMatches=\(danmakuClockID == playbackClockID) clockTime=\(String(format: "%.3f", time)) clockRate=\(clock.rate)"
+        )
+    }
+
     public var onDiagnostic: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }
 
@@ -248,6 +377,12 @@ public final class PlayerManager: ObservableObject {
         } else {
             activeCache = "UNKNOWN(activeCacheProgress=nil; not 0%)"
         }
+        let activeMediaClock = activePlaybackEngine.mediaClock
+        let danmakuClockTime = activeMediaClock.currentTime.seconds
+        let danmakuClockRate = activeMediaClock.rate
+        let danmakuClockPaused = activeMediaClock.isPaused
+        let playbackClockID = String(describing: ObjectIdentifier(activeMediaClock))
+        let danmakuClockID = lastDanmakuBoundClockID ?? "UNBOUND"
         let accessLog: String
         if let event = item?.accessLog()?.events.last {
             accessLog = "observedBitrate=\(Int(event.observedBitrate))bps, stalls=\(event.numberOfStalls), droppedVideoFrames=\(event.numberOfDroppedVideoFrames)"
@@ -287,7 +422,8 @@ public final class PlayerManager: ObservableObject {
             "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision), danmakuLoadStatus=\(danmakuLoadStatus), danmakuRequestID=\(danmakuRequestID), danmakuTaskActive=\(danmakuTask != nil)",
             "danmakuOverlayGate=\(danmakuOverlayGateDiagnostic)",
             "danmakuRender=\(danmakuRenderDiagnostic)",
-            "danmakuClockTime=\(activePlaybackEngine.mediaClock.currentTime.seconds), danmakuClockRate=\(activePlaybackEngine.mediaClock.rate), danmakuClockPaused=\(activePlaybackEngine.mediaClock.isPaused), danmakuClockID=\(String(describing: ObjectIdentifier(activePlaybackEngine.mediaClock)))",
+            "sessionID=\(generation), presentationSessionID=\(presentationSessionID), presentationGeneration=\(presentationGeneration), presentationEpisodeID=\(presentationEpisodeID ?? "none"), presentationEngineID=\(presentationEngineID ?? "none"), firstFrameCommitted=\(firstFrameCommitted), videoPresentationAttached=\(videoPresentationAttached), videoPresentationBoundsValid=\(videoPresentationBoundsValid), videoPresentationLayoutCommitted=\(videoPresentationLayoutCommitted)",
+            "danmakuClockTime=\(danmakuClockTime), danmakuClockRate=\(danmakuClockRate), danmakuClockPaused=\(danmakuClockPaused), danmakuClockID=\(danmakuClockID), playbackClockID=\(playbackClockID), danmakuClockMatchesPlayback=\(danmakuClockID == playbackClockID)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
@@ -863,27 +999,68 @@ public final class PlayerManager: ObservableObject {
         return true
     }
 
-    public func pausePlayback() {
+    private func playbackCommandSnapshot() -> (
+        userPaused: Bool, requestedRate: Float, synchronizerRate: Float,
+        mediaTime: Double, engineID: String
+    ) {
+        let engine = activePlaybackEngine
+        return (
+            userPaused: customMP4Engine?.isUserPaused ?? !isPlaying,
+            requestedRate: customMP4Engine?.requestedPlaybackRate ?? speed,
+            synchronizerRate: customMP4Engine?.playbackClock.rate ?? engine.mediaClock.rate,
+            mediaTime: engine.mediaClock.currentTime.seconds,
+            engineID: activePlaybackEngineID
+        )
+    }
+
+    private func recordPlaybackCommandResult(
+        _ event: String,
+        source: String,
+        before: (userPaused: Bool, requestedRate: Float, synchronizerRate: Float, mediaTime: Double, engineID: String),
+        result: String
+    ) {
+        let after = playbackCommandSnapshot()
+        recordPlaybackTelemetry(
+            "\(event) sessionID=\(generation) episodeID=\(currentEpisode?.id ?? "UNKNOWN") " +
+            "engineID=\(after.engineID) source=\(source) " +
+            "userPausedBefore=\(before.userPaused) userPaused=\(after.userPaused) " +
+            "requestedRateBefore=\(before.requestedRate) requestedRate=\(after.requestedRate) " +
+            "synchronizerRateBefore=\(before.synchronizerRate) synchronizerRate=\(after.synchronizerRate) " +
+            "actualMediaTimeBefore=\(String(format: "%.3f", before.mediaTime)) actualMediaTime=\(String(format: "%.3f", after.mediaTime)) " +
+            "engineIDBefore=\(before.engineID) result=\(result)"
+        )
+    }
+
+    public func pausePlayback(source: String = "player_ui") {
+        let before = playbackCommandSnapshot()
         if sceneIsBackgrounded { shouldResumeAfterBackground = false }
         if let customMP4Engine {
             customMP4Engine.pause()
         } else {
-            avPlayer.pause()
+            avPlayerEngine.pause()
         }
         isPlaying = false
         sampleBufferPiPSession?.invalidatePlaybackState()
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
+        recordPlaybackCommandResult("PLAYBACK_USER_PAUSE", source: source, before: before, result: "accepted")
     }
 
-    public func resumePlayback() {
+    public func resumePlayback(source: String = "player_ui") {
+        let before = playbackCommandSnapshot()
         if let customMP4Engine {
             do {
+                // setRate changes only the requested rate while userPaused=true;
+                // resume is the one explicit command that may restore the clock.
                 try customMP4Engine.setRate(speed)
                 try customMP4Engine.resume()
                 isPlaying = true
                 sampleBufferPiPSession?.invalidatePlaybackState()
+                recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "accepted")
+                recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "accepted-ui-immediate")
             } catch {
+                recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "failed:\(error.localizedDescription)")
+                recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "failed:\(error.localizedDescription)")
                 Task { @MainActor [weak self] in
                     await self?.fallbackToAVPlayer(
                         reason: "CustomMP4Engine resume failed: \(error.localizedDescription)",
@@ -894,11 +1071,22 @@ public final class PlayerManager: ObservableObject {
             return
         }
         resumeAtSelectedSpeed()
+        recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "delegated-to-avplayer")
+        recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "delegated-to-avplayer")
     }
 
     public func togglePlayback() {
-        if playbackIsActivelyPlaying { pausePlayback() }
-        else { resumePlayback() }
+        if let customMP4Engine {
+            if customMP4Engine.isUserPaused {
+                resumePlayback(source: "toggle")
+            } else {
+                pausePlayback(source: "toggle")
+            }
+        } else if isPlaying {
+            pausePlayback(source: "toggle")
+        } else {
+            resumePlayback(source: "toggle")
+        }
     }
 
     private func recoverCustomRendererAfterFailure(
@@ -1039,6 +1227,10 @@ public final class PlayerManager: ObservableObject {
         customMP4Engine = nil
         sampleBufferDisplayLayer = nil
         sampleBufferPresentationSize = nil
+        bindPlaybackPresentationIdentity(
+            sessionID: requestGeneration,
+            episodeID: observedEpisodeID ?? "UNKNOWN"
+        )
         isPlaying = false
 
         await engine.stopAndWait()
@@ -1150,6 +1342,7 @@ public final class PlayerManager: ObservableObject {
 
     private func applyEffectiveSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
+        let before = playbackCommandSnapshot()
         if abs(speed - rate) > 0.001 {
             highRateSampleTracker.reset()
         }
@@ -1163,7 +1356,15 @@ public final class PlayerManager: ObservableObject {
             do {
                 try customMP4Engine.setRate(rate)
                 sampleBufferPiPSession?.invalidatePlaybackState()
+                recordPlaybackCommandResult(
+                    "PLAYBACK_RATE_CHANGE_RESULT", source: "applyEffectiveSpeed",
+                    before: before, result: customMP4Engine.isUserPaused ? "requested-rate-updated-while-paused" : "applied"
+                )
             } catch {
+                recordPlaybackCommandResult(
+                    "PLAYBACK_RATE_CHANGE_RESULT", source: "applyEffectiveSpeed",
+                    before: before, result: "failed:\(error.localizedDescription)"
+                )
                 Task { @MainActor [weak self] in
                     await self?.fallbackToAVPlayer(
                         reason: "CustomMP4Engine rate change failed: \(error.localizedDescription)",
@@ -1171,8 +1372,14 @@ public final class PlayerManager: ObservableObject {
                     )
                 }
             }
-        } else if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {
-            avPlayer.rate = rate
+        } else {
+            if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {
+                avPlayer.rate = rate
+            }
+            recordPlaybackCommandResult(
+                "PLAYBACK_RATE_CHANGE_RESULT", source: "applyEffectiveSpeed",
+                before: before, result: "requested-rate-updated"
+            )
         }
         updatePreviewExtractionForSpeed()
         updateHighRateDiagnosticTimer(for: rate)
@@ -1498,6 +1705,11 @@ public final class PlayerManager: ObservableObject {
 
         generation += 1
         let requestGeneration = generation
+        resetPlaybackPresentationState(
+            sessionID: requestGeneration,
+            episodeID: episodeList[index].id,
+            reason: "episode-transition"
+        )
         danmakuRequestID += 1
         danmakuTask?.cancel()
         danmakuTask = nil
@@ -1832,6 +2044,20 @@ public final class PlayerManager: ObservableObject {
         }
 
         customMP4Engine = engine
+        engine.setDiagnosticIdentity(sessionID: requestGeneration, episodeID: observedEpisodeID ?? "UNKNOWN")
+        bindPlaybackPresentationIdentity(
+            sessionID: requestGeneration,
+            episodeID: observedEpisodeID ?? "UNKNOWN"
+        )
+        engine.onDiagnostic = { [weak self, weak engine] event in
+            Task { @MainActor [weak self, weak engine] in
+                guard let self, let engine,
+                      self.generation == requestGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.customMP4Engine === engine else { return }
+                self.recordPlaybackTelemetry(event)
+            }
+        }
         // Don't expose an empty layer while start/seek is still rebuilding the timeline.
         sampleBufferDisplayLayer = nil
         sampleBufferPresentationSize = nil
@@ -1844,9 +2070,27 @@ public final class PlayerManager: ObservableObject {
                       self.generation == requestGeneration,
                       self.currentEpisode?.id == observedEpisodeID,
                       self.customMP4Engine === engine else { return }
+                let routeReason: PlaybackFallbackReason
+                if let engineError = error as? CustomMP4EngineError {
+                    switch engineError {
+                    case .startupWatchdogTimedOut:
+                        routeReason = .customEngineStartupFailed
+                    case .playbackClockStalled:
+                        routeReason = .customEnginePlaybackStalled
+                    default:
+                        routeReason = .customEngineInitializationFailed
+                    }
+                } else {
+                    routeReason = .customEngineInitializationFailed
+                }
+                self.recordPlaybackTelemetry(
+                    "CUSTOM_ENGINE_FALLBACK sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") " +
+                    "engineID=\(String(describing: ObjectIdentifier(engine))) fallbackReason=\(routeReason.rawValue) " +
+                    "error=\(error.localizedDescription)"
+                )
                 await self.fallbackToAVPlayer(
                     reason: "CustomMP4Engine decode/audio/render failure: \(error.localizedDescription)",
-                    routeReason: .customEngineInitializationFailed
+                    routeReason: routeReason
                 )
             }
         }
@@ -1963,6 +2207,10 @@ public final class PlayerManager: ObservableObject {
         guard fallbackAVPlayerItem === item else {
             throw AppError("当前分集的 AVPlayer 回退项已被新播放会话替换")
         }
+        bindPlaybackPresentationIdentity(
+            sessionID: requestGeneration,
+            episodeID: currentEpisode?.id ?? "UNKNOWN"
+        )
 
         if avPlayer.currentItem !== item {
             avPlayer.pause()
@@ -2350,10 +2598,19 @@ public final class PlayerManager: ObservableObject {
 
     /// Records why SwiftUI did or did not mount the danmaku overlay.
     public func reportDanmakuOverlayGateDiagnostic(_ value: String) {
-        guard danmakuOverlayGateDiagnostic != value else { return }
+        let previous = danmakuOverlayGateDiagnostic
         danmakuOverlayGateDiagnostic = value
+        recordPlaybackTelemetry("DANMAKU_GATE_EVALUATE \(value)")
+        let previousState = previous.split(separator: ",").first(where: { $0.hasPrefix("state=") })
+        let currentState = value.split(separator: ",").first(where: { $0.hasPrefix("state=") })
+        if previousState != currentState {
+            recordPlaybackTelemetry(
+                "DANMAKU_GATE_STATE_CHANGED previous=\(previousState.map(String.init) ?? "unknown") " +
+                "current=\(currentState.map(String.init) ?? "unknown") trigger=\(value)"
+            )
+        }
         recordPlaybackTelemetry("DANMAKU_OVERLAY_GATE \(value)")
-        onDiagnostic?("DANMAKU_OVERLAY_GATE \(value)")
+        onDiagnostic?("DANMAKU_GATE_EVALUATE \(value)")
     }
 
     private func recordDanmakuDiagnostic(_ message: String) {
