@@ -1,10 +1,10 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.55（Build 55 · iOS 15.0+；正式 GitHub Release）
+## 当前版本：v1.0.56（Build 56 · iOS 15.0+；同步 openhongguo v1.0.8）
 
-本版修复自研 Sample Buffer 播放期间弹幕 Renderer 因视频矩形未交付而停留在 `not-mounted` 的问题。自研引擎按当前视频区域和媒体 presentation size 计算有效画幅；UIKit 回调异步交付并校验 session / presentation generation / episode / engine 身份；弹幕 renderer 生命周期和媒体时钟绑定诊断也校验 generation 与 renderer identity。
+本版将 SwiftPM 精确锁定的 `openhongguo` SDK 升至 v1.0.8，包含 HEVC VPS/DPB 感知的 level 归一化修复；对 1080p 等参考帧需求较高的视频流，避免选择低于 VPS DPB 需求的 level。自研 Sample Buffer 弹幕 Renderer 的有效画幅、异步身份保护和生命周期诊断继续保留。
 
-本版不修改 `BeixiaoguoPlaybackCore` 的解码、VideoToolbox、AAC、共享播放时钟、seek、pause/resume 或倍速管线。CI 的静态检查、单测、SDK smoke test、Simulator Release、Device Archive 和 IPA 校验结果以 v1.0.55 正式发布工作流为准。iPhone 11 / iOS 15.7 的真实弹幕显示、连续切集、暂停/倍速/拖动同步仍须安装本版实测，不以 CI 代替。
+本版本不修改 `BeixiaoguoPlaybackCore` 的解码器、VideoToolbox/AAC 管线、共享播放时钟、seek、pause/resume 或倍速状态机。CI 必须重新执行 Swift 静态兼容性门禁、SwiftPM 单测、真实匿名 SDK smoke test、Simulator Release、Device Archive、IPA 元数据与 SHA-256 校验。iPhone 11 / iOS 15.7 的真实弹幕显示、HEVC 分集、连续切集、暂停/倍速/拖动同步仍需安装本版实测，不以 CI 代替。
 
 ## 固定目标
 
@@ -13,7 +13,7 @@
 - 显示名称：`贝小果`
 - UI 状态管理：Combine（`ObservableObject`、`@StateObject`），不使用 iOS 17 才提供的 Observation SwiftUI 环境注入。
 - 底部导航：iOS 13+ 的 `TabView` + `tabItem`。
-- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.0.7**。
+- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.0.8**。
 
 ## 本地构建（macOS + Xcode）
 
@@ -47,7 +47,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.55.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.56.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 

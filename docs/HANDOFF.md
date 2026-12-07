@@ -1,3 +1,13 @@
+## 2026-12-08 · v1.0.56 发布推进：同步 openhongguo v1.0.8
+
+- 发布目的：为 iOS 15.0+ 客户端升级自有 openhongguo Swift Package，从精确版本 1.0.7 更新到 1.0.8。SDK v1.0.8 包含 HEVC VPS/DPB 感知的 level 归一化修复。
+- 版本基线：Marketing Version 1.0.56 / Build 56；更新 `.release-version`、`project.yml`、`BeixiaoguoCore/Package.swift`、iOS 15 兼容检查及 SDK 版本步骤名称。最低部署目标仍为 iOS 15.0，Bundle ID 不变。
+- 不改动 App 的 Sample Buffer 播放状态机、VideoToolbox/AAC、共享时钟、暂停/恢复、Seek 或倍速逻辑；v1.0.55 的弹幕 Renderer 几何修复与生命周期诊断继续保留。
+- 当前记录为发布准备状态。正式提交 SHA、GitHub Actions 最终结论、tag target、Release URL、七项资产和 IPA SHA-256，必须在真实发布工作流完成后回填；不得用 Actions artifact 代替正式 Release。
+- 真机验收仍待用户设备执行：iPhone 11 / iOS 15.7 和 iPhone 13 Pro Max / iOS 16.1 的安装、HEVC 播放、弹幕显示/时钟绑定、暂停/倍速/Seek 与连续切集同步。
+
+---
+
 ## 2026-12-07 · v1.0.53 候选：iPhone 11 竖屏满高视频弹幕未挂载
 
 基线：v1.0.52 发布提升提交 `039a152d68ad514e948c9da6ea15e4ee68b89a9a`。用户确认无弹幕日志来自 Build 52 的 ACTION 诊断，不按旧包处理。

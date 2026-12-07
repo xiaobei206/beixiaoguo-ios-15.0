@@ -1,3 +1,11 @@
+## v1.0.56 · 同步 openhongguo v1.0.8 HEVC DPB 修复（Build 56 · iOS 15.0+）
+
+- SwiftPM 精确依赖升级到自有正式版 `openhongguo v1.0.8`；CI 通过该版本 Swift Package manifest 校验 `OpenhongguoCore.xcframework.zip` 的 checksum。
+- SDK 修复 HEVC level 归一化时忽略 VPS decoded-picture-buffer（DPB）需求的问题：同时考虑画面尺寸、帧率和参考帧/DPB 容量，避免将需要 8 帧参考图像的 1080p 流设置为不满足要求的 level；VPS 缺失或损坏时使用保守策略。
+- 保留 v1.0.55 的自研 Sample Buffer 弹幕 Renderer 几何修复、异步身份保护和生命周期诊断；本版本不改动 App 的播放器状态机、VideoToolbox/AAC 管线、共享时钟、暂停/恢复、Seek 或倍速逻辑。
+- Build Number 升至 56，最低部署目标仍为 iOS 15.0；CI 需通过 Swift 静态兼容性门禁、SwiftPM 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、IPA 元数据与 SHA-256 校验。
+- CI 通过不等于 iPhone 11 / iOS 15.7 或 iPhone 13 Pro Max / iOS 16.1 的真机播放、HEVC 解码或弹幕同步验收通过。
+
 ## v1.0.55 · 修复自研引擎弹幕 Renderer 未挂载（Build 55 · iOS 15.0+）
 
 - 修复自研 Sample Buffer 播放期间弹幕渲染器停留在 `not-mounted` 的几何依赖：自研引擎按当前视频区域尺寸和 Sample Buffer presentation size 计算 `effectiveVideoRect`；尺寸无效时保持无效，不再回退到可能过期的 AVPlayer rect。
