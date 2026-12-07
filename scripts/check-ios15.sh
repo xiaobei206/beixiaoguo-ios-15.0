@@ -1156,3 +1156,76 @@ assert "func testFiveXStartupAdmitsOpeningCommentsInsteadOfSkippingThem" in wait
 assert "func testRetentionCursorDoesNotSkipAnyCommentThatCouldStillBeAlive" in wait_tests
 print("Custom-engine resume, split watchdog, committed first-frame and danmaku transition/clock regression checks passed.")
 PY
+
+
+# P0 regression guards: custom-engine geometry must not depend on UIKit @State delivery,
+# and every UIKit -> SwiftUI callback must be deferred and presentation-identity checked.
+python3 - <<'PY'
+from pathlib import Path
+
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+
+assert "private func aspectFitVideoRect(in boundsSize: CGSize, presentationSize: CGSize?) -> CGRect" in screen
+area_start = screen.index("private func videoArea(")
+area_end = screen.index("\n    private func ", area_start + 1)
+area = screen[area_start:area_end]
+custom_branch = area[area.index("if usesAVPlayerPresentation {"):area.index("let portraitDanmakuCanSitAboveVideo")]
+assert "effectiveVideoRect = playerVideoRect" in custom_branch.split("} else {", 1)[0]
+assert "effectiveVideoRect = aspectFitVideoRect(" in custom_branch.split("} else {", 1)[1]
+assert "playerVideoRect" not in custom_branch.split("} else {", 1)[1], "Custom engine geometry must never fall back to a stale AVPlayer rect."
+
+overlay_start = area.index("if danmakuOverlayGateIsOpen &&")
+overlay_end = area.index("Color.clear", overlay_start)
+danmaku_placement = area[overlay_start:overlay_end]
+assert "effectiveVideoRect.width > 1 && effectiveVideoRect.height > 1" in danmaku_placement
+assert "effectiveVideoRect" in danmaku_placement
+assert "playerVideoRect" not in danmaku_placement, "All renderer dimensions and placement must use effectiveVideoRect."
+
+view_start = screen.index("private final class PlayerLayerView")
+view_end = screen.index("private struct PlayerLayerSurface", view_start)
+view = screen[view_start:view_end]
+identity_start = view.index("let identityChanged")
+identity_end = view.index("if attachedSampleBufferLayer !== sampleBufferLayer", identity_start)
+identity_switch = view[identity_start:identity_end]
+assert "lastReportedVideoRect = .null" in identity_switch, "Rect dedup cache must reset on presentation identity change."
+assert "presentationGeneration" in identity_switch
+for helper in ("emitVideoRectChange", "emitPresentationStateChange", "emitReadyForDisplay"):
+    start = view.index("private func " + helper)
+    end = view.index("\n    }", start) + 6
+    assert "DispatchQueue.main.async" in view[start:end], f"{helper} must defer callback delivery."
+    assert "matchesPresentationIdentity" in view[start:end], f"{helper} must reject stale presentation callbacks."
+assert "emitVideoRectChange(rect)" in view
+assert "emitPresentationStateChange(" in view
+assert "emitReadyForDisplay(true)" in view
+assert "observedPresentationGeneration" in view, "AVPlayer KVO readiness must capture presentation identity."
+
+surface_start = screen.index("private struct PlayerLayerSurface")
+surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
+surface = screen[surface_start:surface_end]
+assert "let presentationGeneration: Int" in surface
+assert surface.count("presentationGeneration: presentationGeneration") == 2
+assert "presentationGeneration: -1" in surface
+
+overlay_start = screen.index("private struct DanmakuOverlay: UIViewRepresentable")
+overlay_end = screen.index("private final class DanmakuDisplayLinkProxy", overlay_start)
+overlay = screen[overlay_start:overlay_end]
+assert "private static func identityIsCurrent(" in overlay
+assert "DispatchQueue.main.async" in overlay
+assert "reportClockBindingAsync" in overlay
+assert "reportRendererMountedAsync" in overlay
+assert "DANMAKU_RENDERER_MOUNTED" in overlay
+assert "DANMAKU_RENDERER_DISMOUNTED" in overlay
+assert "player.reportDanmakuClockBinding(" in overlay
+assert "player.reportDanmakuClockUnbinding(" in overlay
+assert "identityCurrent=\\(current)" in overlay
+
+assert 'public private(set) var danmakuRenderDiagnostic = "not-mounted"' in manager
+assert 'public private(set) var danmakuOverlayGateDiagnostic = "not-evaluated"' in manager
+assert '@Published public private(set) var danmakuRenderDiagnostic' not in manager
+assert '@Published public private(set) var danmakuOverlayGateDiagnostic' not in manager
+assert "public func isCurrentPlaybackPresentation(" in manager
+assert "presentationGeneration expectedPresentationGeneration: Int" in manager
+assert "engineID: String," in manager[manager.index("public func reportDanmakuClockBinding"):manager.index("public func reportDanmakuClockUnbinding")]
+print("Danmaku P0 rect-delivery, renderer lifecycle and stale-identity regression checks passed.")
+PY
