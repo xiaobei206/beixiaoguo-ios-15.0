@@ -282,6 +282,7 @@ public final class PlayerManager: ObservableObject {
         var snapshot = [
             "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(itemStatus)",
             "playbackEngine=\(playbackEngineDiagnostic)",
+            "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
