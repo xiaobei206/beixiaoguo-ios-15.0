@@ -833,11 +833,12 @@ fallback_start = manager.index("private func activateAVPlayerFallbackItem(")
 fallback_end = manager.index("private func waitUntilReadyToPlay(", fallback_start)
 fallback = manager[fallback_start:fallback_end]
 
-# Progressive MP4 must enter the RAM-backed custom engine before AVPlayer preflight.
+# Keep v1.0.50 engine selection and lifecycle behavior; this PR instruments danmaku only.
 assert "await stopCustomMP4EngineAndWait()" in load, "Episode switch must await the outgoing engine teardown."
-assert "fallbackAVPlayerItem = item" in load, "Keep the AVPlayer item for safe fallback without preflighting it."
-assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAVPlayerFallbackItem("), "Custom MP4 startup must be tried before AVPlayer fallback."
-assert "waitUntilReadyToPlay(" not in load, "Do not wait for AVPlayerItem.readyToPlay before custom-core startup."
+assert "fallbackAVPlayerItem = item" in load, "Keep the AVPlayer item for safe fallback."
+assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAVPlayerFallbackItem("), "Automatic MP4 must retain custom-first routing; AVPlayer-only still uses fallback."
+assert "ios15_custom_core_preflight" not in load, "Do not ship the disproven speculative iOS 15 preflight."
+assert "waitUntilReadyToPlay(" not in load, "Automatic custom-first startup must not preflight AVPlayer."
 assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
 assert "await engine.stopAndWait()" in manager[manager.index("public func fallbackToAVPlayer("):manager.index("/// Explicit speed-menu selection")], "Runtime fallback must await old-engine teardown."
 assert "self.generation == observedGeneration" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "AVPlayer callbacks must be session-isolated."
@@ -950,11 +951,32 @@ assert "link.targetTimestamp" in danmaku
 assert "CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)" in danmaku
 assert "minimum: 80" in danmaku and "maximum: 120" in danmaku and "preferred: 120" in danmaku
 assert "private func update(_ textLayer" not in danmaku
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+snapshot_start = manager.index("public func playbackDiagnosticSnapshot()")
+snapshot_end = manager.index("public var playbackTelemetryReport", snapshot_start)
+snapshot = manager[snapshot_start:snapshot_end]
+assert "danmakuEnabled=" in snapshot and "danmakuCount=" in snapshot
+assert "danmakuLoadStatus=" in snapshot and "danmakuRequestID=" in snapshot
+assert "danmakuOverlayGate=" in snapshot and "danmakuRender=" in snapshot and "danmakuClockTime=" in snapshot
+assert "DANMAKU_LOAD_START" in manager and "DANMAKU_PAGE" in manager
+assert "DANMAKU_LOAD_COMPLETE" in manager and "DANMAKU_LOAD_FAILED" in manager
+assert "private func recordDanmakuDiagnostic(_ message: String)" in manager
+assert "recordPlaybackTelemetry(message)" in manager[manager.index("private func recordDanmakuDiagnostic("):manager.index("private func loadDanmaku(")]
+assert "reportDanmakuOverlayGateDiagnostic" in manager and "reportDanmakuRenderDiagnostic" in manager
+assert "self.generation == requestGeneration" in manager[manager.index("private func loadDanmaku("):manager.index("private func schedulePrewarm(")]
+
 overlay_start = screen.index("private struct DanmakuOverlay")
 overlay_end = screen.index("private final class DanmakuDisplayLinkProxy", overlay_start)
 overlay = screen[overlay_start:overlay_end]
 assert "@ObservedObject var player: PlayerManager" not in overlay
 assert "func needsRefresh(" in overlay and "guard context.coordinator.needsRefresh(" in overlay
+assert "view.onDiagnostic" in overlay
+assert "reportDiagnostic(_ phase: String)" in danmaku
+assert "activeLayers=\\(activeLayers.count)" in danmaku
+assert "displayLink=\\(displayLink == nil ? \"stopped\" : \"running\")" in danmaku
+assert "reportDanmakuOverlayGateDiagnostic" in screen
+assert "previousRectWasValid" in screen and "onVideoRectChange?(rect)" in screen
 surface_start = screen.index("private struct PlayerLayerSurface")
 surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
 surface = screen[surface_start:surface_end]

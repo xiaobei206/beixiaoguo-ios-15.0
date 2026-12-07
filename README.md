@@ -1,3 +1,11 @@
+## v1.0.51 · 弹幕专项诊断版（Build 51 · iOS 15.0+）
+
+- 本版本用于定位 v1.0.49 正常、v1.0.50 无弹幕的回归，不宣称已经修复显示问题。
+- 诊断报告增加弹幕开关、加载状态、请求 ID、弹幕条数、代数/修订号，以及每页服务端返回、去重追加、失败原因。
+- 渲染侧增加 overlay 挂载/卸载、窗口附着状态、实际 bounds、排程条数、活动图层数、DisplayLink 状态和媒体时钟读数。
+- 视频矩形变为无效或零尺寸时会记录 overlay 门禁原因，区分 portrait 显示区域不满足、播放器几何未就绪与渲染层未挂载。
+- 该诊断版保留 v1.0.50 的引擎选择策略，不回退到未经证实的 AVPlayer 预就绪实验；通过 PR CI 生成的 IPA/模拟器包作为诊断构建分发，不创建正式 GitHub Release。
+
 ## v1.0.50 · 自研 MP4 优先启动、切集生命周期与解码背压修复（Build 50 · iOS 15.0+）
 
 - progressive MP4 在 RAM-backed `StreamLoader` 上直接初始化 BeixiaoguoPlaybackCore；只有 HLS、AVPlayer-only、格式/解码不支持或核心初始化/运行失败才挂载 AVPlayer 回退项，避免每集先走 AVPlayer readyToPlay 再重复读取同一批 Range。

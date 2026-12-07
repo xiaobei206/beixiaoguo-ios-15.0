@@ -465,3 +465,18 @@
 - Published `SHA256SUMS.txt` asset SHA-256 (GitHub asset digest): `3c2000f75e70f80a43ca7efb2139bf5d98cecb1dd2dbb6a851c297ccade20d06`. The manifest lists the six package/support assets above; the manifest itself is identified by GitHub's asset digest.
 - Automated checks complete; do not conflate them with real-device acceptance. Still pending on physical devices: install/re-sign on SideStore, iPhone 13 Pro Max / iOS 16.1 and iOS 15.6 playback, 3×/4× extended playback, rapid episode switching, AV sync, background recovery, PiP and repeated 20-episode memory-pressure checks. No real-device acceptance is claimed.
 
+
+
+## iOS 15.7 danmaku regression — v1.0.51 diagnostic build, 2026-12-07
+
+- User-provided A/B: iPhone 11 / iOS 15.7 shows danmaku correctly on v1.0.49, but not v1.0.50. User additionally forced v1.0.50 to AVPlayer-only and still saw no danmaku. Thus do not attribute the fault only to CustomMP4Engine or codec rendering.
+- Tag comparison: `PlayerScreen.swift`, `PlaybackMediaClock.swift`, `AppModel.swift` and `PlaybackLab.swift` are byte-identical across v1.0.49 and v1.0.50. The fixed 80–120 Hz Core Animation hint predates v1.0.50 and is not a newly introduced change.
+- v1.0.50's meaningful playback lifecycle change includes detaching the old AVPlayerItem before fetching/replacing the next one, alongside custom-core-first routing. However, forced AVPlayer-only also lacks danmaku, so this alone is not proven to be causal.
+- Do not keep the speculative iOS 15 AVPlayer preflight experiment: it was removed after the AVPlayer-only counterexample.
+- v1.0.51 / Build 51 is a diagnostic-only artifact. It preserves v1.0.50 playback routing and adds:
+  - Request identity and generation guards for danmaku fetches; per-page server count, de-duplicated appended count, completion/failure status.
+  - Overlay SwiftUI gate reason, orientation, videoRect size/origin, portrait threshold, transition/loading state, valid-to-invalid rect reporting.
+  - Drawing UIView window attachment, hidden state, bounds, loaded comment count, schedule count, active layer count, DisplayLink running/stopped and shared media-clock time/rate.
+  - Playback diagnostic snapshot includes danmaku enabled/count/request/load status, overlay gate/render report and clock state; render state is also added to playback telemetry and the normal diagnostic callback.
+- Do not publish a formal GitHub Release. PR #2 must pass static iOS 15 checks, Swift tests, online SDK smoke test, simulator build, device Archive and unsigned IPA packaging. Distribute PR CI artifacts only.
+- Physical verification still required on iPhone 11 / iOS 15.7: episode 9, danmaku enabled, 1x and 5x, then next/previous episode switching. Use the resulting report to tell data-fetch failure from SwiftUI gate suppression, detached/zero-sized renderer, empty scheduling, inactive DisplayLink or invalid/paused clock. No claim is made that v1.0.51 fixes the display yet.
