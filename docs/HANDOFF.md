@@ -1,3 +1,13 @@
+## 2026-12-07 · v1.0.51 P0 状态机修复 / CI 已通过
+
+- 最终验证提交：575b1d810d25586dfcf03e3d2894f08d5700dde5。
+- GitHub Actions #335：47742214328，结论 success；静态检查、SwiftPM 确定性单测、真实匿名 SDK smoke test、iOS Simulator Release、iOS Device Archive、SideStore IPA 打包及 ZIP/Info.plist 校验全部通过。
+- 已生成 Actions artifact：beixiaoguo-ios-15.0-release（artifact ID 16027290648）；其中包含 IPA、Simulator app、xcarchive、INSTALL、RELEASE-NOTES 与 SHA256SUMS。
+- IPA：Beixiaoguo-iOS-15.0-v1.0.51.ipa；SHA-256：30494bd8b3e4f0ad140b5808a42e7ec7892f97ecb34157a8b9e23f831d20df9a；Bundle ID com.xiaobei206.beixiaoguo，显示名称 贝小果，MinimumOSVersion 15.0，arm64，未签名，需 SideStore 用用户 Apple Account 重签。
+- 正式 Release job 在 #335 被跳过：本次 push commit message 未满足工作流 publish-release 条件。发布前需在 main 推入包含 publish-release 的提交，让工作流重新构建并由 publish-release job 创建 tag/release；不得把 Actions artifact 称作 GitHub Release。
+- 真机验收未完成：iPhone 13 Pro Max / iOS 16.1 和 iPhone 11 / iOS 15.7 尚未安装和执行播放、暂停、四档倍速、连续切集及弹幕同步测试。AirPlay、PiP、后台恢复和注入时钟停滞也未做真机验收。
+
+---
 ## 2026-12-07 · v1.0.51 P0 状态机修复候选（Build 51 · iOS 15.0+ · 未正式发布）
 
 基线：合并 v1.0.51 弹幕诊断 PR 后的 main `467c1e37f63be322550e29c2a3344638d152a0cd`。本条记录覆盖该基线之后的本次代码改动；CI/真机验收结果须在构建完成后回填，不得把静态检查或模拟器构建当作目标设备验收。
