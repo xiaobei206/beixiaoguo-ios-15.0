@@ -1015,7 +1015,7 @@ assert "pictureInPicture.attach(to: uiView.playerLayer)" in surface
 view_start = screen.index("private final class PlayerLayerView")
 view_end = screen.index("private struct PlayerLayerSurface", view_start)
 view = screen[view_start:view_end]
-assert "attachedSampleBufferLayer.frame != bounds" in view
+assert "sampleBufferLayer.frame != bounds || !layoutTransactionCommitted" in view
 assert "CATransaction.setDisableActions(true)" in view
 assert "updateAttachedSampleBufferLayerFrameIfNeeded()" in view
 print("PlayerLayerSurface no-op layout and transaction-safe frame checks passed.")
