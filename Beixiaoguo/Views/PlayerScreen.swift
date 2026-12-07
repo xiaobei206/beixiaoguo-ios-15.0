@@ -426,6 +426,8 @@ struct PlayerScreen: View {
                         .position(x: playerVideoRect.midX, y: playerVideoRect.midY)
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
+                        .onAppear { player.reportDanmakuRenderDiagnostic("overlay-container-mounted,orientation=landscape") }
+                        .onDisappear { player.reportDanmakuRenderDiagnostic("overlay-container-disappeared,orientation=landscape") }
                 } else if playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
                     DanmakuOverlay(
                         player: player,
@@ -441,6 +443,8 @@ struct PlayerScreen: View {
                         )
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
+                        .onAppear { player.reportDanmakuRenderDiagnostic("overlay-container-mounted,orientation=portrait") }
+                        .onDisappear { player.reportDanmakuRenderDiagnostic("overlay-container-disappeared,orientation=portrait") }
                 }
             }
             Color.clear
@@ -3030,6 +3034,9 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
     func makeUIView(context: Context) -> DanmakuDrawingView {
         let view = DanmakuDrawingView()
+        view.onDiagnostic = { [weak player] report in
+            player?.reportDanmakuRenderDiagnostic(report)
+        }
         let clock = player.playbackMediaClock
         context.coordinator.record(
             clockIdentity: clockIdentity,
@@ -3058,6 +3065,9 @@ private struct DanmakuOverlay: UIViewRepresentable {
             enabled: showDanmaku
         ) else { return }
 
+        view.onDiagnostic = { [weak player] report in
+            player?.reportDanmakuRenderDiagnostic(report)
+        }
         view.update(
             clock: clock,
             comments: player.danmaku.map {
@@ -3095,6 +3105,7 @@ private final class DanmakuDrawingView: UIView {
         let duration: Double
     }
 
+    var onDiagnostic: ((String) -> Void)?
     private weak var sourceClock: PlaybackMediaClock?
     private let animationContainer = CALayer()
     private var displayLink: CADisplayLink?
@@ -3192,6 +3203,7 @@ private final class DanmakuDrawingView: UIView {
         } else if !enabled && wasEnabled {
             removeActiveLayers()
         }
+        reportDiagnostic("updated")
     }
 
     func stop() {
@@ -3202,11 +3214,15 @@ private final class DanmakuDrawingView: UIView {
         anchorHostTime = 0
         anchorRate = 0
         removeActiveLayers()
+        reportDiagnostic("stopped")
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, let sourceClock else { return }
+        guard window != nil, let sourceClock else {
+            reportDiagnostic("window-detached")
+            return
+        }
         let mediaTime = currentMediaSeconds
         anchorMediaTime = nil
         synchronizeAnimationClock(
@@ -3215,6 +3231,7 @@ private final class DanmakuDrawingView: UIView {
         )
         lastMediaTime = mediaTime
         if enabled { advance(to: mediaTime) }
+        reportDiagnostic("window-attached")
     }
 
     override func layoutSubviews() {
@@ -3225,14 +3242,40 @@ private final class DanmakuDrawingView: UIView {
         CATransaction.commit()
 
         guard abs(bounds.width - lastBoundsSize.width) > 1 ||
-              abs(bounds.height - lastBoundsSize.height) > 1 else { return }
+              abs(bounds.height - lastBoundsSize.height) > 1 else {
+            reportDiagnostic("layout-unchanged")
+            return
+        }
         lastBoundsSize = bounds.size
         if sourceClock != nil { rebuildSchedule(at: currentMediaSeconds) }
+        reportDiagnostic("layout-changed")
     }
 
     private var currentMediaSeconds: Double {
         let seconds = sourceClock?.currentTime.seconds ?? .nan
         return seconds.isFinite && seconds >= 0 ? seconds : 0
+    }
+
+    private func reportDiagnostic(_ phase: String) {
+        let clockTime = sourceClock?.currentTime.seconds ?? .nan
+        let clockTimeText = clockTime.isFinite ? String(format: "%.3f", clockTime) : "invalid"
+        let clockRate = sourceClock.map { String(format: "%.3f", Double($0.rate)) } ?? "none"
+        let report = [
+            "phase=\(phase)",
+            "window=\(window == nil ? "detached" : "attached")",
+            "hidden=\(isHidden)",
+            "bounds=\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))",
+            "comments=\(sourceComments.count)",
+            "scheduled=\(scheduledFlights.count)",
+            "activeLayers=\(activeLayers.count)",
+            "displayLink=\(displayLink == nil ? "stopped" : "running")",
+            "enabled=\(enabled)",
+            "generation=\(sourceGeneration)",
+            "revision=\(sourceRevision)",
+            "clockTime=\(clockTimeText)",
+            "clockRate=\(clockRate)"
+        ].joined(separator: ",")
+        onDiagnostic?(report)
     }
 
     private func startDisplayLink() {
