@@ -605,3 +605,74 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
     }
 
 }
+
+
+final class DanmakuRendererLifecyclePolicyTests: XCTestCase {
+    func testRendererRequiresAttachedVisibleEnabledAndCurrentIdentity() {
+        XCTAssertTrue(DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: true, appActive: true, enabled: true, identityMatches: true
+        ))
+        XCTAssertFalse(DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: false, appActive: true, enabled: true, identityMatches: true
+        ))
+        XCTAssertFalse(DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: true, appActive: false, enabled: true, identityMatches: true
+        ))
+        XCTAssertFalse(DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: true, appActive: true, enabled: false, identityMatches: true
+        ))
+        XCTAssertFalse(DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: true, appActive: true, enabled: true, identityMatches: false
+        ))
+    }
+
+    func testRenderIdentitySeparatesPlaybackPresentationAndDanmakuRevision() {
+        let identity = DanmakuRenderIdentity(
+            sessionID: 12, episodeID: "ep-12", engineID: "custom-core",
+            playbackGeneration: 12, presentationGeneration: 31,
+            danmakuGeneration: 7, danmakuRevision: 9
+        )
+        XCTAssertTrue(identity.matches(
+            sessionID: 12, episodeID: "ep-12", engineID: "custom-core",
+            playbackGeneration: 12, presentationGeneration: 31,
+            danmakuGeneration: 7, danmakuRevision: 9
+        ))
+        XCTAssertFalse(identity.matches(
+            sessionID: 12, episodeID: "ep-12", engineID: "custom-core",
+            playbackGeneration: 12, presentationGeneration: 32,
+            danmakuGeneration: 7, danmakuRevision: 9
+        ))
+        XCTAssertFalse(identity.matches(
+            sessionID: 12, episodeID: "ep-12", engineID: "custom-core",
+            playbackGeneration: 12, presentationGeneration: 31,
+            danmakuGeneration: 7, danmakuRevision: 10
+        ))
+    }
+}
+
+final class PlaybackPrewarmIdentityTests: XCTestCase {
+    func testSamePlaybackAndConfigurationReusesInflightPrewarmIdentity() {
+        let first = PlaybackPrewarmIdentity(
+            playbackGeneration: 4, episodeID: "ep-4", episodeIndex: 3,
+            resourcePrewarmEnabled: true, bodyPrefetchEnabled: true,
+            delaySeconds: 1, retainedPreviousDepth: 2, resourceDepth: 5,
+            ramLimitMiB: 192, prefetchLimitMiB: 32
+        )
+        let same = PlaybackPrewarmIdentity(
+            playbackGeneration: 4, episodeID: "ep-4", episodeIndex: 3,
+            resourcePrewarmEnabled: true, bodyPrefetchEnabled: true,
+            delaySeconds: 1, retainedPreviousDepth: 2, resourceDepth: 5,
+            ramLimitMiB: 192, prefetchLimitMiB: 32
+        )
+        var changed = same
+        XCTAssertEqual(first, same)
+        XCTAssertNotEqual(first, changed)
+        changed = PlaybackPrewarmIdentity(
+            playbackGeneration: 5, episodeID: "ep-4", episodeIndex: 3,
+            resourcePrewarmEnabled: true, bodyPrefetchEnabled: true,
+            delaySeconds: 1, retainedPreviousDepth: 2, resourceDepth: 5,
+            ramLimitMiB: 192, prefetchLimitMiB: 32
+        )
+        XCTAssertNotEqual(first, changed)
+    }
+}

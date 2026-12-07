@@ -139,3 +139,104 @@ private func streamLines(_ stream: Openhongguo.Stream) -> Int {
     let shortSide = min(stream.width, stream.height)
     return shortSide > 0 ? shortSide : max(stream.width, stream.height)
 }
+
+
+/// Immutable identity tuple for one renderer event. Playback session, view presentation,
+/// and danmaku data revisions are deliberately separate so a comment-page append cannot
+/// make a current playback session look like a new presentation session.
+public struct DanmakuRenderIdentity: Equatable {
+    public let sessionID: Int
+    public let episodeID: String
+    public let engineID: String
+    public let playbackGeneration: Int
+    public let presentationGeneration: Int
+    public let danmakuGeneration: Int
+    public let danmakuRevision: Int
+
+    public init(
+        sessionID: Int,
+        episodeID: String,
+        engineID: String,
+        playbackGeneration: Int,
+        presentationGeneration: Int,
+        danmakuGeneration: Int,
+        danmakuRevision: Int
+    ) {
+        self.sessionID = sessionID
+        self.episodeID = episodeID
+        self.engineID = engineID
+        self.playbackGeneration = playbackGeneration
+        self.presentationGeneration = presentationGeneration
+        self.danmakuGeneration = danmakuGeneration
+        self.danmakuRevision = danmakuRevision
+    }
+
+    public func matches(
+        sessionID: Int,
+        episodeID: String?,
+        engineID: String,
+        playbackGeneration: Int,
+        presentationGeneration: Int,
+        danmakuGeneration: Int,
+        danmakuRevision: Int
+    ) -> Bool {
+        self.sessionID == sessionID &&
+        self.episodeID == episodeID &&
+        self.engineID == engineID &&
+        self.playbackGeneration == playbackGeneration &&
+        self.presentationGeneration == presentationGeneration &&
+        self.danmakuGeneration == danmakuGeneration &&
+        self.danmakuRevision == danmakuRevision
+    }
+}
+
+/// Pure lifecycle gate used immediately before renderer scheduling and output.
+public enum DanmakuRendererLifecyclePolicy {
+    public static func canRender(
+        windowAttached: Bool,
+        appActive: Bool,
+        enabled: Bool,
+        identityMatches: Bool
+    ) -> Bool {
+        windowAttached && appActive && enabled && identityMatches
+    }
+}
+
+/// Stable key for the orchestration task. Engine fallback alone does not change this key,
+/// so repeated scheduling requests reuse the in-flight task instead of cancelling RAM work.
+public struct PlaybackPrewarmIdentity: Equatable {
+    public let playbackGeneration: Int
+    public let episodeID: String
+    public let episodeIndex: Int
+    public let resourcePrewarmEnabled: Bool
+    public let bodyPrefetchEnabled: Bool
+    public let delaySeconds: Int
+    public let retainedPreviousDepth: Int
+    public let resourceDepth: Int
+    public let ramLimitMiB: Int
+    public let prefetchLimitMiB: Int
+
+    public init(
+        playbackGeneration: Int,
+        episodeID: String,
+        episodeIndex: Int,
+        resourcePrewarmEnabled: Bool,
+        bodyPrefetchEnabled: Bool,
+        delaySeconds: Int,
+        retainedPreviousDepth: Int,
+        resourceDepth: Int,
+        ramLimitMiB: Int,
+        prefetchLimitMiB: Int
+    ) {
+        self.playbackGeneration = playbackGeneration
+        self.episodeID = episodeID
+        self.episodeIndex = episodeIndex
+        self.resourcePrewarmEnabled = resourcePrewarmEnabled
+        self.bodyPrefetchEnabled = bodyPrefetchEnabled
+        self.delaySeconds = delaySeconds
+        self.retainedPreviousDepth = retainedPreviousDepth
+        self.resourceDepth = resourceDepth
+        self.ramLimitMiB = ramLimitMiB
+        self.prefetchLimitMiB = prefetchLimitMiB
+    }
+}
