@@ -86,6 +86,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var danmakuRevision = 0
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
     @Published public private(set) var danmakuRenderDiagnostic = "not-mounted"
+    @Published public private(set) var danmakuOverlayGateDiagnostic = "not-evaluated"
     @Published public private(set) var prewarmStatus = "待命"
     @Published public private(set) var retainedEpisodes: [Int] = []
     @Published public private(set) var prewarmEpisodes: [Int] = []
@@ -284,6 +285,7 @@ public final class PlayerManager: ObservableObject {
             "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(itemStatus)",
             "playbackEngine=\(playbackEngineDiagnostic)",
             "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision), danmakuLoadStatus=\(danmakuLoadStatus), danmakuRequestID=\(danmakuRequestID), danmakuTaskActive=\(danmakuTask != nil)",
+            "danmakuOverlayGate=\(danmakuOverlayGateDiagnostic)",
             "danmakuRender=\(danmakuRenderDiagnostic)",
             "danmakuClockTime=\(activePlaybackEngine.mediaClock.currentTime.seconds), danmakuClockRate=\(activePlaybackEngine.mediaClock.rate), danmakuClockPaused=\(activePlaybackEngine.mediaClock.isPaused), danmakuClockID=\(String(describing: ObjectIdentifier(activePlaybackEngine.mediaClock)))",
             customMetrics.joined(separator: "; "),
@@ -2344,6 +2346,14 @@ public final class PlayerManager: ObservableObject {
         danmakuRenderDiagnostic = value
         recordPlaybackTelemetry("DANMAKU_RENDER \(value)")
         onDiagnostic?("DANMAKU_RENDER \(value)")
+    }
+
+    /// Records why SwiftUI did or did not mount the danmaku overlay.
+    public func reportDanmakuOverlayGateDiagnostic(_ value: String) {
+        guard danmakuOverlayGateDiagnostic != value else { return }
+        danmakuOverlayGateDiagnostic = value
+        recordPlaybackTelemetry("DANMAKU_OVERLAY_GATE \(value)")
+        onDiagnostic?("DANMAKU_OVERLAY_GATE \(value)")
     }
 
     private func loadDanmaku(seriesID: String, episodeID: String) {
