@@ -1,8 +1,8 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.50（Build 50）
+## 当前诊断构建：v1.0.51（Build 51）
 
-本版本在 v1.0.49 基础上，让支持的 progressive MP4 先由 RAM-backed 自研核心尝试接管，避免 AVPlayerItem readyToPlay 前置读取；AVPlayer 仅作为 HLS、AVPlayer-only 或自研核心失败时的回退路径。切集和关闭播放器时会等待旧引擎音频 flush 与 VideoToolbox decoder teardown；解码帧容量许可保持到实际入队/跳帧，减少高倍速队列溢出和旧会话资源重叠。倍速诊断增加 session identity、引擎状态、进程物理内存、队列容量与峰值。
+该构建专门用于定位 v1.0.49 正常、v1.0.50 无弹幕的问题。诊断报告同时记录弹幕请求/分页结果、弹幕数据量、overlay 挂载状态、实际绘制区域、排程/活动图层、DisplayLink 和媒体时钟。该构建保留 v1.0.50 的正常引擎策略，不包含未经证实的 AVPlayer 预就绪回退实验；CI 通过 PR artifact 分发，不创建正式 GitHub Release。实机诊断确认之前，不把本构建标记为弹幕已修复。
 
 
 ## 固定目标
