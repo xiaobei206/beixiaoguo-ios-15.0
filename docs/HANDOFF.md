@@ -450,3 +450,18 @@
 - Diagnostics identify the detached AVPlayer state during custom-first startup and emit source-derived custom codec, resolution and frame interval, alongside queue depth/capacity/peak and process phys_footprint.
 - Validation gate: release is contingent on deterministic tests, anonymous SDK smoke test, iOS 15 compatibility checks, simulator Release build, device Archive and packaged IPA all passing. Real iPhone playback, 3×/4× long play, rapid episode switching, audio/video sync and memory-pressure acceptance remain separately recorded and are not inferred from CI.
 
+
+
+## v1.0.50 formal Release verified — 2026-12-07
+
+- Formal GitHub Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.50
+- Release workflow: https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47724670238 — `test-and-build=success`, `publish-release=success`. A separate validation run also passed: https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47724149711.
+- Release tag `v1.0.50` resolves to the exact CI-tested commit `3d0c6a17294578878549b75fcc676e4731652474`; the release is `draft=false`, `prerelease=false`. The release job re-read the remote tag/release and verified all seven required assets are non-empty.
+- CI inspected the actual IPA archive: Bundle ID `com.xiaobei206.beixiaoguo`, display name `贝小果`, MinimumOSVersion `15.0`, architecture `arm64`; ZIP integrity passed. CI marks the IPA unsigned, so SideStore must re-sign it with the user's Apple Account.
+- Published IPA SHA-256: `4987f4ca3fbfb7b981400a53f521a71c17814eefb48468bb42573b898434df2c`.
+- Published archive SHA-256: `be218292c6e39d25673d13e3c4eabb9b2e68e6f1b365ba3ea0be37d1376c2a`.
+- Published simulator ZIP SHA-256: `a20c07698e8af95e039e4900aa195e3dcb86feeae6eb1c5be713903e2e20e7d4`.
+- Published `IPA-STATUS.txt` SHA-256: `dbddd27fbb7add0f6a3643c091b0ef6811ea5f9b94a8e882a885b59fca3ed6cd`; `INSTALL.md`: `a688c6c4e6fe5f9ee159fcfaa8ea43e3c46cad8f4d599a18d31ffeecd8c180cf`; `RELEASE-NOTES.md`: `eda4a8f76f4c7a3407ea8b784540cbc24ac05582a636d482f23b8ceddebb1855`.
+- Published `SHA256SUMS.txt` asset SHA-256 (GitHub asset digest): `3c2000f75e70f80a43ca7efb2139bf5d98cecb1dd2dbb6a851c297ccade20d06`. The manifest lists the six package/support assets above; the manifest itself is identified by GitHub's asset digest.
+- Automated checks complete; do not conflate them with real-device acceptance. Still pending on physical devices: install/re-sign on SideStore, iPhone 13 Pro Max / iOS 16.1 and iOS 15.6 playback, 3×/4× extended playback, rapid episode switching, AV sync, background recovery, PiP and repeated 20-episode memory-pressure checks. No real-device acceptance is claimed.
+

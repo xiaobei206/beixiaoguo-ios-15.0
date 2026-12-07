@@ -69,3 +69,15 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 ## 首发功能边界
 
 当前播放器使用 AVPlayer 播放 SDK 返回的 progressive MP4 与 HLS；自有 CENC 模块负责 progressive MP4 的 Range 读取与 AES-CTR 解密。DASH manifest 不作为 iOS 原生播放路径。弹幕、AirPlay 转发专用本地媒体服务器、复杂的多集预缓存及 Android 完整诊断面板不属于这个首发实现；不要把这些标成已交付。
+
+
+## v1.0.50 formal Release and integrity
+
+正式 Release：<https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.50>
+
+- CI：<https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47724670238>（构建与发布均通过）。
+- Release tag：`v1.0.50`，目标提交：`3d0c6a17294578878549b75fcc676e4731652474`。
+- IPA：`Beixiaoguo-iOS-15.0-v1.0.50.ipa`，SHA-256：`4987f4ca3fbfb7b981400a53f521a71c17814eefb48468bb42573b898434df2c`。
+- IPA 元数据经 CI 解包核对：Bundle ID `com.xiaobei206.beixiaoguo`、名称 `贝小果`、最低系统 `15.0`、架构 `arm64`。这是未签名 IPA，需由 SideStore 使用你的 Apple Account 重新签名。
+- 设备实测仍需单独完成；CI 通过不代表真机播放、音画同步、PiP 或安装验收通过。
+
