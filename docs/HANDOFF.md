@@ -467,9 +467,11 @@
 
 
 
-## iPhone 11 danmaku refresh-rate compatibility follow-up — 2026-12-07
+## iOS 15.7 danmaku A/B regression and compatibility rollback — 2026-12-07
 
-- The v1.0.50 comment movement animation requested a fixed 80–120 Hz range. The renderer now derives its maximum from the actual view window's screen (with the main screen as a fallback), clamped to 30–120 Hz; a 60 Hz iPhone therefore receives a valid 30–60 Hz range while ProMotion devices can still request up to 120 Hz.
-- Playback diagnostics now report danmaku enabled state, loaded comment count, generation and revision. This distinguishes a rendering/visibility issue from an empty/failed comment feed on the next device capture.
-- Static compatibility checks assert that the animation range follows the device maximum and that the fixed 80 Hz minimum is not reintroduced.
-- This is a compatibility hardening change, not proof that the frame-rate hint was the only cause of the reported missing comments. CI must pass, then iPhone 11 / iOS 15.7 must be checked for comment visibility at 1× and 5× and after episode changes. No version bump or Release is included in this branch.
+- User-provided device A/B: iPhone 11 / iOS 15.7 displays danmaku correctly on v1.0.49; danmaku is absent on v1.0.50. Treat this as a v1.0.50 regression, not a generic iPhone 11 limitation.
+- Tag comparison: `PlayerScreen.swift` is byte-identical in v1.0.49 and v1.0.50 (blob SHA `1cc22953f3f5baad4e9be55cc44eec0eda11095f`); `PlaybackMediaClock.swift` is also unchanged. The fixed 80–120 Hz Core Animation animation hint was already present in v1.0.49, so it is not the newly introduced cause and was removed from the proposed change.
+- Relevant v1.0.50 behavior change: v1.0.49 attached the AVPlayerItem, waited for `readyToPlay` and completed any resume seek before activating BeixiaoguoPlaybackCore. v1.0.50 detaches AVPlayer and starts the custom engine first. This startup-order difference is the leading regression candidate for the iOS 15.7 presentation/overlay path; it is not yet proven as the sole cause.
+- Compatibility patch: on iOS 15 only, attach and preflight the candidate AVPlayerItem while paused, then activate the same custom MP4 engine. On iOS 16+, retain custom-engine-first startup. The v1.0.50 awaited teardown and decoded-output lifetime backpressure remain intact.
+- Added playback diagnostics for danmaku enabled state, loaded comment count, generation and revision so the next device trace can distinguish an empty feed from a rendering/visibility failure.
+- CI and simulator checks must pass, followed by physical iPhone 11 / iOS 15.7 validation: episode 9 at 1× and 5×, next/previous episode switching, and a cold player restart. Do not publish a Release or claim device verification before that check.
