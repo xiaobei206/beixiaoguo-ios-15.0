@@ -54,7 +54,15 @@ struct RootView: View {
             model.player.handleMemoryWarning()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            // Close the visual gate synchronously before preserving the existing
+            // AVPlayer background-audio / interruption handoff.
             player.applicationWillResignActive()
+            Task { @MainActor in
+                await player.fallbackToAVPlayer(
+                    reason: "App is leaving the active state; keep background and interruption playback on AVPlayer",
+                    routeReason: .customEngineUnavailable
+                )
+            }
         }
         // Present from the real app root, not from a 1×1 background UIKit view.
         .fullScreenCover(isPresented: playerPresentation) {
