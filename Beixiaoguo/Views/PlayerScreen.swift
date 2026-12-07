@@ -561,6 +561,7 @@ struct PlayerScreen: View {
                     DanmakuOverlay(
                         player: player,
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        engineID: player.activePlaybackEngineID,
                         sessionID: player.playbackSessionGeneration,
                         episodeID: player.currentEpisode?.id ?? "",
                         generation: player.danmakuGeneration,
@@ -577,6 +578,7 @@ struct PlayerScreen: View {
                     DanmakuOverlay(
                         player: player,
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
+                        engineID: player.activePlaybackEngineID,
                         sessionID: player.playbackSessionGeneration,
                         episodeID: player.currentEpisode?.id ?? "",
                         generation: player.danmakuGeneration,
@@ -2411,6 +2413,8 @@ struct PlayerScreen: View {
             // Deliberately do not evaluate or mutate Gate state here. Readiness
             // callbacks own the only path that can open the current transition.
         }
+    }
+
     private func scheduleDoubleSpeedHold() {
         holdSpeedTask?.cancel()
         holdSpeedTask = Task { @MainActor in
@@ -3313,6 +3317,7 @@ private struct DanmakuRenderItem {
 private struct DanmakuOverlay: UIViewRepresentable {
     let player: PlayerManager
     let clockIdentity: ObjectIdentifier
+    let engineID: String
     let sessionID: Int
     let episodeID: String
     let generation: Int
@@ -3321,6 +3326,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
     final class Coordinator {
         private var clockIdentity: ObjectIdentifier?
+        private var engineID = ""
         private var sessionID = Int.min
         private var episodeID = ""
         private var generation = Int.min
@@ -3329,6 +3335,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
         func record(
             clockIdentity: ObjectIdentifier,
+            engineID: String,
             sessionID: Int,
             episodeID: String,
             generation: Int,
@@ -3336,6 +3343,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
             enabled: Bool
         ) {
             self.clockIdentity = clockIdentity
+            self.engineID = engineID
             self.sessionID = sessionID
             self.episodeID = episodeID
             self.generation = generation
@@ -3345,6 +3353,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
         func needsRefresh(
             clockIdentity nextClockIdentity: ObjectIdentifier,
+            engineID nextEngineID: String,
             sessionID nextSessionID: Int,
             episodeID nextEpisodeID: String,
             generation nextGeneration: Int,
@@ -3352,6 +3361,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
             enabled nextEnabled: Bool
         ) -> Bool {
             guard clockIdentity != nextClockIdentity ||
+                  engineID != nextEngineID ||
                   sessionID != nextSessionID ||
                   episodeID != nextEpisodeID ||
                   generation != nextGeneration ||
@@ -3359,6 +3369,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
                   enabled != nextEnabled else { return false }
             record(
                 clockIdentity: nextClockIdentity,
+                engineID: nextEngineID,
                 sessionID: nextSessionID,
                 episodeID: nextEpisodeID,
                 generation: nextGeneration,
@@ -3373,7 +3384,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
 
     private func installCallbacks(on view: DanmakuDrawingView) {
         view.onDiagnostic = { [weak player] report in
-            if report.hasPrefix("DANMAKU_RENDER_EMIT ") {
+            if report.hasPrefix("DANMAKU_RENDER_EMIT ") || report.hasPrefix("DANMAKU_RENDER_TICK ") {
                 player?.reportDanmakuRenderEvent(report)
             } else {
                 player?.reportDanmakuRenderDiagnostic(report)
@@ -3393,6 +3404,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
         let clock = player.playbackMediaClock
         context.coordinator.record(
             clockIdentity: clockIdentity,
+            engineID: engineID,
             sessionID: sessionID,
             episodeID: episodeID,
             generation: generation,
@@ -3406,7 +3418,8 @@ private struct DanmakuOverlay: UIViewRepresentable {
             episodeID: episodeID,
             generation: generation,
             revision: revision,
-            enabled: showDanmaku
+            enabled: showDanmaku,
+            engineID: engineID
         )
         player.reportDanmakuClockBinding(
             clock: clock, sessionID: sessionID, episodeID: episodeID,
@@ -3419,6 +3432,7 @@ private struct DanmakuOverlay: UIViewRepresentable {
         let clock = player.playbackMediaClock
         guard context.coordinator.needsRefresh(
             clockIdentity: clockIdentity,
+            engineID: engineID,
             sessionID: sessionID,
             episodeID: episodeID,
             generation: generation,
@@ -3433,7 +3447,8 @@ private struct DanmakuOverlay: UIViewRepresentable {
             episodeID: episodeID,
             generation: generation,
             revision: revision,
-            enabled: showDanmaku
+            enabled: showDanmaku,
+            engineID: engineID
         )
         player.reportDanmakuClockBinding(
             clock: clock, sessionID: sessionID, episodeID: episodeID,
@@ -3483,6 +3498,7 @@ private final class DanmakuDrawingView: UIView {
     private var enabled = true
     private var sourceSessionID = -1
     private var sourceEpisodeID = ""
+    private var sourceEngineID = ""
     private var sourceGeneration = -1
     private var sourceRevision = -1
     private var sourceComments: [DanmakuRenderItem] = []
@@ -3490,10 +3506,11 @@ private final class DanmakuDrawingView: UIView {
     private var nextFlightIndex = 0
     private var activeLayers: [Int: (layer: CALayer, flight: Flight)] = [:]
     private var didReportFirstEmission = false
+    private var didReportFirstDisplayLinkTick = false
     private var laneAvailable = [Double](repeating: 0, count: 4)
     private var lastBoundsSize = CGSize.zero
 
-    private let crossingSeconds = 7.0
+    private let crossingSeconds = DanmakuSchedulePolicy.crossingSeconds
     private let laneGap: CGFloat = 26
     private let font = UIFont.systemFont(ofSize: 13, weight: .regular)
 
@@ -3522,8 +3539,10 @@ private final class DanmakuDrawingView: UIView {
         episodeID: String,
         generation: Int,
         revision: Int,
-        enabled: Bool
+        enabled: Bool,
+        engineID: String
     ) {
+        let engineChanged = sourceEngineID != engineID
         if sourceClock !== clock {
             if let previousClock = sourceClock {
                 onClockUnbind?(
@@ -3534,10 +3553,22 @@ private final class DanmakuDrawingView: UIView {
             stopDisplayLink()
             sourceClock = clock
             lastMediaTime = nil
+            didReportFirstDisplayLinkTick = false
             synchronizeAnimationClock(
                 to: currentMediaSeconds,
                 rate: max(0, Double(clock.rate))
             )
+            startDisplayLink()
+        }
+
+        if engineChanged {
+            sourceEngineID = engineID
+            if sourceClock === clock {
+                synchronizeAnimationClock(
+                    to: currentMediaSeconds,
+                    rate: max(0, Double(clock.rate))
+                )
+            }
             startDisplayLink()
         }
 
@@ -3546,7 +3577,8 @@ private final class DanmakuDrawingView: UIView {
         self.enabled = enabled
         isHidden = !enabled
 
-        let identityChanged = sourceSessionID != sessionID || sourceEpisodeID != episodeID
+        let identityChanged = sourceSessionID != sessionID ||
+            sourceEpisodeID != episodeID || engineChanged
         if identityChanged {
             sourceSessionID = sessionID
             sourceEpisodeID = episodeID
@@ -3650,14 +3682,17 @@ private final class DanmakuDrawingView: UIView {
             "window=\(window == nil ? "detached" : "attached")",
             "hidden=\(isHidden)",
             "alpha=\(String(format: "%.2f", Double(alpha)))",
+            "frame=\(Int(frame.minX.rounded())),\(Int(frame.minY.rounded()))@\(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))",
             "bounds=\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))",
             "comments=\(sourceComments.count)",
             "scheduled=\(scheduledFlights.count)",
             "activeLayers=\(activeLayers.count)",
             "displayLink=\(displayLink == nil ? "stopped" : "running")",
+            "displayLinkPaused=\(displayLink?.isPaused ?? false)",
             "enabled=\(enabled)",
             "sessionID=\(sourceSessionID)",
             "episodeID=\(sourceEpisodeID)",
+            "engineID=\(sourceEngineID)",
             "generation=\(sourceGeneration)",
             "revision=\(sourceRevision)",
             "danmakuClockID=\(sourceClock.map { String(describing: ObjectIdentifier($0)) } ?? "none")",
@@ -3668,7 +3703,10 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private func startDisplayLink() {
-        guard displayLink == nil else { return }
+        if let displayLink {
+            displayLink.isPaused = false
+            return
+        }
         let proxy = DanmakuDisplayLinkProxy()
         proxy.target = self
         let link = CADisplayLink(target: proxy, selector: #selector(DanmakuDisplayLinkProxy.tick(_:)))
@@ -3692,6 +3730,14 @@ private final class DanmakuDrawingView: UIView {
         let targetParentTime = layer.convertTime(max(link.targetTimestamp, hostNow), from: nil)
         let observedTime = currentMediaSeconds
         let observedRate = max(0, Double(sourceClock.rate))
+        if !didReportFirstDisplayLinkTick {
+            didReportFirstDisplayLinkTick = true
+            onDiagnostic?(
+                "DANMAKU_RENDER_TICK sessionID=\(sourceSessionID) episodeID=\(sourceEpisodeID) " +
+                "engineID=\(sourceEngineID) mediaTime=\(String(format: "%.3f", observedTime)) " +
+                "rate=\(String(format: "%.3f", observedRate)) displayLinkPaused=\(link.isPaused)"
+            )
+        }
         let predictedTime = anchorMediaTime.map {
             $0 + (parentNow - anchorHostTime) * anchorRate
         }
@@ -3802,7 +3848,7 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private func repositionCursor(at mediaTime: Double) {
-        let oldest = max(0, mediaTime - crossingSeconds * 2.3)
+        let oldest = DanmakuSchedulePolicy.oldestRetainedEntry(mediaTime: mediaTime)
         var low = 0
         var high = scheduledFlights.count
         while low < high {
@@ -3826,8 +3872,11 @@ private final class DanmakuDrawingView: UIView {
 
         while nextFlightIndex < scheduledFlights.count {
             let flight = scheduledFlights[nextFlightIndex]
-            let schedulingLead = max(0.5, 0.4 * max(1.0, anchorRate))
-            guard flight.enteredAt <= mediaTime + schedulingLead else { break }
+            guard DanmakuSchedulePolicy.shouldSchedule(
+                enteredAt: flight.enteredAt,
+                mediaTime: mediaTime,
+                rate: anchorRate
+            ) else { break }
             nextFlightIndex += 1
             guard flight.enteredAt + flight.duration > mediaTime,
                   activeLayers[flight.id] == nil else { continue }

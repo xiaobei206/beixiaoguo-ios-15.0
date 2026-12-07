@@ -953,7 +953,12 @@ assert "animation.beginTime = max(1e-6, flight.enteredAt)" in danmaku, "Zero-tim
 assert "animation.preferredFrameRateRange" in danmaku
 assert "driftThreshold = max(0.30, 0.25 * max(1.0, observedRate))" in danmaku
 assert "layer.convertTime(CACurrentMediaTime(), from: nil)" in danmaku
-assert "schedulingLead = max(0.5, 0.4 * max(1.0, anchorRate))" in danmaku
+assert "DanmakuSchedulePolicy.shouldSchedule(" in danmaku
+assert "DanmakuSchedulePolicy.oldestRetainedEntry(" in danmaku
+assert "engineChanged = sourceEngineID != engineID" in danmaku
+assert "engineID != nextEngineID" in danmaku
+assert "DANMAKU_RENDER_TICK" in danmaku and "link.isPaused" in danmaku
+assert "displayLinkPaused=\\(displayLink?.isPaused ?? false)" in danmaku
 assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
 assert "CATextLayer" not in danmaku
 assert "link.targetTimestamp" in danmaku
@@ -1139,5 +1144,7 @@ assert "func testDanmakuGatePreservesCommitDuringLoadingButDoesNotOpenUntilLoadi
 wait_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
 assert "func testMatchingTransitionWaitIsValidOnlyBeforeFirstFrameCommit" in wait_tests
 assert "func testLateTimeoutFromOldTokenSessionEpisodeOrGenerationIsRejected" in wait_tests
+assert "func testFiveXStartupAdmitsOpeningCommentsInsteadOfSkippingThem" in wait_tests
+assert "func testRetentionCursorDoesNotSkipAnyCommentThatCouldStillBeAlive" in wait_tests
 print("Custom-engine resume, split watchdog, committed first-frame and danmaku transition/clock regression checks passed.")
 PY
