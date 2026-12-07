@@ -664,10 +664,8 @@ final class PlaybackPrewarmIdentityTests: XCTestCase {
             delaySeconds: 1, retainedPreviousDepth: 2, resourceDepth: 5,
             ramLimitMiB: 192, prefetchLimitMiB: 32
         )
-        var changed = same
         XCTAssertEqual(first, same)
-        XCTAssertNotEqual(first, changed)
-        changed = PlaybackPrewarmIdentity(
+        let changed = PlaybackPrewarmIdentity(
             playbackGeneration: 5, episodeID: "ep-4", episodeIndex: 3,
             resourcePrewarmEnabled: true, bodyPrefetchEnabled: true,
             delaySeconds: 1, retainedPreviousDepth: 2, resourceDepth: 5,

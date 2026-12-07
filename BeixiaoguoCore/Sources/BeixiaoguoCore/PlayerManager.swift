@@ -284,30 +284,18 @@ public final class PlayerManager: ObservableObject {
 
     public func reportDanmakuClockBinding(
         clock: PlaybackMediaClock,
-        sessionID: Int,
-        episodeID: String,
-        engineID: String,
-        playbackGeneration: Int,
-        presentationGeneration expectedPresentationGeneration: Int,
-        danmakuGeneration: Int,
+        identity: DanmakuRenderIdentity,
         rendererID: String,
         bindReason: String
     ) {
         let activeClock = activePlaybackEngine.mediaClock
         let danmakuClockID = String(describing: ObjectIdentifier(clock))
         let playbackClockID = String(describing: ObjectIdentifier(activeClock))
-        let identity = DanmakuRenderIdentity(
-            sessionID: sessionID, episodeID: episodeID, engineID: engineID,
-            playbackGeneration: playbackGeneration,
-            presentationGeneration: expectedPresentationGeneration,
-            danmakuGeneration: danmakuGeneration,
-            danmakuRevision: self.danmakuRevision
-        )
         guard identity.matches(
                   sessionID: generation, episodeID: currentEpisode?.id,
                   engineID: activePlaybackEngineID, playbackGeneration: generation,
-                  presentationGeneration: self.presentationGeneration,
-                  danmakuGeneration: self.danmakuGeneration, danmakuRevision: self.danmakuRevision
+                  presentationGeneration: presentationGeneration,
+                  danmakuGeneration: danmakuGeneration, danmakuRevision: danmakuRevision
               ),
               presentationIdentityMatchesCurrentPlayback,
               danmakuClockID == playbackClockID,
@@ -318,10 +306,10 @@ public final class PlayerManager: ObservableObject {
               videoPresentationBoundsValid,
               videoPresentationLayoutCommitted else {
             recordPlaybackTelemetry(
-                "DANMAKU_CLOCK_BIND_IGNORED_STALE sessionID=\(sessionID) episodeID=\(episodeID) " +
-                "engineID=\(engineID) playbackGeneration=\(playbackGeneration) " +
-                "presentationGeneration=\(expectedPresentationGeneration) danmakuGeneration=\(danmakuGeneration) " +
-                "danmakuClockID=\(danmakuClockID) playbackClockID=\(playbackClockID)"
+                "DANMAKU_CLOCK_BIND_IGNORED_STALE sessionID=\(identity.sessionID) episodeID=\(identity.episodeID) " +
+                "engineID=\(identity.engineID) playbackGeneration=\(identity.playbackGeneration) " +
+                "presentationGeneration=\(identity.presentationGeneration) danmakuGeneration=\(identity.danmakuGeneration) " +
+                "danmakuRevision=\(identity.danmakuRevision) danmakuClockID=\(danmakuClockID) playbackClockID=\(playbackClockID)"
             )
             return
         }
@@ -331,39 +319,34 @@ public final class PlayerManager: ObservableObject {
         lastDanmakuClockTime = clock.currentTime.seconds
         lastDanmakuClockRate = Double(clock.rate)
         recordPlaybackTelemetry(
-            "DANMAKU_CLOCK_BIND sessionID=\(sessionID) episodeID=\(episodeID) " +
-            "playbackGeneration=\(playbackGeneration) presentationGeneration=\(expectedPresentationGeneration) " +
-            "danmakuGeneration=\(danmakuGeneration) danmakuRevision=\(self.danmakuRevision) " +
-            "rendererID=\(rendererID) engineID=\(engineID) danmakuClockID=\(danmakuClockID) " +
+            "DANMAKU_CLOCK_BIND sessionID=\(identity.sessionID) episodeID=\(identity.episodeID) " +
+            "playbackGeneration=\(identity.playbackGeneration) presentationGeneration=\(identity.presentationGeneration) " +
+            "danmakuGeneration=\(identity.danmakuGeneration) danmakuRevision=\(identity.danmakuRevision) " +
+            "rendererID=\(rendererID) engineID=\(identity.engineID) danmakuClockID=\(danmakuClockID) " +
             "playbackClockID=\(playbackClockID) danmakuClockMatchesPlayback=true bindReason=\(bindReason)"
         )
     }
 
     public func reportDanmakuClockUnbinding(
         clock: PlaybackMediaClock,
-        sessionID: Int,
-        episodeID: String,
-        engineID: String,
-        playbackGeneration: Int,
-        presentationGeneration expectedPresentationGeneration: Int,
-        danmakuGeneration: Int,
+        identity: DanmakuRenderIdentity,
         rendererID: String,
         unbindReason: String
     ) {
         let activeClock = activePlaybackEngine.mediaClock
         let danmakuClockID = String(describing: ObjectIdentifier(clock))
         let playbackClockID = String(describing: ObjectIdentifier(activeClock))
-        guard sessionID == generation,
-              playbackGeneration == generation,
-              episodeID == currentEpisode?.id,
-              engineID == activePlaybackEngineID,
-              expectedPresentationGeneration == presentationGeneration,
-              danmakuGeneration == self.danmakuGeneration,
+        guard identity.matches(
+                  sessionID: generation, episodeID: currentEpisode?.id,
+                  engineID: activePlaybackEngineID, playbackGeneration: generation,
+                  presentationGeneration: presentationGeneration,
+                  danmakuGeneration: danmakuGeneration, danmakuRevision: danmakuRevision
+              ),
               lastDanmakuRendererID == rendererID else {
             recordPlaybackTelemetry(
-                "DANMAKU_CLOCK_UNBIND_IGNORED_STALE sessionID=\(sessionID) episodeID=\(episodeID) " +
-                "engineID=\(engineID) presentationGeneration=\(expectedPresentationGeneration) " +
-                "danmakuGeneration=\(danmakuGeneration) rendererID=\(rendererID)"
+                "DANMAKU_CLOCK_UNBIND_IGNORED_STALE sessionID=\(identity.sessionID) episodeID=\(identity.episodeID) " +
+                "engineID=\(identity.engineID) presentationGeneration=\(identity.presentationGeneration) " +
+                "danmakuGeneration=\(identity.danmakuGeneration) danmakuRevision=\(identity.danmakuRevision) rendererID=\(rendererID)"
             )
             return
         }
@@ -371,15 +354,19 @@ public final class PlayerManager: ObservableObject {
         lastDanmakuClockTime = nil
         lastDanmakuClockRate = nil
         recordPlaybackTelemetry(
-            "DANMAKU_CLOCK_UNBIND sessionID=\(sessionID) episodeID=\(episodeID) " +
-            "playbackGeneration=\(playbackGeneration) presentationGeneration=\(expectedPresentationGeneration) " +
-            "danmakuGeneration=\(danmakuGeneration) rendererID=\(rendererID) engineID=\(engineID) " +
-            "danmakuClockID=\(danmakuClockID) playbackClockID=\(playbackClockID) " +
-            "danmakuClockMatchesPlayback=\(danmakuClockID == playbackClockID) unbindReason=\(unbindReason)"
+            "DANMAKU_CLOCK_UNBIND sessionID=\(identity.sessionID) episodeID=\(identity.episodeID) " +
+            "playbackGeneration=\(identity.playbackGeneration) presentationGeneration=\(identity.presentationGeneration) " +
+            "danmakuGeneration=\(identity.danmakuGeneration) danmakuRevision=\(identity.danmakuRevision) " +
+            "rendererID=\(rendererID) engineID=\(identity.engineID) danmakuClockID=\(danmakuClockID) " +
+            "playbackClockID=\(playbackClockID) danmakuClockMatchesPlayback=\(danmakuClockID == playbackClockID) unbindReason=\(unbindReason)"
         )
     }
 
-    public func isCurrentDanmakuRenderer(identity: DanmakuRenderIdentity, danmakuClockID: String) -> Bool {
+    public func isCurrentDanmakuRenderer(
+        identity: DanmakuRenderIdentity,
+        danmakuClockID: String,
+        rendererID: String
+    ) -> Bool {
         let playbackClockID = String(describing: ObjectIdentifier(activePlaybackEngine.mediaClock))
         return identity.matches(
             sessionID: generation,
@@ -393,6 +380,7 @@ public final class PlayerManager: ObservableObject {
         presentationIdentityMatchesCurrentPlayback &&
         danmakuClockID == playbackClockID &&
         lastDanmakuRendererBindingState == "bound" &&
+        lastDanmakuRendererID == rendererID &&
         showDanmaku &&
         danmakuOverlayGateIsOpen &&
         !isVisualPresentationSuppressed &&
@@ -3045,7 +3033,9 @@ public final class PlayerManager: ObservableObject {
         prewarmTaskID = runID
         recordPlaybackTelemetry(
             "RAM_PREFETCH started playbackGeneration=\(generation) episodeID=\(currentEpisode.id) " +
-            "episodeIndex=\(currentIndex) configIdentity=\(identity.hashValue)"
+            "episodeIndex=\(currentIndex) resourcePrewarmEnabled=\(resourcePrewarmEnabled) " +
+            "bodyPrefetchEnabled=\(bodyPrefetchEnabled) depth=\(labConfig.resourceDepth) " +
+            "ramLimitMiB=\(labConfig.ramLimitMiB) prefetchLimitMiB=\(labConfig.prefetchLimitMiB)"
         )
 
         prewarmTask = Task { @MainActor in
