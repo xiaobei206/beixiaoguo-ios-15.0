@@ -3458,16 +3458,10 @@ private final class DanmakuDrawingView: UIView {
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.fillMode = .both
         animation.isRemovedOnCompletion = false
-        // Match the actual display capability: iPhone 11 is 60 Hz, while
-        // ProMotion devices can use 120 Hz. Never demand a minimum above the
-        // physical screen maximum, which can make Core Animation scheduling brittle.
-        let hardwareMaximumFPS = window?.screen.maximumFramesPerSecond
-            ?? UIScreen.main.maximumFramesPerSecond
-        let maximumFPS = Float(min(120, max(30, hardwareMaximumFPS)))
         animation.preferredFrameRateRange = CAFrameRateRange(
-            minimum: 30,
-            maximum: maximumFPS,
-            preferred: maximumFPS
+            minimum: 80,
+            maximum: 120,
+            preferred: 120
         )
         textLayer.add(animation, forKey: "danmaku.position.x")
         activeLayers[flight.id] = (textLayer, flight)
