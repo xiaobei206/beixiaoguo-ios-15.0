@@ -1200,6 +1200,19 @@ assert "emitPresentationStateChange(" in view
 assert "emitReadyForDisplay(true)" in view
 assert "observedPresentationGeneration" in view, "AVPlayer KVO readiness must capture presentation identity."
 
+ready_start = area.index("onReadyForDisplay: { ready in")
+ready_end = area.index("onVideoRectChange: { rect in", ready_start)
+ready_callback = area[ready_start:ready_end]
+identity_guard = ready_callback.index("guard player.isCurrentPlaybackPresentation(")
+assert identity_guard < ready_callback.index("isVideoFrameReady = true"), "Ready state mutation must remain behind the current presentation identity guard."
+assert identity_guard < ready_callback.index("clearCommittedIncomingFrameIfReady()"), "Transition completion must remain behind the current presentation identity guard."
+
+rect_start = area.index("onVideoRectChange: { rect in")
+rect_end = area.index("\n                }", rect_start)
+rect_callback = area[rect_start:rect_end]
+rect_identity_guard = rect_callback.index("guard player.isCurrentPlaybackPresentation(")
+assert rect_identity_guard < rect_callback.index("playerVideoRect = rect"), "The AVPlayer rect @State write must remain behind the presentation identity guard."
+
 surface_start = screen.index("private struct PlayerLayerSurface")
 surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
 surface = screen[surface_start:surface_end]
