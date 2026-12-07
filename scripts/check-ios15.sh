@@ -1065,7 +1065,7 @@ assert "CADisplayLink is an auxiliary re-evaluation event" in view
 assert "physical display scan-out" in view
 assert "sampleBufferLayer.isReadyForDisplay" not in view
 assert "playerLayer.observe(\\.isReadyForDisplay" in view
-assert "self.usesAVPlayer, self.attachedSampleBufferLayer == nil" in view
+assert "self.usesAVPlayer" in view and "self.attachedSampleBufferLayer == nil" in view and "self.matchesPresentationIdentity(" in view and "observedPresentationGeneration" in view
 
 surface_start = screen.index("private struct PlayerLayerSurface")
 surface_end = screen.index("private struct DanmakuRenderItem", surface_start)
