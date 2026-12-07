@@ -428,10 +428,15 @@ struct PlayerScreen: View {
     private func reportDanmakuNotMountedIfNeeded(
         effectiveVideoRect: CGRect,
         usesAVPlayer: Bool,
-        presentationSize: CGSize?
+        presentationSize: CGSize?,
+        sessionID: Int,
+        episodeID: String,
+        engineID: String,
+        presentationGeneration: Int,
+        danmakuGeneration: Int
     ) {
         guard danmakuOverlayGateIsOpen,
-              effectiveVideoRect.width <= 1 || effectiveVideoRect.height <= 1 else { return }
+              !(effectiveVideoRect.width > 1 && effectiveVideoRect.height > 1) else { return }
 
         let reason: String
         if usesAVPlayer {
@@ -442,11 +447,6 @@ struct PlayerScreen: View {
             reason = "custom-presentation-size-invalid"
         }
 
-        let sessionID = player.playbackSessionGeneration
-        let episodeID = player.currentEpisode?.id ?? ""
-        let engineID = player.activePlaybackEngineID
-        let presentationGeneration = player.presentationGeneration
-        let danmakuGeneration = player.danmakuGeneration
         let rectDescription = "\(Int(effectiveVideoRect.width.rounded()))x\(Int(effectiveVideoRect.height.rounded()))"
         DispatchQueue.main.async {
             guard self.player.isCurrentPlaybackPresentation(
@@ -500,6 +500,7 @@ struct PlayerScreen: View {
         let presentationGeneration = player.presentationGeneration
         let presentationEpisodeID = player.currentEpisode?.id ?? ""
         let presentationEngineID = player.activePlaybackEngineID
+        let presentationDanmakuGeneration = player.danmakuGeneration
 
         let liveVideoOffsetY: CGFloat = isEpisodeTransitioning
             ? CGFloat(transitionDirection) * size.height + swipeOffset
@@ -643,21 +644,36 @@ struct PlayerScreen: View {
                 reportDanmakuNotMountedIfNeeded(
                     effectiveVideoRect: effectiveVideoRect,
                     usesAVPlayer: usesAVPlayerPresentation,
-                    presentationSize: player.sampleBufferPresentationSize
+                    presentationSize: player.sampleBufferPresentationSize,
+                    sessionID: presentationSessionID,
+                    episodeID: presentationEpisodeID,
+                    engineID: presentationEngineID,
+                    presentationGeneration: presentationGeneration,
+                    danmakuGeneration: presentationDanmakuGeneration
                 )
             }
             .onChange(of: effectiveVideoRect) { _ in
                 reportDanmakuNotMountedIfNeeded(
                     effectiveVideoRect: effectiveVideoRect,
                     usesAVPlayer: usesAVPlayerPresentation,
-                    presentationSize: player.sampleBufferPresentationSize
+                    presentationSize: player.sampleBufferPresentationSize,
+                    sessionID: presentationSessionID,
+                    episodeID: presentationEpisodeID,
+                    engineID: presentationEngineID,
+                    presentationGeneration: presentationGeneration,
+                    danmakuGeneration: presentationDanmakuGeneration
                 )
             }
             .onChange(of: danmakuOverlayGateIsOpen) { _ in
                 reportDanmakuNotMountedIfNeeded(
                     effectiveVideoRect: effectiveVideoRect,
                     usesAVPlayer: usesAVPlayerPresentation,
-                    presentationSize: player.sampleBufferPresentationSize
+                    presentationSize: player.sampleBufferPresentationSize,
+                    sessionID: presentationSessionID,
+                    episodeID: presentationEpisodeID,
+                    engineID: presentationEngineID,
+                    presentationGeneration: presentationGeneration,
+                    danmakuGeneration: presentationDanmakuGeneration
                 )
             }
 
