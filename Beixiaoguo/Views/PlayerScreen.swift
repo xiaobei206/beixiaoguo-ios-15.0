@@ -180,9 +180,14 @@ struct PlayerScreen: View {
         .onAppear {
             controlsVisible = true
             lastNonNilEpisodeID = player.currentEpisode?.id
+            player.reportDanmakuOverlayGateDiagnostic(
+                "reason=player-screen-appeared,videoRect=\(Int(playerVideoRect.width))x\(Int(playerVideoRect.height))," +
+                "episode=\(player.currentEpisode?.number ?? 0),enabled=\(player.showDanmaku)"
+            )
             scheduleAutoHide()
         }
         .onDisappear {
+            player.reportDanmakuOverlayGateDiagnostic("reason=player-screen-disappeared")
             autoHideTask?.cancel()
             holdSpeedTask?.cancel()
             player.endVideoFrameCapture()
@@ -372,7 +377,33 @@ struct PlayerScreen: View {
                     }
                 },
                 onVideoRectChange: { rect in
-                    guard rect.width > 1, rect.height > 1 else { return }
+                    let rectIsValid = rect.width > 1 && rect.height > 1
+                    let gateReason: String
+                    if !player.showDanmaku {
+                        gateReason = "disabled"
+                    } else if isEpisodeTransitioning {
+                        gateReason = "episode-transition"
+                    } else if waitingForCommittedFrame {
+                        gateReason = "waiting-for-committed-frame"
+                    } else if !rectIsValid {
+                        gateReason = "video-rect-invalid"
+                    } else if isLandscape {
+                        gateReason = "eligible-landscape"
+                    } else if rect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
+                        gateReason = "eligible-portrait"
+                    } else {
+                        gateReason = "portrait-video-rect-before-danmaku-band"
+                    }
+                    player.reportDanmakuOverlayGateDiagnostic(
+                        "reason=\(gateReason),orientation=\(isLandscape ? "landscape" : "portrait")," +
+                        "rect=\(Int(rect.width.rounded()))x\(Int(rect.height.rounded()))@\(Int(rect.minX.rounded())),\(Int(rect.minY.rounded()))," +
+                        "portraitThreshold=\(Int((portraitDanmakuTop + portraitDanmakuBandHeight).rounded()))," +
+                        "episode=\(player.currentEpisode?.number ?? 0),loading=\(player.isLoading)"
+                    )
+                    guard rectIsValid else {
+                        if playerVideoRect != .zero { playerVideoRect = .zero }
+                        return
+                    }
                     if abs(playerVideoRect.minX - rect.minX) > 1 ||
                        abs(playerVideoRect.minY - rect.minY) > 1 ||
                        abs(playerVideoRect.width - rect.width) > 1 ||
@@ -2785,8 +2816,10 @@ private final class PlayerLayerView: UIView {
         } else {
             rect = playerLayer.videoRect
         }
-        guard rect.width > 1, rect.height > 1 else { return }
+        let rectIsValid = rect.width > 1 && rect.height > 1
+        let previousRectWasValid = lastReportedVideoRect.width > 1 && lastReportedVideoRect.height > 1
         guard lastReportedVideoRect.isNull ||
+              (rectIsValid != previousRectWasValid) ||
               abs(lastReportedVideoRect.minX - rect.minX) > 1 ||
               abs(lastReportedVideoRect.minY - rect.minY) > 1 ||
               abs(lastReportedVideoRect.width - rect.width) > 1 ||
