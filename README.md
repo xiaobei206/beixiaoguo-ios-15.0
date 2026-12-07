@@ -3,7 +3,7 @@
 - 重新生成独立的 v1.0.54 / Build 54 安装包，用于与此前 v1.0.53 安装版本明确区分。
 - 包含当前已发布源码中的 P0 播放状态机修复（Pause/Resume 与 Watchdog）及弹幕 Overlay Gate、渲染时钟和竖屏满高布局挂载修复。
 - **本次没有新增 Swift 源码差异**：应用源码行为与 v1.0.53 相同；本次改动仅递增 Marketing Version / Build Number，并按当前 main 的发布工作流重新构建。不要将本次重打包描述为新增播放器代码修复。
-- GitHub Actions 构建、自动化测试、IPA / Archive 及 Release 资产校验结果以本次工作流最终结果为准；iPhone 11 / iOS 15.7 与 iPhone 13 Pro Max / iOS 16.1 真机验收仍待实际安装验证。
+- GitHub Actions 构建、publish-release 发布、自动化测试、IPA / Archive 及 Release 资产校验结果以本次工作流最终结果为准；iPhone 11 / iOS 15.7 与 iPhone 13 Pro Max / iOS 16.1 真机验收仍待实际安装验证。
 
 ## v1.0.53 · 修复竖屏满高视频不挂载弹幕（Build 53 · iOS 15.0+）
 
