@@ -1664,9 +1664,30 @@ public final class PlayerManager: ObservableObject {
             duration = 0
             lastProgressWriteSecond = -Double.infinity
 
-            // Try the RAM-backed MP4 engine before attaching any AVPlayerItem.
-            // HLS, AVPlayer-only policy, unsupported codecs and parser failures
-            // route through the common AVPlayer fallback helper below.
+            // iOS 15 retains the v1.0.49 readiness order: attach and prepare the
+            // AVPlayerItem first, then hand the same RAM-backed source to the custom
+            // engine. On iOS 16+ keep custom-engine-first startup to avoid redundant
+            // AVFoundation preflight. The candidate remains attached but paused while
+            // SampleBuffer owns the visible surface, and is ready for safe fallback.
+#if os(iOS)
+            if #available(iOS 16.0, *) {
+                // Custom-engine-first startup remains enabled on iOS 16 and newer.
+            } else if !stream.hls, newLoader != nil, labConfig.enginePolicy == .automatic {
+                let preflighted = try await activateAVPlayerFallbackItem(
+                    item,
+                    generation: requestGeneration,
+                    resumeAt: resumeAt,
+                    shouldResume: false,
+                    resumePath: "ios15_custom_core_preflight"
+                )
+                guard requestGeneration == generation else { return }
+                guard preflighted else { return }
+                recordPlaybackTelemetry(
+                    "IOS15_AVPLAYER_READY_PREFLIGHT episodeID=\\(episode.id) before=BeixiaoguoPlaybackCore"
+                )
+            }
+#endif
+
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
                 using: newLoader,
                 resumeAt: resumeAt,
