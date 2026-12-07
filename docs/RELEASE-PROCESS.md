@@ -4,6 +4,15 @@
 
 A green CI build is not a published release. This repository treats source, build, tag, Release, assets, and device acceptance as separate states. The release job itself must fail if the remote Release is incomplete or points to another commit.
 
+## Verified release record: v1.0.56
+
+- Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.56; tag `v1.0.56` targets tested commit `1107e1130ebf14ee98e16765cb3a508c333a4649`; `draft=false`, `prerelease=false`.
+- Workflow: [Run #47943530266](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47943530266); `test-and-build=success`, `publish-release=success`.
+- SDK: `openhongguo @ 1.0.8`; SwiftPM downloaded the release XCFramework and accepted the manifest checksum.
+- IPA metadata verified from the published CI artifact: Bundle ID `com.xiaobei206.beixiaoguo`, display name `贝小果`, version `1.0.56`, build `56`, minimum iOS `15.0`, architecture `arm64`.
+- Seven required Release assets are present and non-empty. IPA SHA-256 `968ddb971035fe102989e2440d462dce7f577a30dcab7fc941ab42e461169833`; SHA256SUMS manifest SHA-256 `14fe02dfac544c7403b66a6baf60786a0c9c23ec20f1a743298bb1ce5efd909a`. Every listed checksum was independently recomputed from the uploaded workflow artifact and matched.
+- Physical-device and SideStore re-sign/install acceptance remains pending; the IPA is intentionally unsigned by CI.
+
 ## Version source
 
 - `.release-version` is the canonical marketing version.

@@ -3,7 +3,11 @@
 - 发布目的：为 iOS 15.0+ 客户端升级自有 openhongguo Swift Package，从精确版本 1.0.7 更新到 1.0.8。SDK v1.0.8 包含 HEVC VPS/DPB 感知的 level 归一化修复。
 - 版本基线：Marketing Version 1.0.56 / Build 56；更新 `.release-version`、`project.yml`、`BeixiaoguoCore/Package.swift`、iOS 15 兼容检查及 SDK 版本步骤名称。最低部署目标仍为 iOS 15.0，Bundle ID 不变。
 - 不改动 App 的 Sample Buffer 播放状态机、VideoToolbox/AAC、共享时钟、暂停/恢复、Seek 或倍速逻辑；v1.0.55 的弹幕 Renderer 几何修复与生命周期诊断继续保留。
-- 当前记录为发布准备状态。正式提交 SHA、GitHub Actions 最终结论、tag target、Release URL、七项资产和 IPA SHA-256，必须在真实发布工作流完成后回填；不得用 Actions artifact 代替正式 Release。
+- 已正式发布并从 GitHub 复核：提交 `1107e1130ebf14ee98e16765cb3a508c333a4649`；tag `v1.0.56` 的 target SHA 与该提交一致；https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.56（非 draft、非 prerelease）。
+- GitHub Actions [Run #47943530266](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47943530266) 的 `test-and-build` 与 `publish-release` 结论均为 `success`；publish 日志明确验证 tag 和 7 个必需资产。
+- IPA 实测元数据：Bundle ID `com.xiaobei206.beixiaoguo`，名称 `贝小果`，Marketing Version `1.0.56`，Build Number `56`，MinimumOSVersion `15.0`，arm64；IPA SHA-256 `968ddb971035fe102989e2440d462dce7f577a30dcab7fc941ab42e461169833`。SHA256SUMS 六项逐一重新计算匹配，manifest SHA-256 `14fe02dfac544c7403b66a6baf60786a0c9c23ec20f1a743298bb1ce5efd909a`。
+- Release assets：IPA（7,151,922 bytes）、Device Archive（11,816,895）、Simulator app（13,340,599）、INSTALL（5,444）、IPA-STATUS（259）、RELEASE-NOTES（1,130）、SHA256SUMS（554）；所有资产均非空。
+- IPA 未签名，需由 SideStore 使用用户自己的 Apple Account 重新签名。iPhone 11 / iOS 15.7 与 iPhone 13 Pro Max / iOS 16.1 的安装、HEVC 播放、弹幕显示/时钟绑定、暂停/倍速/Seek 和连续切集同步仍未实机验收。
 - 真机验收仍待用户设备执行：iPhone 11 / iOS 15.7 和 iPhone 13 Pro Max / iOS 16.1 的安装、HEVC 播放、弹幕显示/时钟绑定、暂停/倍速/Seek 与连续切集同步。
 
 ---

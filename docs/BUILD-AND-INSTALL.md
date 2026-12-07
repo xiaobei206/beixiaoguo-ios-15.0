@@ -6,6 +6,15 @@
 
 本版本不修改 `BeixiaoguoPlaybackCore` 的解码器、VideoToolbox/AAC 管线、共享播放时钟、seek、pause/resume 或倍速状态机。CI 必须重新执行 Swift 静态兼容性门禁、SwiftPM 单测、真实匿名 SDK smoke test、Simulator Release、Device Archive、IPA 元数据与 SHA-256 校验。iPhone 11 / iOS 15.7 的真实弹幕显示、HEVC 分集、连续切集、暂停/倍速/拖动同步仍需安装本版实测，不以 CI 代替。
 
+## v1.0.56 正式 Release 核验
+
+- 正式 GitHub Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.56（tag `v1.0.56`，`draft=false`、`prerelease=false`）；发布工作流：[Run #47943530266](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47943530266)，`test-and-build` 与 `publish-release` 均为 `success`。
+- Tag `v1.0.56` 精确指向已测试提交 `1107e1130ebf14ee98e16765cb3a508c333a4649`；SDK SwiftPM 依赖在构建日志中确认为 `openhongguo @ 1.0.8`，并已从该版本 Release 获取 XCFramework。
+- 从已上传 Actions artifact 解包核对 IPA 的 `Info.plist`：Bundle ID `com.xiaobei206.beixiaoguo`、显示名 `贝小果`、Marketing Version `1.0.56`、Build Number `56`、MinimumOSVersion `15.0`、arm64 可执行文件均符合预期。
+- 七项正式资产均存在且非空：`Beixiaoguo-iOS-15.0-v1.0.56.ipa`（7,151,922 bytes）、`Beixiaoguo-iOS-15.0-v1.0.56.xcarchive.zip`（11,816,895）、`Beixiaoguo-iOS-Simulator-v1.0.56.app.zip`（13,340,599）、`INSTALL.md`（5,444）、`IPA-STATUS.txt`（259）、`RELEASE-NOTES.md`（1,130）、`SHA256SUMS.txt`（554）。
+- IPA SHA-256：`968ddb971035fe102989e2440d462dce7f577a30dcab7fc941ab42e461169833`。从已下载的 CI artifact 重新计算后，SHA256SUMS 中六个条目全部匹配；manifest 自身 SHA-256 为 `14fe02dfac544c7403b66a6baf60786a0c9c23ec20f1a743298bb1ce5efd909a`，与 GitHub Release 资产摘要一致。
+- IPA 是 CI 生成的未签名 SideStore 包；真实 iPhone 安装、SideStore 重签、HEVC 分集播放、弹幕可见/同步、暂停/倍速/Seek/连续切集的真机验收**仍未验证**。
+
 ## 固定目标
 
 - 最低部署版本：**iOS 15.0**
