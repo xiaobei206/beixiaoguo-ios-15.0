@@ -1,3 +1,10 @@
+## v1.0.53 · 修复竖屏满高视频不挂载弹幕（Build 53 · iOS 15.0+）
+
+- 修复 Overlay Gate 已打开、但竖屏视频画面顶部没有完整 96pt 空间时，旧布局条件直接跳过 DanmakuOverlay 创建的问题。上方有空间时仍显示在视频画面上方；空间不足时改放在视频画面内、顶部工具栏下方的安全区域，不再因竖屏满高画面而完全没有弹幕视图。
+- 视频几何诊断区分 `eligible-portrait-above-video` 与 `eligible-portrait-inside-video-top`；挂载事件记录实际 placement，便于确认时钟绑定和后续渲染事件。
+- 不修改 BeixiaoguoPlaybackCore、视频解码、音频、共享媒体时钟、Pause/Resume、倍速或 Seek。
+- 当前为 v1.0.53 验证候选；CI 与 iPhone 11 / iOS 15.7 真机显示验收均待完成。v1.0.52 的正式发布流程独立进行。
+
 ## v1.0.52 · iOS 弹幕门控与渲染时钟修复版（Build 52 · iOS 15.0+）
 
 - 切集等待任务新增单调递增 token，并同时校验播放器 session、episode 与弹幕 generation；新切集、页面消失、首帧与布局完整提交时取消旧任务。等待任务超时只记录“仍保持关闭”，不再重新评估或覆盖当前 Gate 状态。

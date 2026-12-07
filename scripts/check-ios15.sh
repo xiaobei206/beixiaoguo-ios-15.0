@@ -474,12 +474,20 @@ grep -Fq '.frame(width: size.width, height: size.height)' Beixiaoguo/Views/Playe
   echo "Portrait video layer must keep its full-size centered viewport."
   exit 1
 }
-grep -Fq 'playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must only render when a full band fits above the actual video image."
+grep -Fq 'let portraitDanmakuCanSitAboveVideo =' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku must choose between the top band above video and the safe top inside full-height video."
   exit 1
 }
-grep -Fq 'y: playerVideoRect.minY - portraitDanmakuBandHeight / 2' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Portrait danmaku must sit immediately above the actual video image."
+grep -Fq 'let portraitDanmakuOverlayCenterY = portraitDanmakuCanSitAboveVideo' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait danmaku placement must retain the above-video layout when space exists and use an in-video fallback otherwise."
+  exit 1
+}
+grep -Fq 'eligible-portrait-inside-video-top' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait geometry diagnostics must identify the in-video fallback instead of reporting the overlay as ineligible."
+  exit 1
+}
+grep -Fq 'placement=\\(placement)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Portrait overlay mount diagnostics must state which placement branch was used."
   exit 1
 }
 grep -Fq 'let danmakuStartRatio: CGFloat = 0.12' Beixiaoguo/Views/PlayerScreen.swift || {

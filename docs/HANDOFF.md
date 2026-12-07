@@ -1,3 +1,15 @@
+## 2026-12-07 · v1.0.53 候选：iPhone 11 竖屏满高视频弹幕未挂载
+
+基线：v1.0.52 发布提升提交 `039a152d68ad514e948c9da6ea15e4ee68b89a9a`。用户确认无弹幕日志来自 Build 52 的 ACTION 诊断，不按旧包处理。
+
+- 从 Build 52 的 PlayerScreen 源码确认：Gate open 之后还存在第二层布局条件；竖屏时只有 `playerVideoRect.minY >= portraitDanmakuTop + 96` 才创建 DanmakuOverlay。对占满竖屏高度的 9:16 视频，该条件不成立，Overlay 不会创建，因而不会触发 `makeUIView`、`DANMAKU_CLOCK_BIND`、`DANMAKU_RENDER_TICK` 或 `DANMAKU_RENDER_EMIT`。旧的 `danmakuRender=transition-wait-kept-closed` 可能只是上一阶段保留的最后状态，并不能单独证明 Gate 最终仍关闭。
+- 修复策略：保留 letterbox/短画面在视频上方显示的原布局；如果顶部放不下完整 96pt 弹幕带，就把弹幕带放进视频画面内部的安全顶部（避开双行顶栏）；不再因为 minY 条件跳过整个 UIViewRepresentable。
+- 新增挂载 placement 诊断，以及静态回归门禁，验证 inside-video-top 兜底路径存在。
+- 严格不改 BeixiaoguoPlaybackCore、音视频 Renderer、解码、共享时钟、暂停/恢复、倍速或 Seek。
+- 当前为 Build 53 候选，精确提交 CI、IPA/Artifact 与 iPhone 11 / iOS 15.7 真机显示验收待验证。Build 52 的 Run #342 / v1.0.52 正式发布任务使用其原始提交，不由本候选替代。
+
+---
+
 ## 2026-12-07 · v1.0.52 弹幕门控 / 渲染时钟修复（Build 52 · 正式发布提升）
 
 基线：main 691d1dfef253ac8ca4462e5c11290cba40b32836（v1.0.51）。PR #3 已合并，合并提交 `896c36ce9effa34cc52d4fe3f349bcbd404598b5`；PR CI Run #340（`47757089895`）对 PR head `fe957408ec09f7d0bbfcaa0413390837f7ce1a12` 的完整构建与测试全部通过。当前 main 发布提升会再次验证合并后的精确提交；只有 `test-and-build`、`publish-release` 与 GitHub Tag/Release 七项资产校验均成功后，才记录为正式发布完成。真机验收边界仍保持明确，不把 CI 当作设备验证。

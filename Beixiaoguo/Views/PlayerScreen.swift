@@ -405,6 +405,21 @@ struct PlayerScreen: View {
     ) -> some View {
         let portraitDanmakuTop = topInset + 88
         let portraitDanmakuBandHeight: CGFloat = 96
+        // Prefer the clear band above a letterboxed video. Full-height portrait
+        // video has no such band, so keep danmaku mounted inside the picture at
+        // its safe top instead of silently suppressing the renderer.
+        let portraitDanmakuCanSitAboveVideo =
+            playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight
+        let portraitDanmakuOverlayHeight = portraitDanmakuCanSitAboveVideo
+            ? portraitDanmakuBandHeight
+            : min(portraitDanmakuBandHeight, playerVideoRect.height)
+        let portraitDanmakuOverlayTop = min(
+            max(playerVideoRect.minY, portraitDanmakuTop),
+            playerVideoRect.maxY - portraitDanmakuOverlayHeight
+        )
+        let portraitDanmakuOverlayCenterY = portraitDanmakuCanSitAboveVideo
+            ? playerVideoRect.minY - portraitDanmakuBandHeight / 2
+            : portraitDanmakuOverlayTop + portraitDanmakuOverlayHeight / 2
         let presentationSessionID = player.playbackSessionGeneration
         let presentationEpisodeID = player.currentEpisode?.id ?? ""
         let presentationEngineID = player.activePlaybackEngineID
@@ -502,9 +517,9 @@ struct PlayerScreen: View {
                     } else if isLandscape {
                         gateReason = "eligible-landscape"
                     } else if rect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
-                        gateReason = "eligible-portrait"
+                        gateReason = "eligible-portrait-above-video"
                     } else {
-                        gateReason = "portrait-video-rect-before-danmaku-band"
+                        gateReason = "eligible-portrait-inside-video-top"
                     }
                     player.reportDanmakuOverlayGateDiagnostic(
                         "reason=\(gateReason),orientation=\(isLandscape ? "landscape" : "portrait")," +
@@ -574,7 +589,7 @@ struct PlayerScreen: View {
                         .allowsHitTesting(false)
                         .onAppear { player.reportDanmakuRenderDiagnostic("overlay-container-mounted,orientation=landscape") }
                         .onDisappear { player.reportDanmakuRenderDiagnostic("overlay-container-disappeared,orientation=landscape") }
-                } else if playerVideoRect.minY >= portraitDanmakuTop + portraitDanmakuBandHeight {
+                } else {
                     DanmakuOverlay(
                         player: player,
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
@@ -585,14 +600,19 @@ struct PlayerScreen: View {
                         revision: player.danmakuRevision,
                         showDanmaku: player.showDanmaku
                     )
-                        .frame(width: playerVideoRect.width, height: portraitDanmakuBandHeight)
+                        .frame(width: playerVideoRect.width, height: portraitDanmakuOverlayHeight)
                         .position(
                             x: playerVideoRect.midX,
-                            y: playerVideoRect.minY - portraitDanmakuBandHeight / 2
+                            y: portraitDanmakuOverlayCenterY
                         )
                         .offset(y: swipeOffset)
                         .allowsHitTesting(false)
-                        .onAppear { player.reportDanmakuRenderDiagnostic("overlay-container-mounted,orientation=portrait") }
+                        .onAppear {
+                            let placement = portraitDanmakuCanSitAboveVideo ? "above-video" : "inside-video-top"
+                            player.reportDanmakuRenderDiagnostic(
+                                "overlay-container-mounted,orientation=portrait,placement=\\(placement)"
+                            )
+                        }
                         .onDisappear { player.reportDanmakuRenderDiagnostic("overlay-container-disappeared,orientation=portrait") }
                 }
             }
