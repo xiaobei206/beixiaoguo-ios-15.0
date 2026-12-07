@@ -467,11 +467,16 @@
 
 
 
-## iOS 15.7 danmaku A/B regression and compatibility rollback — 2026-12-07
+## iOS 15.7 danmaku regression — v1.0.51 diagnostic build, 2026-12-07
 
-- User-provided device A/B: iPhone 11 / iOS 15.7 displays danmaku correctly on v1.0.49; danmaku is absent on v1.0.50. Treat this as a v1.0.50 regression, not a generic iPhone 11 limitation.
-- Tag comparison: `PlayerScreen.swift` is byte-identical in v1.0.49 and v1.0.50 (blob SHA `1cc22953f3f5baad4e9be55cc44eec0eda11095f`); `PlaybackMediaClock.swift` is also unchanged. The fixed 80–120 Hz Core Animation animation hint was already present in v1.0.49, so it is not the newly introduced cause and was removed from the proposed change.
-- Relevant v1.0.50 behavior change: v1.0.49 attached the AVPlayerItem, waited for `readyToPlay` and completed any resume seek before activating BeixiaoguoPlaybackCore. v1.0.50 detaches AVPlayer and starts the custom engine first. This startup-order difference is the leading regression candidate for the iOS 15.7 presentation/overlay path; it is not yet proven as the sole cause.
-- Compatibility patch: on iOS 15 only, attach and preflight the candidate AVPlayerItem while paused, then activate the same custom MP4 engine. On iOS 16+, retain custom-engine-first startup. The v1.0.50 awaited teardown and decoded-output lifetime backpressure remain intact.
-- Added playback diagnostics for danmaku enabled state, loaded comment count, generation and revision so the next device trace can distinguish an empty feed from a rendering/visibility failure.
-- CI and simulator checks must pass, followed by physical iPhone 11 / iOS 15.7 validation: episode 9 at 1× and 5×, next/previous episode switching, and a cold player restart. Do not publish a Release or claim device verification before that check.
+- User-provided A/B: iPhone 11 / iOS 15.7 shows danmaku correctly on v1.0.49, but not v1.0.50. User additionally forced v1.0.50 to AVPlayer-only and still saw no danmaku. Thus do not attribute the fault only to CustomMP4Engine or codec rendering.
+- Tag comparison: `PlayerScreen.swift`, `PlaybackMediaClock.swift`, `AppModel.swift` and `PlaybackLab.swift` are byte-identical across v1.0.49 and v1.0.50. The fixed 80–120 Hz Core Animation hint predates v1.0.50 and is not a newly introduced change.
+- v1.0.50's meaningful playback lifecycle change includes detaching the old AVPlayerItem before fetching/replacing the next one, alongside custom-core-first routing. However, forced AVPlayer-only also lacks danmaku, so this alone is not proven to be causal.
+- Do not keep the speculative iOS 15 AVPlayer preflight experiment: it was removed after the AVPlayer-only counterexample.
+- v1.0.51 / Build 51 is a diagnostic-only artifact. It preserves v1.0.50 playback routing and adds:
+  - Request identity and generation guards for danmaku fetches; per-page server count, de-duplicated appended count, completion/failure status.
+  - Overlay SwiftUI gate reason, orientation, videoRect size/origin, portrait threshold, transition/loading state, valid-to-invalid rect reporting.
+  - Drawing UIView window attachment, hidden state, bounds, loaded comment count, schedule count, active layer count, DisplayLink running/stopped and shared media-clock time/rate.
+  - Playback diagnostic snapshot includes danmaku enabled/count/request/load status, overlay gate/render report and clock state; render state is also added to playback telemetry and the normal diagnostic callback.
+- Do not publish a formal GitHub Release. PR #2 must pass static iOS 15 checks, Swift tests, online SDK smoke test, simulator build, device Archive and unsigned IPA packaging. Distribute PR CI artifacts only.
+- Physical verification still required on iPhone 11 / iOS 15.7: episode 9, danmaku enabled, 1x and 5x, then next/previous episode switching. Use the resulting report to tell data-fetch failure from SwiftUI gate suppression, detached/zero-sized renderer, empty scheduling, inactive DisplayLink or invalid/paused clock. No claim is made that v1.0.51 fixes the display yet.
