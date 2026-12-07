@@ -1683,7 +1683,7 @@ public final class PlayerManager: ObservableObject {
                 guard requestGeneration == generation else { return }
                 guard preflighted else { return }
                 recordPlaybackTelemetry(
-                    "IOS15_AVPLAYER_READY_PREFLIGHT episodeID=\\(episode.id) before=BeixiaoguoPlaybackCore"
+                    "IOS15_AVPLAYER_READY_PREFLIGHT episodeID=\(episode.id) before=BeixiaoguoPlaybackCore"
                 )
             }
 #endif
