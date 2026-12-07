@@ -3532,7 +3532,9 @@ private final class DanmakuDrawingView: UIView {
     }
 
     var onDiagnostic: ((String) -> Void)?
-    var onClockUnbind: ((PlaybackMediaClock, Int, String, Int, String, String) -> Void)?
+    var onCanRenderCurrentIdentity: (() -> Bool)?
+    var onRenderEvent: ((String, DanmakuRenderEventContext) -> Void)?
+    var onClockUnbind: ((PlaybackMediaClock, DanmakuRenderIdentity, String, String) -> Void)?
     private let rendererInstanceID = UUID().uuidString
     var rendererID: String { rendererInstanceID }
     private var sourceClock: PlaybackMediaClock?
@@ -3545,6 +3547,9 @@ private final class DanmakuDrawingView: UIView {
     private var anchorRate: Double = 0
 
     private var enabled = true
+    private var applicationIsActive = UIApplication.shared.applicationState == .active
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var sourceIdentity: DanmakuRenderIdentity?
     private var sourceSessionID = -1
     private var sourceEpisodeID = ""
     private var sourceEngineID = ""
@@ -3571,6 +3576,28 @@ private final class DanmakuDrawingView: UIView {
         clipsToBounds = true
         animationContainer.frame = bounds
         layer.addSublayer(animationContainer)
+        let center = NotificationCenter.default
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.suspendVisualRendering(reason: "will-resign-active")
+        })
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.suspendVisualRendering(reason: "did-enter-background")
+        })
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.resumeVisualRendering(reason: "did-become-active")
+        })
     }
 
     required init?(coder: NSCoder) {
@@ -3578,25 +3605,87 @@ private final class DanmakuDrawingView: UIView {
     }
 
     deinit {
+        for observer in lifecycleObservers { NotificationCenter.default.removeObserver(observer) }
         stop()
+    }
+
+    private var canRender: Bool {
+        DanmakuRendererLifecyclePolicy.canRender(
+            windowAttached: window != nil,
+            appActive: applicationIsActive,
+            enabled: enabled,
+            identityMatches: sourceClock != nil &&
+                sourceIdentity != nil &&
+                onCanRenderCurrentIdentity?() == true
+        )
+    }
+
+    func currentRenderIdentity() -> DanmakuRenderIdentity {
+        sourceIdentity ?? DanmakuRenderIdentity(
+            sessionID: -1, episodeID: "", engineID: "",
+            playbackGeneration: -1, presentationGeneration: -1,
+            danmakuGeneration: -1, danmakuRevision: -1
+        )
+    }
+
+    func currentDanmakuClockID() -> String {
+        sourceClock.map { String(describing: ObjectIdentifier($0)) } ?? "none"
+    }
+
+    private func renderEventContext() -> DanmakuRenderEventContext? {
+        guard let sourceClock, let sourceIdentity else { return nil }
+        return DanmakuRenderEventContext(
+            identity: sourceIdentity,
+            rendererID: rendererInstanceID,
+            danmakuClockID: String(describing: ObjectIdentifier(sourceClock)),
+            danmakuClockTime: sourceClock.currentTime.seconds,
+            danmakuClockRate: Double(sourceClock.rate),
+            rendererRunning: displayLink != nil && displayLink?.isPaused == false && canRender,
+            windowAttached: window != nil
+        )
+    }
+
+    private func emitRenderEvent(_ value: String) {
+        guard let event = renderEventContext() else { return }
+        onRenderEvent?(value, event)
+    }
+
+    private func suspendVisualRendering(reason: String) {
+        applicationIsActive = false
+        stopDisplayLink()
+        removeActiveLayers()
+        scheduledFlights.removeAll(keepingCapacity: true)
+        laneAvailable = [Double](repeating: 0, count: 4)
+        nextFlightIndex = 0
+        lastMediaTime = nil
+        anchorMediaTime = nil
+        anchorHostTime = 0
+        anchorRate = 0
+        reportDiagnostic("visual-rendering-stopped-\(reason)")
+    }
+
+    private func resumeVisualRendering(reason: String) {
+        applicationIsActive = true
+        guard window != nil, sourceClock != nil, enabled, canRender else {
+            reportDiagnostic("visual-rendering-resume-pending-\(reason)")
+            return
+        }
+        startDisplayLink()
+        rebuildSchedule(at: currentMediaSeconds)
+        reportDiagnostic("visual-rendering-resumed-\(reason)")
     }
 
     func update(
         clock: PlaybackMediaClock,
         comments: [DanmakuRenderItem],
-        sessionID: Int,
-        episodeID: String,
-        generation: Int,
-        revision: Int,
-        enabled: Bool,
-        engineID: String
+        identity: DanmakuRenderIdentity,
+        enabled: Bool
     ) {
-        let engineChanged = sourceEngineID != engineID
+        let engineChanged = sourceEngineID != identity.engineID
         if sourceClock !== clock {
-            if let previousClock = sourceClock {
+            if let previousClock = sourceClock, let previousIdentity = sourceIdentity {
                 onClockUnbind?(
-                    previousClock, sourceSessionID, sourceEpisodeID, sourceGeneration,
-                    rendererInstanceID, "clock-replaced"
+                    previousClock, previousIdentity, rendererInstanceID, "clock-replaced"
                 )
             }
             stopDisplayLink()
@@ -3607,35 +3696,29 @@ private final class DanmakuDrawingView: UIView {
                 to: currentMediaSeconds,
                 rate: max(0, Double(clock.rate))
             )
-            startDisplayLink()
         }
 
-        if engineChanged {
-            sourceEngineID = engineID
-            if sourceClock === clock {
-                synchronizeAnimationClock(
-                    to: currentMediaSeconds,
-                    rate: max(0, Double(clock.rate))
-                )
-            }
-            startDisplayLink()
-        }
-
+        let oldIdentity = sourceIdentity
+        let playbackIdentityChanged = oldIdentity == nil ||
+            oldIdentity?.sessionID != identity.sessionID ||
+            oldIdentity?.episodeID != identity.episodeID ||
+            oldIdentity?.engineID != identity.engineID ||
+            oldIdentity?.playbackGeneration != identity.playbackGeneration ||
+            oldIdentity?.presentationGeneration != identity.presentationGeneration ||
+            oldIdentity?.danmakuGeneration != identity.danmakuGeneration
         let currentTime = currentMediaSeconds
         let wasEnabled = self.enabled
         self.enabled = enabled
         isHidden = !enabled
 
-        let identityChanged = sourceSessionID != sessionID ||
-            sourceEpisodeID != episodeID || engineChanged
-        if identityChanged {
-            didReportFirstDisplayLinkTick = false
-            sourceSessionID = sessionID
-            sourceEpisodeID = episodeID
-        }
-        let generationChanged = sourceGeneration != generation || identityChanged
+        sourceIdentity = identity
+        sourceSessionID = identity.sessionID
+        sourceEpisodeID = identity.episodeID
+        sourceEngineID = identity.engineID
+        let generationChanged = sourceGeneration != identity.danmakuGeneration || playbackIdentityChanged
+        if playbackIdentityChanged { didReportFirstDisplayLinkTick = false }
         if generationChanged {
-            sourceGeneration = generation
+            sourceGeneration = identity.danmakuGeneration
             sourceRevision = -1
             sourceComments = []
             scheduledFlights.removeAll(keepingCapacity: true)
@@ -3645,11 +3728,18 @@ private final class DanmakuDrawingView: UIView {
             removeActiveLayers()
         }
 
-        if sourceRevision != revision {
+        if canRender {
+            startDisplayLink()
+        } else {
+            stopDisplayLink()
+            removeActiveLayers()
+        }
+
+        if sourceRevision != identity.danmakuRevision {
             let oldCount = sourceComments.count
-            sourceRevision = revision
+            sourceRevision = identity.danmakuRevision
             sourceComments = comments
-            if bounds.width > 1 {
+            if canRender && bounds.width > 1 {
                 if generationChanged || oldCount > comments.count {
                     rebuildSchedule(at: currentTime)
                 } else if comments.count > oldCount {
@@ -3667,30 +3757,51 @@ private final class DanmakuDrawingView: UIView {
         } else if !enabled && wasEnabled {
             removeActiveLayers()
         }
+        if !canRender {
+            stopDisplayLink()
+            removeActiveLayers()
+        }
         reportDiagnostic("updated")
     }
 
     func stop() {
-        if let sourceClock {
+        if let sourceClock, let sourceIdentity {
             onClockUnbind?(
-                sourceClock, sourceSessionID, sourceEpisodeID, sourceGeneration,
-                rendererInstanceID, "renderer-stop"
+                sourceClock, sourceIdentity, rendererInstanceID, "renderer-stop"
             )
         }
         stopDisplayLink()
         sourceClock = nil
+        sourceIdentity = nil
         lastMediaTime = nil
         anchorMediaTime = nil
         anchorHostTime = 0
         anchorRate = 0
+        scheduledFlights.removeAll(keepingCapacity: true)
+        nextFlightIndex = 0
         removeActiveLayers()
         reportDiagnostic("stopped")
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, let sourceClock else {
+        guard window != nil else {
+            stopDisplayLink()
+            removeActiveLayers()
+            scheduledFlights.removeAll(keepingCapacity: true)
+            nextFlightIndex = 0
+            laneAvailable = [Double](repeating: 0, count: 4)
+            lastMediaTime = nil
+            anchorMediaTime = nil
+            anchorHostTime = 0
+            anchorRate = 0
             reportDiagnostic("window-detached")
+            return
+        }
+        guard let sourceClock, enabled, applicationIsActive, canRender else {
+            stopDisplayLink()
+            removeActiveLayers()
+            reportDiagnostic("window-attached-not-renderable")
             return
         }
         let mediaTime = currentMediaSeconds
@@ -3700,7 +3811,8 @@ private final class DanmakuDrawingView: UIView {
             rate: max(0, Double(sourceClock.rate))
         )
         lastMediaTime = mediaTime
-        if enabled { advance(to: mediaTime) }
+        startDisplayLink()
+        rebuildSchedule(at: mediaTime)
         reportDiagnostic("window-attached")
     }
 
@@ -3714,7 +3826,7 @@ private final class DanmakuDrawingView: UIView {
         guard abs(bounds.width - lastBoundsSize.width) > 1 ||
               abs(bounds.height - lastBoundsSize.height) > 1 else { return }
         lastBoundsSize = bounds.size
-        if sourceClock != nil { rebuildSchedule(at: currentMediaSeconds) }
+        if canRender { rebuildSchedule(at: currentMediaSeconds) }
         reportDiagnostic("layout-changed")
     }
 
@@ -3739,20 +3851,25 @@ private final class DanmakuDrawingView: UIView {
             "activeLayers=\(activeLayers.count)",
             "displayLink=\(displayLink == nil ? "stopped" : "running")",
             "displayLinkPaused=\(displayLink?.isPaused ?? false)",
+            "windowVisible=\(applicationIsActive)",
+            "rendererRunning=\(displayLink != nil && displayLink?.isPaused == false && canRender)",
             "enabled=\(enabled)",
             "sessionID=\(sourceSessionID)",
             "episodeID=\(sourceEpisodeID)",
             "engineID=\(sourceEngineID)",
-            "generation=\(sourceGeneration)",
-            "revision=\(sourceRevision)",
+            "playbackGeneration=\(sourceIdentity?.playbackGeneration ?? -1)",
+            "presentationGeneration=\(sourceIdentity?.presentationGeneration ?? -1)",
+            "danmakuGeneration=\(sourceGeneration)",
+            "danmakuRevision=\(sourceRevision)",
             "danmakuClockID=\(sourceClock.map { String(describing: ObjectIdentifier($0)) } ?? "none")",
-            "clockTime=\(clockTimeText)",
-            "clockRate=\(clockRate)"
+            "danmakuClockTime=\(clockTimeText)",
+            "danmakuClockRate=\(clockRate)"
         ].joined(separator: ",")
         onDiagnostic?(report)
     }
 
     private func startDisplayLink() {
+        guard canRender else { return }
         if let displayLink {
             displayLink.isPaused = false
             return
@@ -3774,7 +3891,12 @@ private final class DanmakuDrawingView: UIView {
     }
 
     @objc fileprivate func displayLinkDidFire(_ link: CADisplayLink) {
-        guard enabled, let sourceClock else { return }
+        guard canRender, let sourceClock, window != nil else {
+            stopDisplayLink()
+            removeActiveLayers()
+            reportDiagnostic("render-tick-suppressed")
+            return
+        }
         let hostNow = CACurrentMediaTime()
         let parentNow = layer.convertTime(hostNow, from: nil)
         let targetParentTime = layer.convertTime(max(link.targetTimestamp, hostNow), from: nil)
@@ -3782,7 +3904,7 @@ private final class DanmakuDrawingView: UIView {
         let observedRate = max(0, Double(sourceClock.rate))
         if !didReportFirstDisplayLinkTick {
             didReportFirstDisplayLinkTick = true
-            onDiagnostic?(
+            emitRenderEvent(
                 "DANMAKU_RENDER_TICK sessionID=\(sourceSessionID) episodeID=\(sourceEpisodeID) " +
                 "engineID=\(sourceEngineID) mediaTime=\(String(format: "%.3f", observedTime)) " +
                 "rate=\(String(format: "%.3f", observedRate)) displayLinkPaused=\(link.isPaused)"
@@ -3845,7 +3967,7 @@ private final class DanmakuDrawingView: UIView {
         scheduledFlights.removeAll(keepingCapacity: true)
         laneAvailable = [Double](repeating: 0, count: 4)
         nextFlightIndex = 0
-        guard bounds.width > 1, !sourceComments.isEmpty else { return }
+        guard canRender, bounds.width > 1, !sourceComments.isEmpty else { return }
 
         appendSchedule(Array(sourceComments.enumerated()).map {
             (offset: $0.offset, element: $0.element)
@@ -3857,7 +3979,7 @@ private final class DanmakuDrawingView: UIView {
 
     private func appendSchedule(_ indexedItems: [(offset: Int, element: DanmakuRenderItem)]) {
         let screenWidth = bounds.width
-        guard screenWidth > 1 else { return }
+        guard canRender, screenWidth > 1 else { return }
 
         for entry in indexedItems.sorted(by: { $0.element.offsetMs < $1.element.offsetMs }) {
             let text = entry.element.text.replacingOccurrences(of: "\n", with: " ")
@@ -3909,7 +4031,8 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private func advance(to mediaTime: Double) {
-        guard enabled, sourceClock != nil, bounds.width > 1,
+        guard canRender, displayLink != nil, displayLink?.isPaused == false,
+              sourceClock != nil, window != nil, bounds.width > 1,
               mediaTime.isFinite, mediaTime >= 0 else { return }
 
         let expired = activeLayers.compactMap { id, value in
@@ -3957,6 +4080,7 @@ private final class DanmakuDrawingView: UIView {
     }
 
     private func addLayer(for flight: Flight, mediaTime: Double) {
+        guard canRender, window != nil, displayLink != nil, displayLink?.isPaused == false else { return }
         let textHeight = font.lineHeight + 6
         let laneHeight = font.lineHeight + 8
         let laneBlockHeight = CGFloat(laneAvailable.count) * laneHeight
@@ -3998,11 +4122,13 @@ private final class DanmakuDrawingView: UIView {
         activeLayers[flight.id] = (textLayer, flight)
         if !didReportFirstEmission {
             didReportFirstEmission = true
-            onDiagnostic?(
+            emitRenderEvent(
                 "DANMAKU_RENDER_EMIT sessionID=\(sourceSessionID) episodeID=\(sourceEpisodeID) " +
-                "generation=\(sourceGeneration) mediaTime=\(String(format: "%.3f", mediaTime)) " +
-                "activeTracks=\(activeLayers.count) visibleCount=\(activeLayers.count) " +
-                "overlayBounds=\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))"
+                "engineID=\(sourceEngineID) playbackGeneration=\(sourceIdentity?.playbackGeneration ?? -1) " +
+                "presentationGeneration=\(sourceIdentity?.presentationGeneration ?? -1) " +
+                "danmakuGeneration=\(sourceGeneration) danmakuRevision=\(sourceRevision) " +
+                "mediaTime=\(String(format: "%.3f", mediaTime)) activeTracks=\(activeLayers.count) " +
+                "visibleCount=\(activeLayers.count) overlayBounds=\(Int(bounds.width.rounded()))x\(Int(bounds.height.rounded()))"
             )
         }
     }
