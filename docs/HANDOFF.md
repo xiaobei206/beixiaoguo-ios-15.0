@@ -1,12 +1,12 @@
-## 2026-12-07 · v1.0.52 弹幕门控 / 渲染时钟修复候选（Build 52 · PR CI artifact only）
+## 2026-12-07 · v1.0.52 弹幕门控 / 渲染时钟修复（Build 52 · 正式发布提升）
 
-基线：main 691d1dfef253ac8ca4462e5c11290cba40b32836（v1.0.51）。本候选根据 iPhone 11 / iOS 15.7 的无弹幕日志处理；不宣称尚未完成的真机验收，也不发布正式 GitHub Release。
+基线：main 691d1dfef253ac8ca4462e5c11290cba40b32836（v1.0.51）。PR #3 已合并，合并提交 `896c36ce9effa34cc52d4fe3f349bcbd404598b5`；PR CI Run #340（`47757089895`）对 PR head `fe957408ec09f7d0bbfcaa0413390837f7ce1a12` 的完整构建与测试全部通过。当前 main 发布提升会再次验证合并后的精确提交；只有 `test-and-build`、`publish-release` 与 GitHub Tag/Release 七项资产校验均成功后，才记录为正式发布完成。真机验收边界仍保持明确，不把 CI 当作设备验证。
 
 - 已确认旧 PlayerScreen 切集等待 Task 使用实例内 episodeTransitionGeneration，页面 onDisappear 未取消该 Task；timeout 读取当前 PlayerManager session，却使用闭包捕获的旧 target episode ID，因此会把旧页面状态写进共享 Gate 诊断。该 timeout 分支本身没有把 episodeTransitioning 重新赋值为 true；关键修复是取消旧 Task、token/session/episode/generation 全量隔离，并禁止 timeout 再执行 Gate 评估。
 - 已确认快照中的弹幕时间实际来自当前 PlaybackMediaClock，而时钟 ID 来自单独缓存的 last-bound 值；原 UNBOUND 与 32 µs 差值不能证明 UIView 的实际绑定。DanmakuDrawingView.sourceClock 改为强引用，完成 update(clock:) 后再记录绑定，并在替换/销毁时记录解绑；首个 CALayer 真正创建时记录 DANMAKU_RENDER_EMIT。
 - 无 state= 的 rect/layout 上下文现在只写 DANMAKU_OVERLAY_CONTEXT，不覆盖最新权威 Gate 状态，也不再制造 current=unknown 状态跳变。
 - 严格不修改 BeixiaoguoPlaybackCore：无解码、视频/音频 Renderer、同步器、媒体时钟、pause/resume、倍速或 seek 改动。
-- 回归测试覆盖旧 token/session/episode/generation 和首帧提交后 timeout 必须失效。PR CI 与构建产物待验证；iPhone 11 / iOS 15.7 的可见弹幕及暂停、1×↔5×、拖动同步仍须真机验收。正式 Release 暂停，依照仓库交付规则只分发 PR CI artifact。
+- 回归测试覆盖旧 token/session/episode/generation 和首帧提交后 timeout 必须失效。PR CI 已通过；PR artifact ID `16033970378`（Run #340）已保存。正式发布构建正在 main 执行，最终 tag、Release URL、main SHA 与资产摘要须在 workflow 成功后回填。iPhone 11 / iOS 15.7 的可见弹幕及暂停、1×↔5×、拖动同步仍须真机验收。
 
 ---
 

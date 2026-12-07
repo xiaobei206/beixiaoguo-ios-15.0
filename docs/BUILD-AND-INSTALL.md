@@ -1,10 +1,10 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.52（Build 52 · 弹幕修复候选；仅 PR CI artifact，尚无正式 Release）
+## 当前版本：v1.0.52（Build 52 · iOS 15.0+；正式 GitHub Release）
 
 本候选修复切集等待 Task 的生命周期隔离、延迟回调的 session/episode/generation 校验和超时状态倒灌风险。弹幕 UIView 强持有 active PlaybackMediaClock，实际绑定/解绑和首条弹幕入轨均有独立诊断；快照不再把播放时钟兜底时间伪装成渲染器时钟。BeixiaoguoPlaybackCore 播放、解码、音视频同步、暂停与倍速逻辑没有修改。
 
-PR 静态检查、SwiftPM 测试、匿名 SDK smoke test、Simulator Release、iOS Device Archive 与 SideStore IPA 状态以本候选 PR 的 CI 结果为准；CI 不代表 iPhone 11 / iOS 15.7 真机弹幕验收通过。正式 Release 暂不发布，须先完成目标设备安装、连续切集、弹幕实际显示、暂停/变速/拖动同步验证。
+PR #3 的 GitHub Actions #340 已全部通过：iOS 15 静态兼容检查、SwiftPM 测试、匿名 SDK smoke test、Simulator Release、iOS Device Archive 和 SideStore IPA 打包。main 分支正式发布工作流会对合并后的版本重新执行完整构建，并且只有 test-and-build、publish-release 与七项 Release 资产核验均成功后才算正式发布。CI 不替代真机验收：iPhone 11 / iOS 15.7 仍须验证连续切集、弹幕实际显示、暂停/变速/拖动同步。
 
 
 ## 固定目标
