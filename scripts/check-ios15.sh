@@ -964,7 +964,7 @@ assert "layer.convertTime(CACurrentMediaTime(), from: nil)" in danmaku
 assert "DanmakuSchedulePolicy.shouldSchedule(" in danmaku
 assert "DanmakuSchedulePolicy.oldestRetainedEntry(" in danmaku
 assert "engineChanged = sourceEngineID != engineID" in danmaku
-assert "engineID != nextEngineID" in screen
+assert "identity != nextIdentity" in screen and "clockIdentity != nextClockIdentity" in screen
 assert "DANMAKU_RENDER_TICK" in danmaku and "link.isPaused" in danmaku
 assert "displayLinkPaused=\\(displayLink?.isPaused ?? false)" in danmaku
 assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
