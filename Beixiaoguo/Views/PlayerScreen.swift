@@ -3681,7 +3681,8 @@ private final class DanmakuDrawingView: UIView {
         identity: DanmakuRenderIdentity,
         enabled: Bool
     ) {
-        let engineChanged = sourceEngineID != identity.engineID
+        let engineID = identity.engineID
+        let engineChanged = sourceEngineID != engineID
         if sourceClock !== clock {
             if let previousClock = sourceClock, let previousIdentity = sourceIdentity {
                 onClockUnbind?(
@@ -3702,7 +3703,7 @@ private final class DanmakuDrawingView: UIView {
         let playbackIdentityChanged = oldIdentity == nil ||
             oldIdentity?.sessionID != identity.sessionID ||
             oldIdentity?.episodeID != identity.episodeID ||
-            oldIdentity?.engineID != identity.engineID ||
+            engineChanged ||
             oldIdentity?.playbackGeneration != identity.playbackGeneration ||
             oldIdentity?.presentationGeneration != identity.presentationGeneration ||
             oldIdentity?.danmakuGeneration != identity.danmakuGeneration
@@ -3714,7 +3715,7 @@ private final class DanmakuDrawingView: UIView {
         sourceIdentity = identity
         sourceSessionID = identity.sessionID
         sourceEpisodeID = identity.episodeID
-        sourceEngineID = identity.engineID
+        sourceEngineID = engineID
         let generationChanged = sourceGeneration != identity.danmakuGeneration || playbackIdentityChanged
         if playbackIdentityChanged { didReportFirstDisplayLinkTick = false }
         if generationChanged {
