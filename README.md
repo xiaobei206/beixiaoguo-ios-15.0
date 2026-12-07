@@ -1,3 +1,10 @@
+## v1.0.52 · iOS 弹幕门控与渲染时钟修复候选版（Build 52 · iOS 15.0+ · PR CI artifact only）
+
+- 切集等待任务新增单调递增 token，并同时校验播放器 session、episode 与弹幕 generation；新切集、页面消失、首帧与布局完整提交时取消旧任务。等待任务超时只记录“仍保持关闭”，不再重新评估或覆盖当前 Gate 状态。
+- 弹幕绘制视图强持有当前 PlaybackMediaClock；只有实际执行 update(clock:) 后才记录 DANMAKU_CLOCK_BIND，销毁或替换时记录 DANMAKU_CLOCK_UNBIND。首个文字图层实际加入时记录 DANMAKU_RENDER_EMIT。
+- 诊断快照不再把播放时钟的时间冒充弹幕视图时间；未收到真实视图绑定事件时明确标为 UNKNOWN。无 state= 的布局上下文不再覆盖权威 Gate 状态。
+- 本候选不修改 BeixiaoguoPlaybackCore 的解码、音视频同步、播放时钟、暂停或倍速逻辑。CI 与真机验收结果待 PR 验证后回填；不代表 iPhone 11 / iOS 15.7 已实测通过，也不构成正式 GitHub Release。
+
 ## v1.0.51 · P0 播放状态机修复版（Build 51 · iOS 15.0+）
 
 - 修复自研引擎已启动时 Pause → Resume 因 `isClockStarted` 仍为 true 而跳过 synchronizer 恢复的死锁；显式 Resume 复用当前媒体时间和已入队样本，不重复 enqueue、不无故 flush。

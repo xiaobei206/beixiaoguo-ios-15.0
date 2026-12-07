@@ -41,6 +41,56 @@ final class CoreTests: XCTestCase {
     }
 }
 
+final class DanmakuTransitionWaitIdentityTests: XCTestCase {
+    private let identity = DanmakuTransitionWaitIdentity(
+        token: 7, sessionID: 14, episodeID: "episode-14", danmakuGeneration: 26
+    )
+
+    func testMatchingTransitionWaitIsValidOnlyBeforeFirstFrameCommit() {
+        XCTAssertTrue(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: true,
+            firstFrameCommitted: false
+        ))
+        XCTAssertFalse(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: true,
+            firstFrameCommitted: true
+        ))
+        XCTAssertFalse(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: false,
+            firstFrameCommitted: false
+        ))
+    }
+
+    func testLateTimeoutFromOldTokenSessionEpisodeOrGenerationIsRejected() {
+        let variants: [(UInt64, Int, String?, Int)] = [
+            (6, 14, "episode-14", 26),
+            (7, 15, "episode-14", 26),
+            (7, 14, "episode-13", 26),
+            (7, 14, "episode-14", 27)
+        ]
+        for (token, sessionID, episodeID, generation) in variants {
+            XCTAssertFalse(identity.matches(
+                currentToken: token,
+                currentSessionID: sessionID,
+                currentEpisodeID: episodeID,
+                currentDanmakuGeneration: generation
+            ))
+        }
+    }
+}
+
 final class StreamRangeRequestTransitionTests: XCTestCase {
     func testRangeOffsetsClassifyNearContiguousAndDiscontinuousPatterns() {
         XCTAssertEqual(StreamRangeRequestTransition.classify(delta: 0), .nearContiguous)

@@ -15,6 +15,50 @@ public typealias RankBoard = Openhongguo.RankBoard
 public typealias Danmaku = Openhongguo.Danmaku
 public typealias HotSearch = Openhongguo.HotSearch
 
+/// Captures the playback identity owned by one asynchronous danmaku transition wait.
+/// A delayed callback is valid only while every identity component still matches.
+public struct DanmakuTransitionWaitIdentity: Equatable {
+    public let token: UInt64
+    public let sessionID: Int
+    public let episodeID: String
+    public let danmakuGeneration: Int
+
+    public init(token: UInt64, sessionID: Int, episodeID: String, danmakuGeneration: Int) {
+        self.token = token
+        self.sessionID = sessionID
+        self.episodeID = episodeID
+        self.danmakuGeneration = danmakuGeneration
+    }
+
+    public func matches(
+        currentToken: UInt64,
+        currentSessionID: Int,
+        currentEpisodeID: String?,
+        currentDanmakuGeneration: Int
+    ) -> Bool {
+        token == currentToken &&
+        sessionID == currentSessionID &&
+        episodeID == currentEpisodeID &&
+        danmakuGeneration == currentDanmakuGeneration
+    }
+
+    public func isPendingBeforeFirstFrame(
+        currentToken: UInt64,
+        currentSessionID: Int,
+        currentEpisodeID: String?,
+        currentDanmakuGeneration: Int,
+        waitingForCommittedFrame: Bool,
+        firstFrameCommitted: Bool
+    ) -> Bool {
+        matches(
+            currentToken: currentToken,
+            currentSessionID: currentSessionID,
+            currentEpisodeID: currentEpisodeID,
+            currentDanmakuGeneration: currentDanmakuGeneration
+        ) && waitingForCommittedFrame && !firstFrameCommitted
+    }
+}
+
 struct AppError: Error, LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
