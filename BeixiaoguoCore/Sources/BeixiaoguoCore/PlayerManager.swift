@@ -87,6 +87,8 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var showDanmaku = UserDefaults.standard.object(forKey: "beixiaoguo.player.danmaku") as? Bool ?? true
     @Published public private(set) var danmakuRenderDiagnostic = "not-mounted"
     private var lastDanmakuBoundClockID: String?
+    private var lastDanmakuRendererID: String?
+    private var lastDanmakuRendererBindingState = "unobserved"
     @Published public private(set) var danmakuOverlayGateDiagnostic = "not-evaluated"
     @Published public private(set) var prewarmStatus = "待命"
     @Published public private(set) var retainedEpisodes: [Int] = []
@@ -175,6 +177,8 @@ public final class PlayerManager: ObservableObject {
         presentationEpisodeID = episodeID
         presentationEngineID = nil
         lastDanmakuBoundClockID = nil
+        lastDanmakuRendererID = nil
+        lastDanmakuRendererBindingState = "unobserved"
         recordPlaybackTelemetry(
             "PLAYBACK_PRESENTATION_RESET sessionID=\(sessionID) episodeID=\(episodeID) reason=\(reason)"
         )
@@ -190,6 +194,8 @@ public final class PlayerManager: ObservableObject {
             videoPresentationBoundsValid = false
             videoPresentationLayoutCommitted = false
             lastDanmakuBoundClockID = nil
+            lastDanmakuRendererID = nil
+            lastDanmakuRendererBindingState = "unobserved"
         }
         presentationSessionID = sessionID
         presentationGeneration = sessionID
@@ -251,7 +257,9 @@ public final class PlayerManager: ObservableObject {
         clock: PlaybackMediaClock,
         sessionID: Int,
         episodeID: String,
-        generation: Int
+        generation: Int,
+        rendererID: String,
+        bindReason: String
     ) {
         guard sessionID == self.generation,
               episodeID == currentEpisode?.id,
@@ -259,12 +267,36 @@ public final class PlayerManager: ObservableObject {
         let activeClock = activePlaybackEngine.mediaClock
         let danmakuClockID = String(describing: ObjectIdentifier(clock))
         let playbackClockID = String(describing: ObjectIdentifier(activeClock))
-        let time = clock.currentTime.seconds
+        let matches = danmakuClockID == playbackClockID
         lastDanmakuBoundClockID = danmakuClockID
+        lastDanmakuRendererID = rendererID
+        lastDanmakuRendererBindingState = "bound"
         recordPlaybackTelemetry(
-            "DANMAKU_CLOCK_BINDING sessionID=\(sessionID) episodeID=\(episodeID) generation=\(generation) " +
-            "engineID=\(activePlaybackEngineID) danmakuClockID=\(danmakuClockID) playbackClockID=\(playbackClockID) " +
-            "clockMatches=\(danmakuClockID == playbackClockID) clockTime=\(String(format: "%.3f", time)) clockRate=\(clock.rate)"
+            "DANMAKU_CLOCK_BIND sessionID=\(sessionID) episodeID=\(episodeID) generation=\(generation) " +
+            "rendererID=\(rendererID) engineID=\(activePlaybackEngineID) danmakuClockID=\(danmakuClockID) " +
+            "playbackClockID=\(playbackClockID) danmakuClockMatchesPlayback=\(matches) bindReason=\(bindReason)"
+        )
+    }
+
+    public func reportDanmakuClockUnbinding(
+        clock: PlaybackMediaClock,
+        sessionID: Int,
+        episodeID: String,
+        generation: Int,
+        rendererID: String,
+        unbindReason: String
+    ) {
+        let activeClock = activePlaybackEngine.mediaClock
+        let danmakuClockID = String(describing: ObjectIdentifier(clock))
+        let playbackClockID = String(describing: ObjectIdentifier(activeClock))
+        if lastDanmakuRendererID == rendererID {
+            lastDanmakuRendererBindingState = "unbound"
+        }
+        recordPlaybackTelemetry(
+            "DANMAKU_CLOCK_UNBIND sessionID=\(sessionID) episodeID=\(episodeID) generation=\(generation) " +
+            "rendererID=\(rendererID) engineID=\(activePlaybackEngineID) danmakuClockID=\(danmakuClockID) " +
+            "playbackClockID=\(playbackClockID) danmakuClockMatchesPlayback=\(danmakuClockID == playbackClockID) " +
+            "unbindReason=\(unbindReason)"
         )
     }
 
@@ -379,11 +411,14 @@ public final class PlayerManager: ObservableObject {
             activeCache = "UNKNOWN(activeCacheProgress=nil; not 0%)"
         }
         let activeMediaClock = activePlaybackEngine.mediaClock
-        let danmakuClockTime = activeMediaClock.currentTime.seconds
-        let danmakuClockRate = activeMediaClock.rate
-        let danmakuClockPaused = activeMediaClock.isPaused
+        let playbackClockTime = activeMediaClock.currentTime.seconds
+        let playbackClockRate = activeMediaClock.rate
+        let playbackClockPaused = activeMediaClock.isPaused
         let playbackClockID = String(describing: ObjectIdentifier(activeMediaClock))
-        let danmakuClockID = lastDanmakuBoundClockID ?? "UNBOUND"
+        let danmakuClockID = lastDanmakuBoundClockID ?? "UNOBSERVED(no-renderer-bind-event)"
+        let danmakuClockMatchesPlayback = lastDanmakuRendererBindingState == "bound"
+            ? String(lastDanmakuBoundClockID == playbackClockID)
+            : "UNKNOWN(renderer-state=\(lastDanmakuRendererBindingState))"
         let accessLog: String
         if let event = item?.accessLog()?.events.last {
             accessLog = "observedBitrate=\(Int(event.observedBitrate))bps, stalls=\(event.numberOfStalls), droppedVideoFrames=\(event.numberOfDroppedVideoFrames)"
@@ -424,7 +459,7 @@ public final class PlayerManager: ObservableObject {
             "danmakuOverlayGate=\(danmakuOverlayGateDiagnostic)",
             "danmakuRender=\(danmakuRenderDiagnostic)",
             "sessionID=\(generation), presentationSessionID=\(presentationSessionID), presentationGeneration=\(presentationGeneration), presentationEpisodeID=\(presentationEpisodeID ?? "none"), presentationEngineID=\(presentationEngineID ?? "none"), firstFrameCommitted=\(firstFrameCommitted), videoPresentationAttached=\(videoPresentationAttached), videoPresentationBoundsValid=\(videoPresentationBoundsValid), videoPresentationLayoutCommitted=\(videoPresentationLayoutCommitted)",
-            "danmakuClockTime=\(danmakuClockTime), danmakuClockRate=\(danmakuClockRate), danmakuClockPaused=\(danmakuClockPaused), danmakuClockID=\(danmakuClockID), playbackClockID=\(playbackClockID), danmakuClockMatchesPlayback=\(danmakuClockID == playbackClockID)",
+            "danmakuClockTime=UNKNOWN(view-private-clock), playbackClockTime=\(playbackClockTime), playbackClockRate=\(playbackClockRate), playbackClockPaused=\(playbackClockPaused), danmakuRendererClockID=\(danmakuClockID), playbackClockID=\(playbackClockID), danmakuClockBindingState=\(lastDanmakuRendererBindingState), danmakuClockMatchesPlayback=\(danmakuClockMatchesPlayback)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
@@ -2597,17 +2632,30 @@ public final class PlayerManager: ObservableObject {
         onDiagnostic?("DANMAKU_RENDER \(value)")
     }
 
+    public func reportDanmakuRenderEvent(_ value: String) {
+        recordPlaybackTelemetry(value)
+        onDiagnostic?(value)
+    }
+
     /// Records why SwiftUI did or did not mount the danmaku overlay.
     public func reportDanmakuOverlayGateDiagnostic(_ value: String) {
+        let currentState = value.split(separator: ",").first(where: { $0.hasPrefix("state=") })
+        guard let currentState else {
+            // Layout/visibility context is not a Gate decision and must never
+            // replace the single authoritative state stored in the snapshot.
+            recordPlaybackTelemetry("DANMAKU_OVERLAY_CONTEXT \(value)")
+            onDiagnostic?("DANMAKU_OVERLAY_CONTEXT \(value)")
+            return
+        }
+
         let previous = danmakuOverlayGateDiagnostic
+        let previousState = previous.split(separator: ",").first(where: { $0.hasPrefix("state=") })
         danmakuOverlayGateDiagnostic = value
         recordPlaybackTelemetry("DANMAKU_GATE_EVALUATE \(value)")
-        let previousState = previous.split(separator: ",").first(where: { $0.hasPrefix("state=") })
-        let currentState = value.split(separator: ",").first(where: { $0.hasPrefix("state=") })
         if previousState != currentState {
             recordPlaybackTelemetry(
                 "DANMAKU_GATE_STATE_CHANGED previous=\(previousState.map(String.init) ?? "unknown") " +
-                "current=\(currentState.map(String.init) ?? "unknown") trigger=\(value)"
+                "current=\(currentState) trigger=\(value)"
             )
         }
         recordPlaybackTelemetry("DANMAKU_OVERLAY_GATE \(value)")

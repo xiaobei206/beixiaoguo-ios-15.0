@@ -1,12 +1,11 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.51（Build 51 · P0 播放状态机修复）
+## 当前版本：v1.0.52（Build 52 · 弹幕修复候选；仅 PR CI artifact，尚无正式 Release）
 
-本版本修复 BeixiaoguoPlaybackCore 已启动后 Pause → Resume 时同步器保持 0 速的问题；暂停期间切换倍速仅更新 requestedRate，不会意外恢复播放。Startup Watchdog 与 Playback Stall Watchdog 分离，用户暂停、Seek、EOF 和已识别 Range 数据等待不会被误判为引擎失败；真实运行期媒体时钟停滞仍保留故障检测。
+本候选修复切集等待 Task 的生命周期隔离、延迟回调的 session/episode/generation 校验和超时状态倒灌风险。弹幕 UIView 强持有 active PlaybackMediaClock，实际绑定/解绑和首条弹幕入轨均有独立诊断；快照不再把播放时钟兜底时间伪装成渲染器时钟。BeixiaoguoPlaybackCore 播放、解码、音视频同步、暂停与倍速逻辑没有修改。
 
-Danmaku Overlay Gate 使用当前 session 的首帧提交、renderer 状态、window/bounds、布局事务及 session/episode/generation 条件控制挂载，移除切集 600ms 无条件放行。最低部署版本保持 iOS 15.0。
+PR 静态检查、SwiftPM 测试、匿名 SDK smoke test、Simulator Release、iOS Device Archive 与 SideStore IPA 状态以本候选 PR 的 CI 结果为准；CI 不代表 iPhone 11 / iOS 15.7 真机弹幕验收通过。正式 Release 暂不发布，须先完成目标设备安装、连续切集、弹幕实际显示、暂停/变速/拖动同步验证。
 
-GitHub Actions #335 已通过静态兼容检查、Swift 单测、匿名 SDK smoke test、Simulator Release、iOS Device Archive 和 SideStore IPA 打包/校验。CI 不代表 iPhone 13 Pro Max / iOS 16.1 或 iPhone 11 / iOS 15.7 真机验收通过；两台设备仍需安装本版本实测。
 
 ## 固定目标
 
@@ -49,7 +48,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.51.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.52.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 
@@ -80,7 +79,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 - CI：<https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47724670238>（构建与发布均通过）。
 - Release tag：`v1.0.50`，目标提交：`3d0c6a17294578878549b75fcc676e4731652474`。
-- IPA：`Beixiaoguo-iOS-15.0-v1.0.51.ipa`，SHA-256：`4987f4ca3fbfb7b981400a53f521a71c17814eefb48468bb42573b898434df2c`。
+- IPA：`Beixiaoguo-iOS-15.0-v1.0.52.ipa`，SHA-256：`4987f4ca3fbfb7b981400a53f521a71c17814eefb48468bb42573b898434df2c`。
 - IPA 元数据经 CI 解包核对：Bundle ID `com.xiaobei206.beixiaoguo`、名称 `贝小果`、最低系统 `15.0`、架构 `arm64`。这是未签名 IPA，需由 SideStore 使用你的 Apple Account 重新签名。
 - 设备实测仍需单独完成；CI 通过不代表真机播放、音画同步、PiP 或安装验收通过。
 

@@ -41,6 +41,78 @@ final class CoreTests: XCTestCase {
     }
 }
 
+final class DanmakuSchedulePolicyTests: XCTestCase {
+    func testFiveXStartupAdmitsOpeningCommentsInsteadOfSkippingThem() {
+        let mediaTime = 1.3
+        let lead = DanmakuSchedulePolicy.schedulingLead(forRate: 5.0)
+        XCTAssertEqual(lead, 2.0, accuracy: 0.0001)
+        XCTAssertTrue(DanmakuSchedulePolicy.shouldSchedule(enteredAt: 0.0, mediaTime: mediaTime, rate: 5.0))
+        XCTAssertTrue(DanmakuSchedulePolicy.shouldSchedule(enteredAt: 1.3, mediaTime: mediaTime, rate: 5.0))
+        XCTAssertTrue(DanmakuSchedulePolicy.shouldSchedule(enteredAt: 3.3, mediaTime: mediaTime, rate: 5.0))
+        XCTAssertFalse(DanmakuSchedulePolicy.shouldSchedule(enteredAt: 3.31, mediaTime: mediaTime, rate: 5.0))
+        XCTAssertEqual(DanmakuSchedulePolicy.oldestRetainedEntry(mediaTime: mediaTime), 0.0, accuracy: 0.0001)
+    }
+
+    func testRetentionCursorDoesNotSkipAnyCommentThatCouldStillBeAlive() {
+        let retentionWindow = DanmakuSchedulePolicy.crossingSeconds *
+            DanmakuSchedulePolicy.retainedCrossingMultiplier
+        let maximumFlightDuration = DanmakuSchedulePolicy.crossingSeconds * (1.0 + 1.25)
+        XCTAssertGreaterThan(retentionWindow, maximumFlightDuration)
+        XCTAssertEqual(DanmakuSchedulePolicy.oldestRetainedEntry(mediaTime: 23.3), 7.2, accuracy: 0.0001)
+        XCTAssertEqual(DanmakuSchedulePolicy.schedulingLead(forRate: 1.0), 0.5, accuracy: 0.0001)
+    }
+}
+
+final class DanmakuTransitionWaitIdentityTests: XCTestCase {
+    private let identity = DanmakuTransitionWaitIdentity(
+        token: 7, sessionID: 14, episodeID: "episode-14", danmakuGeneration: 26
+    )
+
+    func testMatchingTransitionWaitIsValidOnlyBeforeFirstFrameCommit() {
+        XCTAssertTrue(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: true,
+            firstFrameCommitted: false
+        ))
+        XCTAssertFalse(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: true,
+            firstFrameCommitted: true
+        ))
+        XCTAssertFalse(identity.isPendingBeforeFirstFrame(
+            currentToken: 7,
+            currentSessionID: 14,
+            currentEpisodeID: "episode-14",
+            currentDanmakuGeneration: 26,
+            waitingForCommittedFrame: false,
+            firstFrameCommitted: false
+        ))
+    }
+
+    func testLateTimeoutFromOldTokenSessionEpisodeOrGenerationIsRejected() {
+        let variants: [(UInt64, Int, String?, Int)] = [
+            (6, 14, "episode-14", 26),
+            (7, 15, "episode-14", 26),
+            (7, 14, "episode-13", 26),
+            (7, 14, "episode-14", 27)
+        ]
+        for (token, sessionID, episodeID, generation) in variants {
+            XCTAssertFalse(identity.matches(
+                currentToken: token,
+                currentSessionID: sessionID,
+                currentEpisodeID: episodeID,
+                currentDanmakuGeneration: generation
+            ))
+        }
+    }
+}
+
 final class StreamRangeRequestTransitionTests: XCTestCase {
     func testRangeOffsetsClassifyNearContiguousAndDiscontinuousPatterns() {
         XCTAssertEqual(StreamRangeRequestTransition.classify(delta: 0), .nearContiguous)

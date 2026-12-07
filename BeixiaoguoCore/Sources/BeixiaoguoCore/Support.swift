@@ -15,6 +15,71 @@ public typealias RankBoard = Openhongguo.RankBoard
 public typealias Danmaku = Openhongguo.Danmaku
 public typealias HotSearch = Openhongguo.HotSearch
 
+/// Captures the playback identity owned by one asynchronous danmaku transition wait.
+/// A delayed callback is valid only while every identity component still matches.
+public struct DanmakuTransitionWaitIdentity: Equatable {
+    public let token: UInt64
+    public let sessionID: Int
+    public let episodeID: String
+    public let danmakuGeneration: Int
+
+    public init(token: UInt64, sessionID: Int, episodeID: String, danmakuGeneration: Int) {
+        self.token = token
+        self.sessionID = sessionID
+        self.episodeID = episodeID
+        self.danmakuGeneration = danmakuGeneration
+    }
+
+    public func matches(
+        currentToken: UInt64,
+        currentSessionID: Int,
+        currentEpisodeID: String?,
+        currentDanmakuGeneration: Int
+    ) -> Bool {
+        token == currentToken &&
+        sessionID == currentSessionID &&
+        episodeID == currentEpisodeID &&
+        danmakuGeneration == currentDanmakuGeneration
+    }
+
+    public func isPendingBeforeFirstFrame(
+        currentToken: UInt64,
+        currentSessionID: Int,
+        currentEpisodeID: String?,
+        currentDanmakuGeneration: Int,
+        waitingForCommittedFrame: Bool,
+        firstFrameCommitted: Bool
+    ) -> Bool {
+        matches(
+            currentToken: currentToken,
+            currentSessionID: currentSessionID,
+            currentEpisodeID: currentEpisodeID,
+            currentDanmakuGeneration: currentDanmakuGeneration
+        ) && waitingForCommittedFrame && !firstFrameCommitted
+    }
+}
+
+/// Timing policy shared by the danmaku scheduler and its regression tests.
+public enum DanmakuSchedulePolicy {
+    public static let crossingSeconds = 7.0
+    public static let retainedCrossingMultiplier = 2.3
+
+    public static func schedulingLead(forRate rate: Double) -> Double {
+        let finiteRate = rate.isFinite ? max(0, rate) : 1.0
+        return max(0.5, 0.4 * max(1.0, finiteRate))
+    }
+
+    public static func oldestRetainedEntry(mediaTime: Double) -> Double {
+        let finiteTime = mediaTime.isFinite ? max(0, mediaTime) : 0
+        return max(0, finiteTime - crossingSeconds * retainedCrossingMultiplier)
+    }
+
+    public static func shouldSchedule(enteredAt: Double, mediaTime: Double, rate: Double) -> Bool {
+        enteredAt.isFinite && mediaTime.isFinite &&
+            enteredAt <= mediaTime + schedulingLead(forRate: rate)
+    }
+}
+
 struct AppError: Error, LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }

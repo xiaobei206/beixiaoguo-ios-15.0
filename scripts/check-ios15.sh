@@ -398,7 +398,7 @@ assert "predictedVelocityDelta >= max(size.height * 0.18, CGFloat(80))" in scree
 assert "Task.sleep(nanoseconds: 110_000_000)" not in transition, "The old 110 ms pre-transition sleep must stay removed."
 assert "player.playbackIsActivelyPlaying" in screen and "timeControlStatus == .playing" in manager, "Ready fallback must use the active engine while preserving the AVPlayer path on iOS 15/16."
 assert "frameDeadline" not in transition, "The incoming cover must not be released by an arbitrary timer."
-assert "transition-wait-kept-closed" in transition, "A target without committed presentation must remain covered."
+assert "transition-timeout-no-fail-open" in transition, "A target without committed presentation must remain covered."
 clear_start = screen.index("private func clearCommittedIncomingFrameIfReady()")
 clear_end = screen.index("private func moveEpisode(", clear_start)
 clear_method = screen[clear_start:clear_end]
@@ -953,7 +953,12 @@ assert "animation.beginTime = max(1e-6, flight.enteredAt)" in danmaku, "Zero-tim
 assert "animation.preferredFrameRateRange" in danmaku
 assert "driftThreshold = max(0.30, 0.25 * max(1.0, observedRate))" in danmaku
 assert "layer.convertTime(CACurrentMediaTime(), from: nil)" in danmaku
-assert "schedulingLead = max(0.5, 0.4 * max(1.0, anchorRate))" in danmaku
+assert "DanmakuSchedulePolicy.shouldSchedule(" in danmaku
+assert "DanmakuSchedulePolicy.oldestRetainedEntry(" in danmaku
+assert "engineChanged = sourceEngineID != engineID" in danmaku
+assert "engineID != nextEngineID" in screen
+assert "DANMAKU_RENDER_TICK" in danmaku and "link.isPaused" in danmaku
+assert "displayLinkPaused=\\(displayLink?.isPaused ?? false)" in danmaku
 assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
 assert "CATextLayer" not in danmaku
 assert "link.targetTimestamp" in danmaku
@@ -997,7 +1002,7 @@ frame_method = screen[frame_start:frame_end]
 assert "CATransaction.setDisableActions(true)" in frame_method
 assert "CATransaction.setCompletionBlock" in frame_method
 
-advance = danmaku[danmaku.index("private func advance(to mediaTime: Double)"):danmaku.index("private func addLayer(for flight: Flight)")]
+advance = danmaku[danmaku.index("private func advance(to mediaTime: Double)"):danmaku.index("private func addLayer(for flight: Flight, mediaTime: Double)")]
 assert "position =" not in advance and "update(" not in advance
 print("ProMotion render-server danmaku animation checks passed.")
 PY
@@ -1093,8 +1098,15 @@ assert "PLAYBACK_USER_RESUME" in manager
 assert "PLAYBACK_RESUME_RESULT" in manager
 assert "PLAYBACK_RATE_CHANGE_RESULT" in manager
 assert "lastDanmakuBoundClockID" in manager
+assert "lastDanmakuRendererBindingState" in manager
+assert "DANMAKU_CLOCK_BIND" in manager and "DANMAKU_CLOCK_UNBIND" in manager
 assert "danmakuClockMatchesPlayback" in manager
-assert "clockMatches=\\(danmakuClockID == playbackClockID)" in manager
+assert "danmakuClockTime=UNKNOWN(view-private-clock)" in manager
+assert "danmakuClockBindingState=" in manager
+assert "reportDanmakuClockUnbinding" in screen
+assert "private var sourceClock: PlaybackMediaClock?" in screen
+assert "private weak var sourceClock" not in screen
+assert "DANMAKU_RENDER_EMIT" in screen and "reportDanmakuRenderEvent" in manager
 assert "routeReason = .customEngineStartupFailed" in manager
 assert "routeReason = .customEnginePlaybackStalled" in manager
 
@@ -1108,9 +1120,14 @@ assert "frameDeadline" not in screen
 move_start = screen.index("private func moveEpisode(")
 move_end = screen.index("private func ", move_start + 20)
 transition = screen[move_start:move_end]
-assert "transition-wait-kept-closed" in transition
+assert "transition-timeout-no-fail-open" in transition
+assert "transitionWaitToken" in screen and "cancelTransitionWaitTask()" in screen
+assert "DanmakuTransitionWaitIdentity" in transition
+assert "identity.matches(" in transition
+assert "identity.isPendingBeforeFirstFrame(" in transition
+assert 'evaluateDanmakuOverlayGate(trigger: "transition-timeout-no-fail-open")' not in transition
 error_start = transition.index("if player.errorMessage != nil")
-assert "waitingForCommittedFrame = false" not in transition[:error_start], "Timeout must not fail-open the Gate."
+assert "waitingForCommittedFrame = false" not in transition[transition.index("transition-timeout-no-fail-open"):], "Timeout must not fail-open the Gate."
 assert "waitingForCommittedFrame = false" in transition[error_start:], "An actual load error may clear the transition cover."
 clear_start = screen.index("private func clearCommittedIncomingFrameIfReady()")
 clear_end = screen.index("private func moveEpisode(", clear_start)
@@ -1124,5 +1141,10 @@ assert "for rate: Float in [1, 2, 3, 5]" in tests
 assert "ten-second user pause" in tests
 assert "func testFirstFrameCommitRequiresEnqueueRenderingHealthyAttachedBoundsAndLayoutCommit" in tests
 assert "func testDanmakuGatePreservesCommitDuringLoadingButDoesNotOpenUntilLoadingEnds" in tests
-print("Custom-engine resume, split watchdog, committed first-frame and danmaku gate regression checks passed.")
+wait_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+assert "func testMatchingTransitionWaitIsValidOnlyBeforeFirstFrameCommit" in wait_tests
+assert "func testLateTimeoutFromOldTokenSessionEpisodeOrGenerationIsRejected" in wait_tests
+assert "func testFiveXStartupAdmitsOpeningCommentsInsteadOfSkippingThem" in wait_tests
+assert "func testRetentionCursorDoesNotSkipAnyCommentThatCouldStillBeAlive" in wait_tests
+print("Custom-engine resume, split watchdog, committed first-frame and danmaku transition/clock regression checks passed.")
 PY
