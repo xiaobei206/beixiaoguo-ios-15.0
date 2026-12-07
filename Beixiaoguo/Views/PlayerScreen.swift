@@ -294,6 +294,17 @@ struct PlayerScreen: View {
         .onChange(of: player.presentationSessionID) { _ in
             evaluateDanmakuOverlayGate(trigger: "presentation-session-bound")
         }
+        .onChange(of: player.presentationGeneration) { _ in
+            evaluateDanmakuOverlayGate(trigger: "presentation-generation-changed")
+        }
+        .onChange(of: player.isVisualPresentationSuppressed) { suppressed in
+            evaluateDanmakuOverlayGate(trigger: suppressed ? "visual-presentation-suppressed" : "visual-presentation-restored")
+        }
+        .onChange(of: player.danmakuOverlayGateIsOpen) { open in
+            // Explicitly re-evaluate the context on closed -> open. Do not wait for
+            // another layout pass or an AVPlayer representable rebuild to mount danmaku.
+            evaluateDanmakuOverlayGate(trigger: open ? "gate-open-context-recheck" : "gate-closed-context-recheck")
+        }
         .onChange(of: player.position) { position in
             guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
             if player.duration - position <= 1.0 {
@@ -357,7 +368,7 @@ struct PlayerScreen: View {
         DanmakuOverlayGateConditions(
             enabled: player.showDanmaku,
             firstFrameCommitted: player.firstFrameCommitted,
-            viewAttached: player.videoPresentationAttached,
+            viewAttached: player.videoPresentationAttached && !player.isVisualPresentationSuppressed,
             boundsValid: player.videoPresentationBoundsValid,
             layoutCommitted: player.videoPresentationLayoutCommitted,
             loading: player.isLoading,
@@ -365,8 +376,7 @@ struct PlayerScreen: View {
             sessionMatches: player.presentationSessionID == player.playbackSessionGeneration &&
                 player.presentationEngineID == player.activePlaybackEngineID,
             episodeMatches: player.presentationEpisodeID == player.currentEpisode?.id,
-            generationMatches: player.presentationGeneration == player.playbackSessionGeneration &&
-                player.presentationIdentityMatchesCurrentPlayback
+            generationMatches: player.presentationIdentityMatchesCurrentPlayback
         )
     }
 
@@ -391,8 +401,10 @@ struct PlayerScreen: View {
             "loading=\(conditions.loading),episodeTransitioning=\(conditions.episodeTransitioning)," +
             "sessionID=\(player.playbackSessionGeneration),presentationSessionID=\(player.presentationSessionID)," +
             "episodeID=\(player.currentEpisode?.id ?? "none"),presentationEpisodeID=\(player.presentationEpisodeID ?? "none")," +
-            "generation=\(player.playbackSessionGeneration),presentationGeneration=\(player.presentationGeneration)," +
-            "engineID=\(player.activePlaybackEngineID),presentationEngineID=\(player.presentationEngineID ?? "none")"
+            "playbackGeneration=\(player.playbackSessionGeneration),presentationGeneration=\(player.presentationGeneration)," +
+            "danmakuGeneration=\(player.danmakuGeneration),danmakuRevision=\(player.danmakuRevision)," +
+            "windowVisible=\(!player.isVisualPresentationSuppressed),engineID=\(player.activePlaybackEngineID)," +
+            "presentationEngineID=\(player.presentationEngineID ?? "none")"
         )
     }
 
@@ -421,6 +433,7 @@ struct PlayerScreen: View {
             ? playerVideoRect.minY - portraitDanmakuBandHeight / 2
             : portraitDanmakuOverlayTop + portraitDanmakuOverlayHeight / 2
         let presentationSessionID = player.playbackSessionGeneration
+        let presentationGeneration = player.presentationGeneration
         let presentationEpisodeID = player.currentEpisode?.id ?? ""
         let presentationEngineID = player.activePlaybackEngineID
         let usesAVPlayerPresentation = player.activePlaybackUsesAVPlayer
@@ -461,6 +474,7 @@ struct PlayerScreen: View {
                 sampleBufferDisplayLayer: player.sampleBufferDisplayLayer,
                 sampleBufferPresentationSize: player.sampleBufferPresentationSize,
                 sessionID: presentationSessionID,
+                presentationGeneration: presentationGeneration,
                 episodeID: presentationEpisodeID,
                 engineID: presentationEngineID,
                 usesAVPlayer: usesAVPlayerPresentation,
@@ -472,7 +486,8 @@ struct PlayerScreen: View {
                         layoutCommitted: layoutCommitted,
                         sessionID: presentationSessionID,
                         episodeID: presentationEpisodeID,
-                        engineID: presentationEngineID
+                        engineID: presentationEngineID,
+                        presentationGeneration: presentationGeneration
                     )
                     evaluateDanmakuOverlayGate(trigger: attached ? "window-attach-or-layout" : "window-detach")
                 },
@@ -494,6 +509,7 @@ struct PlayerScreen: View {
                         sessionID: presentationSessionID,
                         episodeID: presentationEpisodeID,
                         engineID: presentationEngineID,
+                        presentationGeneration: presentationGeneration,
                         source: usesAVPlayerPresentation
                             ? "AVPlayerLayer.isReadyForDisplay"
                             : "AVSampleBufferDisplayLayer.composite-commit"
@@ -570,7 +586,7 @@ struct PlayerScreen: View {
             // Danmaku follows the current frame during a finger drag. It is
             // hidden as soon as the transition commits, avoiding old comments
             // being painted over the incoming episode.
-            if danmakuOverlayGateIsOpen &&
+            if player.danmakuOverlayGateIsOpen &&
                playerVideoRect.width > 1 && playerVideoRect.height > 1 {
                 if isLandscape {
                     DanmakuOverlay(
@@ -578,9 +594,11 @@ struct PlayerScreen: View {
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
                         engineID: player.activePlaybackEngineID,
                         sessionID: player.playbackSessionGeneration,
+                        playbackGeneration: player.playbackSessionGeneration,
+                        presentationGeneration: player.presentationGeneration,
                         episodeID: player.currentEpisode?.id ?? "",
-                        generation: player.danmakuGeneration,
-                        revision: player.danmakuRevision,
+                        danmakuGeneration: player.danmakuGeneration,
+                        danmakuRevision: player.danmakuRevision,
                         showDanmaku: player.showDanmaku
                     )
                         .frame(width: playerVideoRect.width, height: playerVideoRect.height)
@@ -595,9 +613,11 @@ struct PlayerScreen: View {
                         clockIdentity: ObjectIdentifier(player.playbackMediaClock),
                         engineID: player.activePlaybackEngineID,
                         sessionID: player.playbackSessionGeneration,
+                        playbackGeneration: player.playbackSessionGeneration,
+                        presentationGeneration: player.presentationGeneration,
                         episodeID: player.currentEpisode?.id ?? "",
-                        generation: player.danmakuGeneration,
-                        revision: player.danmakuRevision,
+                        danmakuGeneration: player.danmakuGeneration,
+                        danmakuRevision: player.danmakuRevision,
                         showDanmaku: player.showDanmaku
                     )
                         .frame(width: playerVideoRect.width, height: portraitDanmakuOverlayHeight)
@@ -2996,6 +3016,7 @@ private final class PlayerLayerView: UIView {
     private var displayLinkProxy: PlayerSampleBufferDisplayLinkProxy?
     private var lastReportedVideoRect = CGRect.null
     private var presentationSessionID = -1
+    private var presentationGeneration = -1
     private var presentationEpisodeID = ""
     private var presentationEngineID = ""
     private var hasEnqueuedFirstFrameProvider: () -> Bool = { false }
@@ -3054,6 +3075,7 @@ private final class PlayerLayerView: UIView {
         _ sampleBufferLayer: AVSampleBufferDisplayLayer?,
         presentationSize: CGSize?,
         sessionID: Int,
+        presentationGeneration: Int,
         episodeID: String,
         engineID: String,
         usesAVPlayer: Bool,
@@ -3070,9 +3092,11 @@ private final class PlayerLayerView: UIView {
         sampleBufferPresentationSize = presentationSize
 
         let identityChanged = presentationSessionID != sessionID ||
+            self.presentationGeneration != presentationGeneration ||
             presentationEpisodeID != episodeID || presentationEngineID != engineID
         if identityChanged {
             presentationSessionID = sessionID
+            self.presentationGeneration = presentationGeneration
             presentationEpisodeID = episodeID
             presentationEngineID = engineID
             didReportSampleBufferReady = false
@@ -3201,8 +3225,14 @@ private final class PlayerLayerView: UIView {
         readyObservation?.invalidate()
         readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             let ready = layer.isReadyForDisplay
+            let observedSessionID = self?.presentationSessionID ?? -1
+            let observedPresentationGeneration = self?.presentationGeneration ?? -1
             DispatchQueue.main.async {
-                guard let self, self.usesAVPlayer, self.attachedSampleBufferLayer == nil else { return }
+                guard let self,
+                      self.usesAVPlayer,
+                      self.attachedSampleBufferLayer == nil,
+                      self.presentationSessionID == observedSessionID,
+                      self.presentationGeneration == observedPresentationGeneration else { return }
                 self.onReadyForDisplay?(ready)
                 self.reportVideoRect()
             }
@@ -3253,6 +3283,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
     let sampleBufferPresentationSize: CGSize?
     let sessionID: Int
+    let presentationGeneration: Int
     let episodeID: String
     let engineID: String
     let usesAVPlayer: Bool
@@ -3274,6 +3305,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             sampleBufferDisplayLayer,
             presentationSize: sampleBufferPresentationSize,
             sessionID: sessionID,
+            presentationGeneration: presentationGeneration,
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
@@ -3301,6 +3333,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             sampleBufferDisplayLayer,
             presentationSize: sampleBufferPresentationSize,
             sessionID: sessionID,
+            presentationGeneration: presentationGeneration,
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
@@ -3318,6 +3351,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             nil,
             presentationSize: nil,
             sessionID: -1,
+            presentationGeneration: -1,
             episodeID: "",
             engineID: "",
             usesAVPlayer: false,
