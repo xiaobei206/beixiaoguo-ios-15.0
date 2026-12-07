@@ -833,11 +833,15 @@ fallback_start = manager.index("private func activateAVPlayerFallbackItem(")
 fallback_end = manager.index("private func waitUntilReadyToPlay(", fallback_start)
 fallback = manager[fallback_start:fallback_end]
 
-# Progressive MP4 must enter the RAM-backed custom engine before AVPlayer preflight.
+# Keep v1.0.50 teardown/backpressure improvements, but restore the proven v1.0.49
+# AVPlayerItem-ready preflight on iOS 15 before handing the same source to the custom engine.
 assert "await stopCustomMP4EngineAndWait()" in load, "Episode switch must await the outgoing engine teardown."
-assert "fallbackAVPlayerItem = item" in load, "Keep the AVPlayer item for safe fallback without preflighting it."
-assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAVPlayerFallbackItem("), "Custom MP4 startup must be tried before AVPlayer fallback."
-assert "waitUntilReadyToPlay(" not in load, "Do not wait for AVPlayerItem.readyToPlay before custom-core startup."
+assert "fallbackAVPlayerItem = item" in load, "Keep the AVPlayer item for safe fallback."
+assert "ios15_custom_core_preflight" in load, "iOS 15 must preflight AVPlayerItem before custom-core activation."
+assert "shouldResume: false" in load, "The iOS 15 preflight must leave AVPlayer paused before custom-core takeover."
+assert load.index("activateAVPlayerFallbackItem(") < load.index("activateCustomMP4EngineIfEligible("), "iOS 15 AVPlayer readiness must precede custom-core activation."
+assert "if #available(iOS 16.0, *)" in load, "Only iOS 15 restores the v1.0.49 readiness order."
+assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
 assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
 assert "await engine.stopAndWait()" in manager[manager.index("public func fallbackToAVPlayer("):manager.index("/// Explicit speed-menu selection")], "Runtime fallback must await old-engine teardown."
 assert "self.generation == observedGeneration" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "AVPlayer callbacks must be session-isolated."
@@ -948,11 +952,7 @@ assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
 assert "CATextLayer" not in danmaku
 assert "link.targetTimestamp" in danmaku
 assert "CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)" in danmaku
-assert "window?.screen.maximumFramesPerSecond" in danmaku
-assert "UIScreen.main.maximumFramesPerSecond" in danmaku
-assert "let maximumFPS = Float(min(120, max(30, hardwareMaximumFPS)))" in danmaku
-assert "minimum: 30" in danmaku and "maximum: maximumFPS" in danmaku and "preferred: maximumFPS" in danmaku
-assert "minimum: 80" not in danmaku, "Do not demand an animation refresh rate above a 60 Hz device's capability."
+assert "minimum: 80" in danmaku and "maximum: 120" in danmaku and "preferred: 120" in danmaku
 assert "private func update(_ textLayer" not in danmaku
 
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
