@@ -3275,10 +3275,7 @@ private final class DanmakuDrawingView: UIView {
         CATransaction.commit()
 
         guard abs(bounds.width - lastBoundsSize.width) > 1 ||
-              abs(bounds.height - lastBoundsSize.height) > 1 else {
-            reportDiagnostic("layout-unchanged")
-            return
-        }
+              abs(bounds.height - lastBoundsSize.height) > 1 else { return }
         lastBoundsSize = bounds.size
         if sourceClock != nil { rebuildSchedule(at: currentMediaSeconds) }
         reportDiagnostic("layout-changed")
