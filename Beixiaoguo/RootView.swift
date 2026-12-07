@@ -54,12 +54,7 @@ struct RootView: View {
             model.player.handleMemoryWarning()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            Task { @MainActor in
-                await player.fallbackToAVPlayer(
-                    reason: "App is leaving the active state; keep background and interruption playback on AVPlayer",
-                    routeReason: .customEngineUnavailable
-                )
-            }
+            player.applicationWillResignActive()
         }
         // Present from the real app root, not from a 1×1 background UIKit view.
         .fullScreenCover(isPresented: playerPresentation) {
