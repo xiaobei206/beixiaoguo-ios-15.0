@@ -240,6 +240,7 @@ public final class PlayerManager: ObservableObject {
               presentationEngineID == engineID else { return }
         guard !firstFrameCommitted else { return }
         firstFrameCommitted = true
+        customMP4Engine?.markFirstFrameCommitted()
         recordPlaybackTelemetry(
             "PLAYBACK_FIRST_FRAME_COMMITTED sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
             "source=\(source) presentationReady=true physicalScanout=not-claimed"

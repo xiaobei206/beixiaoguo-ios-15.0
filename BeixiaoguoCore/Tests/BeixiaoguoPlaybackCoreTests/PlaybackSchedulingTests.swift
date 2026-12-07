@@ -102,19 +102,19 @@ final class PlaybackSchedulingTests: XCTestCase {
     func testStartupWatchdogSuspendsForPauseAndRequiresFirstFramePlusAudio() {
         XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
             elapsed: 30, userPaused: true, seeking: false, requestedRate: 1,
-            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: false
+            playbackExpected: true, firstFrameCommitted: false, audioPrimed: false
         ))
         XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
             elapsed: 30, userPaused: false, seeking: false, requestedRate: 0,
-            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: false
+            playbackExpected: true, firstFrameCommitted: false, audioPrimed: false
         ))
         XCTAssertFalse(PlaybackStartupWatchdogPolicy.shouldFailStartup(
             elapsed: 30, userPaused: false, seeking: false, requestedRate: 1,
-            playbackExpected: true, firstFrameEnqueued: true, audioPrimed: true
+            playbackExpected: true, firstFrameCommitted: true, audioPrimed: true
         ))
         XCTAssertTrue(PlaybackStartupWatchdogPolicy.shouldFailStartup(
             elapsed: 15.1, userPaused: false, seeking: false, requestedRate: 1,
-            playbackExpected: true, firstFrameEnqueued: false, audioPrimed: true
+            playbackExpected: true, firstFrameCommitted: false, audioPrimed: true
         ))
     }
 

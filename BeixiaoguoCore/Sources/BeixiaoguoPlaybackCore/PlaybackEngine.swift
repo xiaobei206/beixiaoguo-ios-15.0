@@ -168,6 +168,21 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
     public var synchronizerTimeSeconds: Double { playbackClock.synchronizerTimeSeconds }
     public var hasEnqueuedFirstFrame: Bool { videoPipeline.hasEnqueuedFirstFrame }
+    public var hasCommittedFirstFrame: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return firstFrameCommitted
+    }
+
+    public func markFirstFrameCommitted() {
+        lock.lock()
+        guard started, !stopped, !firstFrameCommitted else {
+            lock.unlock()
+            return
+        }
+        firstFrameCommitted = true
+        lock.unlock()
+    }
     public var isWaitingForData: Bool {
         videoPipeline.isWaitingForSourceData || (audioPipeline?.isWaitingForSourceData ?? false)
     }
@@ -192,7 +207,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let video = videoPipeline
         let audio = audioPipeline
         lock.unlock()
-        return "engineStarted=\(isStarted), engineStopped=\(isStopped), userPaused=\(isUserPaused), seeking=\(isSeeking), requestedRate=\(requested), clockStarted=\(video.isClockStarted), firstFrameEnqueued=\(video.hasEnqueuedFirstFrame), audioPrimed=\(audio?.isPrimed ?? true), pendingCompressedSamples=\(video.pendingCompressedSamples), decodedQueue=\(video.bufferedDecodedFrames)"
+        let committedFrame = hasCommittedFirstFrame
+        return "engineStarted=\(isStarted), engineStopped=\(isStopped), userPaused=\(isUserPaused), seeking=\(isSeeking), requestedRate=\(requested), clockStarted=\(video.isClockStarted), firstFrameEnqueued=\(video.hasEnqueuedFirstFrame), firstFrameCommitted=\(committedFrame), audioPrimed=\(audio?.isPrimed ?? true), pendingCompressedSamples=\(video.pendingCompressedSamples), decodedQueue=\(video.bufferedDecodedFrames)"
     }
 
     private let lock = NSLock()
@@ -203,6 +219,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var audioRecoveryGeneration = 0
     private var controlGeneration = 0
     private var requestedRate: Float = 1.0
+    private var firstFrameCommitted = false
     private var endOfStreamGate = PlaybackEndOfStreamGate()
 
     private let watchdogQueue = DispatchQueue(
@@ -310,6 +327,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         started = true
         requestedRate = rate
         userPaused = initiallyPaused
+        firstFrameCommitted = false
         controlGeneration += 1
         endOfStreamGate.reset()
         watchdogPhase = initiallyPaused ? .suspendedUserPause : .startup
@@ -723,7 +741,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private func evaluateWatchdog() {
         let now = ProcessInfo.processInfo.systemUptime
         let mediaSeconds = mediaClock.currentTime.seconds
-        let hasFirstFrame = videoPipeline.hasEnqueuedFirstFrame
+        let firstFrameCommitted = hasCommittedFirstFrame
         let audioReady = audioPipeline?.isPrimed ?? true
         let buffering = isWaitingForData
         var event: String?
@@ -742,9 +760,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         watchdogLastTickHostTime = now
         let eof = endOfStreamGate.didEmit
 
-        // Startup succeeds as soon as the first video sample has been enqueued
-        // and AAC has primed. This is independent of a later Range wait.
-        if !watchdogStartupValidated && hasFirstFrame && audioReady {
+        // Startup succeeds only after the UI reports the composite presentation
+        // commit and AAC has primed. A later Range wait is a separate buffer state.
+        if !watchdogStartupValidated && firstFrameCommitted && audioReady {
             watchdogStartupValidated = true
             event = "WATCHDOG_STARTUP_PASSED"
             watchdogStallBaselineHostTime = now
@@ -795,10 +813,10 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 seeking: seeking,
                 requestedRate: requestedRate,
                 playbackExpected: true,
-                firstFrameEnqueued: hasFirstFrame,
+                firstFrameCommitted: firstFrameCommitted,
                 audioPrimed: audioReady
             ) && now >= watchdogResumeGraceUntil {
-                let detail = "firstFrameEnqueued=\(hasFirstFrame), audioPrimed=\(audioReady), requestedRate=\(requestedRate), elapsed=\(watchdogStartupElapsed)"
+                let detail = "firstFrameCommitted=\(firstFrameCommitted), audioPrimed=\(audioReady), requestedRate=\(requestedRate), elapsed=\(watchdogStartupElapsed)"
                 failure = CustomMP4EngineError.startupWatchdogTimedOut(detail)
                 failureGeneration = controlGeneration
                 event = "WATCHDOG_STARTUP_FAILED"

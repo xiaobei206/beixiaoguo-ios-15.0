@@ -524,13 +524,13 @@ public enum PlaybackStartupWatchdogPolicy {
         seeking: Bool,
         requestedRate: Float,
         playbackExpected: Bool,
-        firstFrameEnqueued: Bool,
+        firstFrameCommitted: Bool,
         audioPrimed: Bool
     ) -> Bool {
         guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
               !userPaused, !seeking, requestedRate.isFinite, requestedRate > 0,
               playbackExpected else { return false }
-        return !(firstFrameEnqueued && audioPrimed)
+        return !(firstFrameCommitted && audioPrimed)
     }
 
     /// Backwards-compatible helper retained for existing tests and call sites.

@@ -397,9 +397,18 @@ assert "0.16 + Double(remainingRatio) * 0.06" in transition, "Slow drags must se
 assert "predictedVelocityDelta >= max(size.height * 0.18, CGFloat(80))" in screen, "Flick timing must derive from predicted initial velocity."
 assert "Task.sleep(nanoseconds: 110_000_000)" not in transition, "The old 110 ms pre-transition sleep must stay removed."
 assert "player.playbackIsActivelyPlaying" in screen and "timeControlStatus == .playing" in manager, "Ready fallback must use the active engine while preserving the AVPlayer path on iOS 15/16."
-assert "Date().addingTimeInterval(0.6)" in transition, "A ready target must not leave the incoming cover stuck."
+assert "frameDeadline" not in transition, "The incoming cover must not be released by an arbitrary timer."
+assert "transition-wait-kept-closed" in transition, "A target without committed presentation must remain covered."
+clear_start = screen.index("private func clearCommittedIncomingFrameIfReady()")
+clear_end = screen.index("private func moveEpisode(", clear_start)
+clear_method = screen[clear_start:clear_end]
+assert "player.firstFrameCommitted" in clear_method
+assert "player.presentationIdentityMatchesCurrentPlayback" in clear_method
+assert "player.videoPresentationLayoutCommitted" in clear_method
+assert "player.playbackIsActivelyPlaying" not in clear_method, "Playing intent is not proof of first-frame presentation."
 assert "episodePreviewSurface(" in screen, "Adjacent slots need image and poster fallbacks."
-assert "if !isEpisodeTransitioning && !waitingForCommittedFrame" in screen, "Old danmaku must stay hidden during and after commit."
+assert "danmakuOverlayGateIsOpen" in screen, "Danmaku must use the session-bound committed-frame gate."
+assert "episodeTransitioning: isEpisodeTransitioning || waitingForCommittedFrame" in screen
 assert "atTopBoundary" in screen and "atBottomBoundary" in screen and "dy * 0.30" in screen, "Episode edges need rubber-band resistance."
 assert "hitTopBoundary || hitBottomBoundary" in screen, "First/last episode drags must return without a commit."
 assert "func episodePreviewWindowIndices" in manager, "Preview memory must be bounded to the three-episode window."
@@ -1029,6 +1038,10 @@ view_start = screen.index("private final class PlayerLayerView")
 view_end = screen.index("private struct PlayerLayerSurface", view_start)
 view = screen[view_start:view_end]
 assert "hasEnqueuedFirstFrameProvider()" in view
+assert "markFirstFrameCommitted()" in manager
+assert "hasCommittedFirstFrame" in engine
+assert "if !watchdogStartupValidated && firstFrameCommitted && audioReady" in engine
+assert "firstFrameCommitted: firstFrameCommitted" in engine
 assert "sampleBufferLayer.status == .rendering" in view
 assert "sampleBufferLayer.error != nil" in view
 assert "viewAttached: window != nil" in view

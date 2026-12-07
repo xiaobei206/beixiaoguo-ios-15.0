@@ -5,7 +5,7 @@
 - 拆分 Startup Watchdog 与 Playback Stall Watchdog；用户暂停、Seek、EOF、Range 数据等待不触发 stall fallback；启动通过后仍持续检测真正的媒体时钟停滞。
 - 首帧提交要求有效首个 sample 已 enqueue、`AVSampleBufferDisplayLayer.status == .rendering`、无 renderer error、window 已挂载、bounds 有效、对应 CATransaction 已完成；不依赖 iOS 17.4-only API，也不把 CATransaction 当成物理 scan-out 证明。
 - Danmaku Overlay Gate 校验 firstFrameCommitted、布局、loading、切集及 session/episode/generation；移除 600ms 无条件放行。旧 AVPlayerLayer readiness 只在 AVPlayerEngine 活跃时有效。
-- 新增 1×/2×/3×/5×恢复策略、10 秒暂停、watchdog 分类、首帧组合条件和 stale Gate identity 自动化回归测试。
+- 新增 1×/2×/3×/5×恢复策略、10 秒暂停、watchdog 分类、首帧组合提交与 Startup 信号联动和 stale Gate identity 自动化回归测试。
 - 当前 CI 与目标真机验收未完成；iPhone 13 Pro Max / iOS 16.1、iPhone 11 / iOS 15.7 尚未执行安装/播放验收。当前不是正式 Release。
 
 ### v1.0.51 诊断基线延续

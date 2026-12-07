@@ -11,9 +11,9 @@
 
 ### P0-2 · 启动与运行期 watchdog 分离
 
-- 独立 250ms 异步 Startup/Playback Stall 观察器。启动阶段只验证首帧入队与音频 priming；用户暂停、Seek 和显式数据源等待不计入启动/停滞超时。
-- 启动通过后转为运行期媒体时钟推进验证；Resume/Seek/缓冲恢复给予 2 秒宽限，随后按媒体时钟真实推进判断。EOF、暂停、Seek、requestedRate≤0、Range 样本读取等待不触发 stall fallback。
-- 控制代数校验 fallback，避免 Resume 后立即 Pause 时旧检测结果回退新会话；Startup timeout 与运行期 stall 分别映射为 `customEngineStartupFailed` / `customEnginePlaybackStalled`，不再误报为启动初始化失败。
+- 独立 250ms 异步 Startup/Playback Stall 观察器。启动阶段只验证 firstFrameCommitted 与音频 priming；用户暂停、Seek 和显式数据源等待不计入启动/停滞超时。
+- 只有 Manager 上报组合条件成立的 firstFrameCommitted 且音频完成 priming 后，Startup 阶段才标记成功并转入运行期媒体时钟推进验证；Resume/Seek/缓冲恢复给予 2 秒宽限，随后按媒体时钟真实推进判断。EOF、暂停、Seek、requestedRate≤0、Range 样本读取等待不触发 stall fallback。
+- 控制代数校验 fallback，避免 Resume 后立即 Pause 时旧检测结果回退新会话；Startup timeout（首帧未完成组合提交）与运行期 stall 分别映射为 `customEngineStartupFailed` / `customEnginePlaybackStalled`，不再误报为启动初始化失败。
 - 音视频 Range 样本读取阶段分别暴露等待状态，作为已识别 buffering 条件；watchdog 在 stop/stopAndWait/failure 时取消。
 
 ### P0-3 · firstFrameCommitted 与 Danmaku Overlay Gate
