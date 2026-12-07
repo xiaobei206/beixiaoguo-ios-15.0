@@ -961,6 +961,8 @@ assert "danmakuLoadStatus=" in snapshot and "danmakuRequestID=" in snapshot
 assert "danmakuOverlayGate=" in snapshot and "danmakuRender=" in snapshot and "danmakuClockTime=" in snapshot
 assert "DANMAKU_LOAD_START" in manager and "DANMAKU_PAGE" in manager
 assert "DANMAKU_LOAD_COMPLETE" in manager and "DANMAKU_LOAD_FAILED" in manager
+assert "private func recordDanmakuDiagnostic(_ message: String)" in manager
+assert "recordPlaybackTelemetry(message)" in manager[manager.index("private func recordDanmakuDiagnostic("):manager.index("private func loadDanmaku(")]
 assert "reportDanmakuOverlayGateDiagnostic" in manager and "reportDanmakuRenderDiagnostic" in manager
 assert "requestGeneration == self.generation" in manager[manager.index("private func loadDanmaku("):manager.index("private func schedulePrewarm(")]
 
