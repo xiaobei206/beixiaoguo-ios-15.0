@@ -465,3 +465,11 @@
 - Published `SHA256SUMS.txt` asset SHA-256 (GitHub asset digest): `3c2000f75e70f80a43ca7efb2139bf5d98cecb1dd2dbb6a851c297ccade20d06`. The manifest lists the six package/support assets above; the manifest itself is identified by GitHub's asset digest.
 - Automated checks complete; do not conflate them with real-device acceptance. Still pending on physical devices: install/re-sign on SideStore, iPhone 13 Pro Max / iOS 16.1 and iOS 15.6 playback, 3×/4× extended playback, rapid episode switching, AV sync, background recovery, PiP and repeated 20-episode memory-pressure checks. No real-device acceptance is claimed.
 
+
+
+## iPhone 11 danmaku refresh-rate compatibility follow-up — 2026-12-07
+
+- The v1.0.50 comment movement animation requested a fixed 80–120 Hz range. The renderer now derives its maximum from the actual view window's screen (with the main screen as a fallback), clamped to 30–120 Hz; a 60 Hz iPhone therefore receives a valid 30–60 Hz range while ProMotion devices can still request up to 120 Hz.
+- Playback diagnostics now report danmaku enabled state, loaded comment count, generation and revision. This distinguishes a rendering/visibility issue from an empty/failed comment feed on the next device capture.
+- Static compatibility checks assert that the animation range follows the device maximum and that the fixed 80 Hz minimum is not reintroduced.
+- This is a compatibility hardening change, not proof that the frame-rate hint was the only cause of the reported missing comments. CI must pass, then iPhone 11 / iOS 15.7 must be checked for comment visibility at 1× and 5× and after episode changes. No version bump or Release is included in this branch.
