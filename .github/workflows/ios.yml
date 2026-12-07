@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   test-and-build:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[cleanup-release-metadata]')) }}
     runs-on: macos-15-intel
     timeout-minutes: 70
     steps:
@@ -129,7 +130,7 @@ jobs:
             "$RUNNER_TEMP/Beixiaoguo.xcarchive" \
             dist/Beixiaoguo-iOS-15.0-v${VERSION}.xcarchive.zip
           cp docs/BUILD-AND-INSTALL.md dist/INSTALL.md
-          cp README.md dist/RELEASE-NOTES.md
+          python3 scripts/extract-release-notes.py "$VERSION" README.md dist/RELEASE-NOTES.md
           (cd dist && shasum -a 256 \
             Beixiaoguo-iOS-15.0-v${VERSION}.ipa \
             Beixiaoguo-iOS-15.0-v${VERSION}.xcarchive.zip \
@@ -239,3 +240,56 @@ jobs:
           print(f"Verified formal release: {release['url']}")
           print(f"Verified tag: {expected_tag}; required assets: {len(required)}; draft=false; prerelease=false")
           PY
+
+
+  cleanup-release-metadata:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[cleanup-release-metadata]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repair cumulative notes in existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for VERSION in 1.0.49 1.0.50 1.0.51 1.0.52 1.0.53; do
+            TAG="v$VERSION"
+            WORKDIR="$RUNNER_TEMP/release-notes-$VERSION"
+            mkdir -p "$WORKDIR"
+            NOTES="$WORKDIR/RELEASE-NOTES.md"
+            CHECKSUMS="$WORKDIR/SHA256SUMS.txt"
+
+            python3 scripts/extract-release-notes.py "$VERSION" README.md "$NOTES"
+            gh release edit "$TAG" --notes-file "$NOTES"
+            gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$WORKDIR"
+
+            python3 - "$NOTES" "$CHECKSUMS" <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          notes_path = pathlib.Path(sys.argv[1])
+          checksum_path = pathlib.Path(sys.argv[2])
+          digest = hashlib.sha256(notes_path.read_bytes()).hexdigest()
+          lines = checksum_path.read_text(encoding="utf-8").splitlines()
+          matches = 0
+          updated = []
+          for line in lines:
+              fields = line.split(maxsplit=1)
+              if len(fields) == 2 and pathlib.Path(fields[1].lstrip("*")).name == "RELEASE-NOTES.md":
+                  updated.append(f"{digest}  RELEASE-NOTES.md")
+                  matches += 1
+              else:
+                  updated.append(line)
+          if matches != 1:
+              raise SystemExit(f"Expected one RELEASE-NOTES.md checksum entry; found {matches}")
+          checksum_path.write_text("\n".join(updated) + "\n", encoding="utf-8")
+          PY
+
+            gh release upload "$TAG" "$NOTES" "$CHECKSUMS" --clobber
+            echo "Repaired $TAG release body, RELEASE-NOTES.md, and its SHA-256 entry."
+          done
