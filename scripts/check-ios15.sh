@@ -948,8 +948,19 @@ assert "UIGraphicsImageRenderer" in danmaku and "NSShadow()" in danmaku
 assert "CATextLayer" not in danmaku
 assert "link.targetTimestamp" in danmaku
 assert "CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)" in danmaku
-assert "minimum: 80" in danmaku and "maximum: 120" in danmaku and "preferred: 120" in danmaku
+assert "window?.screen.maximumFramesPerSecond" in danmaku
+assert "UIScreen.main.maximumFramesPerSecond" in danmaku
+assert "let maximumFPS = Float(min(120, max(30, hardwareMaximumFPS)))" in danmaku
+assert "minimum: 30" in danmaku and "maximum: maximumFPS" in danmaku and "preferred: maximumFPS" in danmaku
+assert "minimum: 80" not in danmaku, "Do not demand an animation refresh rate above a 60 Hz device's capability."
 assert "private func update(_ textLayer" not in danmaku
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+snapshot_start = manager.index("public func playbackDiagnosticSnapshot()")
+snapshot_end = manager.index("public var playbackTelemetryReport", snapshot_start)
+snapshot = manager[snapshot_start:snapshot_end]
+assert "danmakuEnabled=" in snapshot and "danmakuCount=" in snapshot
+
 overlay_start = screen.index("private struct DanmakuOverlay")
 overlay_end = screen.index("private final class DanmakuDisplayLinkProxy", overlay_start)
 overlay = screen[overlay_start:overlay_end]
