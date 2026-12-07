@@ -964,7 +964,7 @@ assert "DANMAKU_LOAD_COMPLETE" in manager and "DANMAKU_LOAD_FAILED" in manager
 assert "private func recordDanmakuDiagnostic(_ message: String)" in manager
 assert "recordPlaybackTelemetry(message)" in manager[manager.index("private func recordDanmakuDiagnostic("):manager.index("private func loadDanmaku(")]
 assert "reportDanmakuOverlayGateDiagnostic" in manager and "reportDanmakuRenderDiagnostic" in manager
-assert "requestGeneration == self.generation" in manager[manager.index("private func loadDanmaku("):manager.index("private func schedulePrewarm(")]
+assert "self.generation == requestGeneration" in manager[manager.index("private func loadDanmaku("):manager.index("private func schedulePrewarm(")]
 
 overlay_start = screen.index("private struct DanmakuOverlay")
 overlay_end = screen.index("private final class DanmakuDisplayLinkProxy", overlay_start)
