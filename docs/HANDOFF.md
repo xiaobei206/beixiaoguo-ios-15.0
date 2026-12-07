@@ -439,3 +439,14 @@
 - Diagnostic snapshot now reports process phys_footprint through TASK_VM_INFO when the OS permits it. This is a process-level observation, not a per-queue allocation measurement; compare on the physical device during repeatable 20-episode switching.
 - PlaybackSchedulingError now provides a localized explanation, and deterministic tests cover rate-sampler episode/session isolation, timeline reset and queue overflow wording.
 - Validation status: CI and simulator checks are pending for this source change; physical-device playback acceptance remains unverified until the repeatable high-rate/switching test is run on the target iPhone. No version bump, tag, or Release is part of this diagnostic change.
+
+
+## v1.0.50 playback lifecycle and bounded frame backpressure — 2026-12-07
+
+- Progressive MP4 activation now calls CustomMP4Engine against the active RAM-backed StreamLoader before attaching AVPlayerItem to AVPlayer. The item and asset are retained as a fallback candidate only; AVPlayer is attached after an explicit fallback decision, so AVFoundation cannot preflight the same MP4 ranges before the custom demuxer.
+- Episode switching awaits the detached custom engine's AAC renderer flush and VideoToolbox invalidation before the new engine starts. Dismissal defers active StreamLoader invalidation until the outgoing engine has stopped. AVPlayer periodic/status/failure callbacks check the captured generation, episode ID, and candidate/current item before mutating state.
+- VideoToolbox decoding now reserves a decoded-output slot independently from the bounded decoder-in-flight permit. The slot is returned only after output leaves the presentation queue or after preroll/failure; this preserves HEVC reorder capacity while applying real backpressure instead of failing at ordinary queue saturation.
+- A rate switch records engine-start, first-frame, AAC priming, pause/seek, requested-rate and synchronizer-rate state. If a running started timeline unexpectedly reads zero rate, the core reasserts its requested rate only while not user-paused, seeking, or stopped. This is a guarded recovery, not a claim that all device-level audio/clock stalls are solved.
+- Diagnostics identify the detached AVPlayer state during custom-first startup and emit source-derived custom codec, resolution and frame interval, alongside queue depth/capacity/peak and process phys_footprint.
+- Validation gate: release is contingent on deterministic tests, anonymous SDK smoke test, iOS 15 compatibility checks, simulator Release build, device Archive and packaged IPA all passing. Real iPhone playback, 3×/4× long play, rapid episode switching, audio/video sync and memory-pressure acceptance remain separately recorded and are not inferred from CI.
+

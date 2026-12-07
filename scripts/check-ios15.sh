@@ -813,21 +813,55 @@ from pathlib import Path
 
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
-load = manager[manager.index("private func loadEpisode("):manager.index("private func waitUntilReadyToPlay(")]
+pipeline = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift").read_text()
+playback_engine = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackEngine.swift").read_text()
+pipeline_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoPlaybackCoreTests/VideoToolboxMP4PlaybackPipelineTests.swift").read_text()
+load_start = manager.index("private func loadEpisode(")
+load = manager[load_start:manager.index("private func seekAVPlayer(", load_start)]
 begin = manager[manager.index("public func beginVideoFrameCapture()"):manager.index("/// Capture the currently displayed frame")]
 end = manager[manager.index("public func endVideoFrameCapture()"):manager.index("/// Capture the currently displayed frame")]
 gate = manager[manager.index("private var shouldDeferPreviewExtractionForHighRate"):manager.index("private func updatePreviewExtractionForSpeed()")]
 preview = manager[manager.index("private func updatePreviewExtractionForSpeed()"):manager.index("private func extractFirstFramePreview(")]
 extract = manager[manager.index("private func extractFirstFramePreview("):manager.index("private func cancelPreviewGenerationWork(")]
+output_start = manager.index("private func prepareAVPlayerItemVideoOutput(")
+output_end = manager.index("private func activateAVPlayerFallbackItem(", output_start)
+avplayer_output = manager[output_start:output_end]
+custom_start = manager.index("private func activateCustomMP4EngineIfEligible(")
+custom_end = manager.index("private func prepareAVPlayerItemVideoOutput(", custom_start)
+custom_activation = manager[custom_start:custom_end]
+fallback_start = manager.index("private func activateAVPlayerFallbackItem(")
+fallback_end = manager.index("private func waitUntilReadyToPlay(", fallback_start)
+fallback = manager[fallback_start:fallback_end]
 
-# iOS 16+ must keep the v1.0.37 permanent BGRA output on each live item.
-branch_start = load.index("if #available(iOS 16.0, *) {")
-branch_end = load.index("} else {", branch_start)
-ios16_branch = load[branch_start:branch_end]
-assert "kCVPixelFormatType_32BGRA" in ios16_branch, "iOS 16+ must retain the original BGRA output."
-assert "item.add(videoOutput)" in ios16_branch, "iOS 16+ must attach the output during item setup."
-assert "currentVideoOutputItem = item" in ios16_branch, "Output must be associated with the live item."
-assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" not in ios16_branch
+# Progressive MP4 must enter the RAM-backed custom engine before AVPlayer preflight.
+assert "await stopCustomMP4EngineAndWait()" in load, "Episode switch must await the outgoing engine teardown."
+assert "fallbackAVPlayerItem = item" in load, "Keep the AVPlayer item for safe fallback without preflighting it."
+assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAVPlayerFallbackItem("), "Custom MP4 startup must be tried before AVPlayer fallback."
+assert "waitUntilReadyToPlay(" not in load, "Do not wait for AVPlayerItem.readyToPlay before custom-core startup."
+assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
+assert "await engine.stopAndWait()" in manager[manager.index("public func fallbackToAVPlayer("):manager.index("/// Explicit speed-menu selection")], "Runtime fallback must await old-engine teardown."
+assert "self.generation == observedGeneration" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "AVPlayer callbacks must be session-isolated."
+assert "self.fallbackAVPlayerItem === item" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "Item callbacks must be identity-isolated."
+
+# iOS 16+ uses the prior permanent BGRA output only after AVPlayer is selected.
+assert "kCVPixelFormatType_32BGRA" in avplayer_output, "iOS 16+ fallback must keep its BGRA output."
+assert "item.add(output)" in avplayer_output, "AVPlayer fallback must attach the pixel output."
+assert "currentVideoOutputItem = item" in avplayer_output, "Output must be associated with the fallback item."
+assert "prepareAVPlayerItemVideoOutput(item)" in fallback, "Fallback must configure the compatible frame output."
+assert "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange" not in avplayer_output
+assert "CUSTOM_MEDIA_METADATA" in custom_activation, "Custom-first startup must log custom-source metadata without AVPlayer preflight."
+assert "playbackStateDiagnosticDescription" in custom_activation, "Custom startup must record the initial engine state."
+
+# The output slot gate reserves bounded decoded-image capacity until render/drop.
+assert "outputFrameSlotGate" in pipeline, "VideoToolbox pipeline needs an overall decoded-frame lifetime gate."
+assert "await outputFrameSlotGate.acquire()" in pipeline, "Decode must acquire decoded-frame capacity before submitting samples."
+assert "onFrameSlotReleased: {" in pipeline and "await outputGate.release()" in pipeline, "Rendering/dropping must return decoded-frame capacity."
+assert "releaseFramePermits(releaseOutputSlot: !shouldQueueFrame)" in pipeline, "Preroll/failure outputs must release slots; queued frames keep them."
+assert "func testOutputFrameSlotGateBackpressuresUntilSlotIsReleased" in pipeline_tests, "Missing bounded output-gate regression test."
+assert "peakBufferedFrameCount" in pipeline and "decodedVideoQueueCapacity" in manager, "Queue capacity/peak observations must remain wired."
+assert "shouldReassertClock" in playback_engine and "currentVideo.isClockStarted" in playback_engine, "Rate-change recovery must only reassert a previously started clock."
+assert "!userPaused && !seeking" in playback_engine, "Rate-change recovery must not undo explicit pause or seek."
+assert "public func stopAndWait() async" in playback_engine and "await outgoingEngine?.stopAndWait()" in manager, "Lifecycle transitions must await old engine teardown."
 
 # iOS 15 must use temporary NV12 only after vertical gesture intent.
 assert "if #available(iOS 16.0, *) { return }" in begin

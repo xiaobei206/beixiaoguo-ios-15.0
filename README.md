@@ -1,3 +1,12 @@
+## v1.0.50 · 自研 MP4 优先启动、切集生命周期与解码背压修复（Build 50 · iOS 15.0+）
+
+- progressive MP4 在 RAM-backed `StreamLoader` 上直接初始化 BeixiaoguoPlaybackCore；只有 HLS、AVPlayer-only、格式/解码不支持或核心初始化/运行失败才挂载 AVPlayer 回退项，避免每集先走 AVPlayer readyToPlay 再重复读取同一批 Range。
+- 切集与关闭播放页时，先让旧 CustomMP4Engine 的 AAC Renderer flush、VideoToolbox 异步回调与解码器失效完成，再释放对应 StreamLoader；AVPlayer 的时间、状态、结束和失败回调均校验 session generation、episode 与 item 身份。
+- 在原有最多 4 个 VideoToolbox 在途任务许可之外，新增独立的输出帧生命周期闸门：按 MP4 重排深度、解码在途额度和内存预算计算容量；许可保持到画面入队、被显示调度器跳过，或时间轴销毁，队列满时先背压解码而不是让正常高倍速压力直接变成队列溢出。
+- 倍速切换时记录同步器、起播首帧、AAC priming、暂停/seek 意图与队列状态；只有原时间轴已启动、没有用户暂停/seek 且引擎仍运行时，才允许对异常零速状态重新声明目标速率。
+- 保留依据媒体尺寸、帧重排深度和预算的队列容量计算，不将容量硬压到 8 帧；诊断包含进程 phys_footprint、当前/峰值队列和实际容量，丢帧字段明确表示调度器跳过的过期解码帧，而不是 VideoToolbox 解码失败。
+- CI 对静态兼容门禁、SwiftPM 单元测试、匿名 SDK smoke test、模拟器 Release、设备 Archive 和 IPA 打包均通过才会发布；自动化成功不代表已经通过 iPhone 13 Pro Max / iOS 16.1 或 iOS 15.6 的 3×/4×、连续切集、音画同步及内存压力实机验收。
+
 ## v1.0.49 · 自研播放时钟恢复与解码背压修复（Build 49 · iOS 15.0+）
 
 - 新增独立解码帧容量门闩：先申请帧容量，再申请原有最多 4 个 VideoToolbox 在途解码许可；容量许可一直持有到帧进入渲染器、被调度器丢弃或由输出队列 Flush。

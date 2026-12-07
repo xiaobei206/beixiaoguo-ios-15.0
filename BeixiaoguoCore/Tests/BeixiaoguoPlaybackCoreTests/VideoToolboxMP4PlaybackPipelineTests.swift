@@ -45,6 +45,7 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         try pump.receive(frame(time(100)))
         try pump.receive(frame(time(33)))
         try pump.receive(frame(time(66)))
+        XCTAssertEqual(pump.peakBufferedFrameCount, 4)
 
         let tick = try pump.displayTick(
             mediaTime: time(33),
@@ -57,6 +58,29 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertEqual(pump.bufferedFrameCount, 2)
         XCTAssertEqual(releasedSlots, 2)
         XCTAssertEqual(pump.droppedDecodedFrameCount, 1)
+    }
+
+    func testOutputFrameSlotGateBackpressuresUntilSlotIsReleased() async {
+        let gate = PlaybackFramePermitGate(limit: 1)
+        let firstSlot = await gate.acquire()
+        XCTAssertTrue(firstSlot)
+
+        let waitingAcquire = Task { await gate.acquire() }
+        for _ in 0..<100 {
+            let waitingCount = await gate.waitingCount
+            if waitingCount == 1 { break }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+
+        let waitingCount = await gate.waitingCount
+        XCTAssertEqual(waitingCount, 1)
+        await gate.release()
+        let secondSlot = await waitingAcquire.value
+        XCTAssertTrue(secondSlot)
+
+        await gate.cancel()
+        let slotAfterCancel = await gate.acquire()
+        XCTAssertFalse(slotAfterCancel)
     }
 
     func testFirstFrameBeyondVSyncWindowIsEnqueuedToReleaseStartupClock() throws {

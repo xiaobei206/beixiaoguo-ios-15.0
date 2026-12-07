@@ -165,6 +165,19 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
     public var synchronizerTimeSeconds: Double { playbackClock.synchronizerTimeSeconds }
 
+    public var playbackStateDiagnosticDescription: String {
+        lock.lock()
+        let isStarted = started
+        let isStopped = stopped
+        let isUserPaused = userPaused
+        let isSeeking = seeking
+        let requested = requestedRate
+        let video = videoPipeline
+        let audio = audioPipeline
+        lock.unlock()
+        return "engineStarted=\(isStarted), engineStopped=\(isStopped), userPaused=\(isUserPaused), seeking=\(isSeeking), requestedRate=\(requested), clockStarted=\(video.isClockStarted), firstFrameEnqueued=\(video.hasEnqueuedFirstFrame), audioPrimed=\(audio?.isPrimed ?? true), pendingCompressedSamples=\(video.pendingCompressedSamples), decodedQueue=\(video.bufferedDecodedFrames)"
+    }
+
     private let lock = NSLock()
     private var started = false
     private var stopped = false
@@ -310,6 +323,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
 
     public func setRate(_ rate: Float) throws {
+        guard rate.isFinite, (0.5...5.0).contains(rate) else {
+            throw SampleBufferPlaybackError.invalidRate
+        }
         lock.lock()
         guard !stopped else {
             lock.unlock()
@@ -320,9 +336,33 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let currentAudio = audioPipeline
         let isSeeking = seeking
         lock.unlock()
-        if !isSeeking {
-            try currentVideo.setRate(rate)
-            try currentAudio?.setRate(rate)
+        guard !isSeeking else { return }
+
+        try currentVideo.setRate(rate)
+        try currentAudio?.setRate(rate)
+
+        // AVSampleBufferRenderSynchronizer can still report a paused clock when
+        // a rate change races with renderer recovery. If the player is known to
+        // be running and its timeline has already started, reassert the requested
+        // rate once. Never override an explicit pause, seek, or stopped engine.
+        var resumeError: Error?
+        lock.lock()
+        let shouldReassertClock = started && !stopped && !userPaused && !seeking &&
+            videoPipeline === currentVideo &&
+            currentVideo.isClockStarted &&
+            playbackClock.rate == 0
+        if shouldReassertClock {
+            do {
+                try currentVideo.resume()
+            } catch {
+                resumeError = error
+            }
+        }
+        lock.unlock()
+
+        if let resumeError {
+            handleFailure(resumeError)
+            throw resumeError
         }
     }
 
@@ -636,11 +676,39 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         stopped = true
         audioRecoveryGeneration += 1
         let audio = audioPipeline
+        let video = videoPipeline
+        onFailure = nil
+        onPlaybackEnded = nil
         lock.unlock()
 
+        playbackClock.onAutomaticAudioFlush = nil
+        audio?.onFailure = nil
+        video.onFailure = nil
         playbackClock.pause()
         audio?.stop(flushFrom: mediaClock.currentTime)
-        videoPipeline.stop()
+        video.stop()
+    }
+
+    /// Waits for audio renderer flush and VideoToolbox invalidation before a
+    /// replacement episode allocates its own decoder/render queues.
+    public func stopAndWait() async {
+        lock.lock()
+        if !stopped {
+            stopped = true
+            audioRecoveryGeneration += 1
+        }
+        let audio = audioPipeline
+        let video = videoPipeline
+        onFailure = nil
+        onPlaybackEnded = nil
+        lock.unlock()
+
+        playbackClock.onAutomaticAudioFlush = nil
+        audio?.onFailure = nil
+        video.onFailure = nil
+        playbackClock.pause()
+        await audio?.stopAndFlush(from: mediaClock.currentTime)
+        await video.stopAndWait()
     }
 
     private func handleFailure(_ error: Error) {

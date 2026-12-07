@@ -156,7 +156,16 @@ public final class PlayerManager: ObservableObject {
             customEngineEligible: customMP4Engine != nil,
             failureReason: customEngineFallbackReason
         )
-        let active = customMP4Engine == nil ? "AVPlayer" : "BeixiaoguoPlaybackCore"
+        let active: String
+        if customMP4Engine != nil {
+            active = "BeixiaoguoPlaybackCore"
+        } else if avPlayer.currentItem != nil {
+            active = "AVPlayer"
+        } else if isLoading {
+            active = "NO_ACTIVE_ENGINE(starting-or-fallback-pending)"
+        } else {
+            active = "NO_ACTIVE_ENGINE"
+        }
         let fallback = customMP4Engine == nil
             ? (decision.fallbackReason?.rawValue ?? "customEngineUnavailable")
             : "none"
@@ -214,6 +223,9 @@ public final class PlayerManager: ObservableObject {
 
     public func playbackDiagnosticSnapshot() -> [String] {
         let item = avPlayer.currentItem
+        let itemStatus = customMP4Engine != nil
+            ? "not-attached(custom-engine-first)"
+            : (item.map { String(describing: $0.status) } ?? "no-item")
         let fastForward = item.map { value in
             value.status == .readyToPlay ? String(value.canPlayFastForward) : "UNKNOWN(not-ready)"
         } ?? "UNKNOWN(no-item)"
@@ -249,6 +261,7 @@ public final class PlayerManager: ObservableObject {
                 "customDecodeFPS=\(customVideoDecodeFPS), rendererEnqueueFPS=\(customRendererEnqueueFPS), droppedDecodedFrames=\(customMP4Engine.droppedDecodedVideoFrames), droppedDecodedFramesSource=displaySchedulerSkippedOlderDuePresentationFrames(not-VideoToolbox-decode-failure)",
                 "decodedQueue=\(customMP4Engine.bufferedDecodedVideoFrames), decodedVideoQueueCapacity=\(customMP4Engine.decodedVideoQueueCapacity), peakDecodedQueueFrames=\(customMP4Engine.peakBufferedDecodedVideoFrames), pendingCompressedSamples=\(customMP4Engine.pendingCompressedVideoSamples), submittedVideo=\(customMP4Engine.submittedVideoSamples), submittedAAC=\(customMP4Engine.submittedAudioSamples)",
                 "hardwareCodecSupported=\(customMP4Engine.hardwareCodecSupported), runtimeHardwareAccelerated=\(runtimeHardware), hardwareState=\(customMP4Engine.hardwareDiagnosticDescription)",
+                "customEngineState=\(customMP4Engine.playbackStateDiagnosticDescription)",
                 "audioRendererStatus=\(customMP4Engine.audioRendererStatusDescription)",
                 "audioRendererError=\(customMP4Engine.audioRendererErrorDescription ?? "none")",
                 "displayLayerStatus=\(customMP4Engine.displayLayerStatusDescription)",
@@ -267,7 +280,7 @@ public final class PlayerManager: ObservableObject {
             ]
         }
         var snapshot = [
-            "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(item.map { String(describing: $0.status) } ?? "no-item")",
+            "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(itemStatus)",
             "playbackEngine=\(playbackEngineDiagnostic)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
@@ -298,6 +311,8 @@ public final class PlayerManager: ObservableObject {
     private var currentPlaybackResult: PlaybackResult?
     private var currentStreamURL: String?
     private var currentAsset: AVURLAsset?
+    /// Candidate item is created for safe fallback but is not attached while the custom engine is active.
+    private var fallbackAVPlayerItem: AVPlayerItem?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
@@ -986,38 +1001,78 @@ public final class PlayerManager: ObservableObject {
         targetTime: CMTime? = nil,
         resume requestedResume: Bool? = nil
     ) async {
-        guard !isSwitchingToAVPlayer else { return }
-        guard let engine = customMP4Engine else { return }
+        guard !isSwitchingToAVPlayer, let engine = customMP4Engine else { return }
+        let requestGeneration = generation
+        let observedEpisodeID = currentEpisode?.id
         isSwitchingToAVPlayer = true
+        defer { isSwitchingToAVPlayer = false }
+
         let shouldResume = requestedResume ?? playbackIsActivelyPlaying
         let engineTime = targetTime ?? engine.mediaClock.currentTime
-        let seconds = engineTime.seconds.isFinite ? max(0, engineTime.seconds) : max(0, position)
+        let clockSeconds = engineTime.seconds
+        let lastKnownSeconds = position.isFinite ? max(0, position) : 0
+        // Never seek back to zero merely because the synchronizer was reset or
+        // stopped while the last confirmed UI position was still later in media.
+        let seconds: Double
+        if clockSeconds.isFinite, clockSeconds >= 0,
+           lastKnownSeconds == 0 || abs(clockSeconds - lastKnownSeconds) <= 1.0 {
+            seconds = max(0, clockSeconds)
+        } else {
+            seconds = lastKnownSeconds
+        }
+
         engine.onFailure = nil
         engine.onPlaybackEnded = nil
+        sampleBufferPiPSession?.stop()
+        sampleBufferPiPSession = nil
+        sampleBufferPiPEngine = nil
+        isCustomSampleBufferPiPActive = false
+        sampleBufferPiPDisplayPump.stop()
         customMP4Engine = nil
-        if sampleBufferPiPSession == nil {
-            sampleBufferPiPEngine = nil
-        }
         sampleBufferDisplayLayer = nil
         sampleBufferPresentationSize = nil
         isPlaying = false
-        engine.stop()
 
-        if avPlayer.currentItem != nil {
-            _ = await seekAVPlayer(to: CMTime(seconds: seconds, preferredTimescale: 600))
-            if shouldResume {
-                resumeAtSelectedSpeed(path: "custom_engine_fallback")
-            } else {
-                avPlayer.pause()
-            }
+        await engine.stopAndWait()
+        guard requestGeneration == generation,
+              currentEpisode?.id == observedEpisodeID else { return }
+
+        guard let item = fallbackAVPlayerItem else {
+            errorMessage = "自研播放核心已停止，但当前分集没有可用的 AVPlayer 回退项"
+            customEngineFallbackReason = routeReason
+            customEngineFallbackDetail = "\(reason); fallback item unavailable"
+            onDiagnostic?(errorMessage ?? reason)
+            return
         }
+
+        do {
+            let activated = try await activateAVPlayerFallbackItem(
+                item,
+                generation: requestGeneration,
+                resumeAt: seconds,
+                shouldResume: shouldResume,
+                resumePath: "custom_engine_fallback"
+            )
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID else { return }
+            guard activated else { return }
+        } catch {
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID else { return }
+            errorMessage = "自研播放核心失败，AVPlayer 回退也失败：\(error.localizedDescription)"
+            isPlaying = false
+            avPlayer.pause()
+            onDiagnostic?(errorMessage ?? reason)
+            recordPlaybackTelemetry("CUSTOM_ENGINE_FALLBACK_FAILED reason=\(reason) error=\(error.localizedDescription)")
+            return
+        }
+
         position = seconds
         isPlaying = shouldResume
         customEngineFallbackReason = routeReason
         customEngineFallbackDetail = reason
         recordPlaybackTelemetry("CUSTOM_ENGINE_FALLBACK reason=\(reason) position=\(String(format: "%.3f", seconds)) resume=\(shouldResume)")
         onDiagnostic?("自研播放核心已安全回退 AVPlayer：\(reason)")
-        isSwitchingToAVPlayer = false
     }
 
     /// Explicit speed-menu selection (and genuine external rate selection).
@@ -1040,9 +1095,10 @@ public final class PlayerManager: ObservableObject {
         let waitingReason = customMP4Engine == nil
             ? (avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")
             : "UNKNOWN(sample-buffer synchronizer has no AVPlayer waiting reason)"
+        let engineState = customMP4Engine?.playbackStateDiagnosticDescription ?? "engine=AVPlayer"
         recordPlaybackTelemetry(
             "PLAYBACK_RATE_CHANGE_RESULT engine=\(isUsingCustomMP4Engine ? "BeixiaoguoPlaybackCore" : "AVPlayer") targetSpeed=\(rate) actualRate=\(actualRate) " +
-            "timeControlStatus=\(playbackState) waitingReason=\(waitingReason)"
+            "timeControlStatus=\(playbackState) waitingReason=\(waitingReason) engineState=\(engineState)"
         )
     }
 
@@ -1115,6 +1171,11 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func updateHighRateDiagnosticTimer(for rate: Float) {
+        guard currentEpisode != nil,
+              customMP4Engine != nil || avPlayer.currentItem != nil else {
+            stopHighRateDiagnosticTimer()
+            return
+        }
         guard rate >= 2.0 else {
             stopHighRateDiagnosticTimer()
             return
@@ -1172,7 +1233,7 @@ public final class PlayerManager: ObservableObject {
         guard speed >= 2.0 else { return }
         guard let episodeID = currentEpisode?.id else {
             // Do not carry a rate baseline through a no-item/loading/dismissed period.
-            highRateSampleTracker.reset()
+            stopHighRateDiagnosticTimer()
             return
         }
 
@@ -1212,6 +1273,7 @@ public final class PlayerManager: ObservableObject {
 
         guard let item = avPlayer.currentItem else {
             highRateSampleTracker.reset()
+            stopHighRateDiagnosticTimer()
             return
         }
         let currentTime = avPlayer.currentTime().seconds
@@ -1358,7 +1420,9 @@ public final class PlayerManager: ObservableObject {
         clearDoubleSpeedStateForDismissal()
         generation += 1
         saveProgress()
-        stopCustomMP4Engine()
+        let outgoingEngine = detachCustomMP4EngineForStop()
+        let outgoingLoader = activeLoader
+        let outgoingAsset = currentAsset
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
         danmakuTask?.cancel()
@@ -1371,13 +1435,17 @@ public final class PlayerManager: ObservableObject {
         stopHighRateDiagnosticTimer()
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        fallbackAVPlayerItem = nil
         // The permanent iOS 16+ output belonged to the detached item; release our reference.
         currentVideoOutput = nil
         currentVideoOutputItem = nil
-        currentAsset?.cancelLoading()
         currentAsset = nil
-        activeLoader?.invalidate()
         activeLoader = nil
+        Task {
+            await outgoingEngine?.stopAndWait()
+            outgoingAsset?.cancelLoading()
+            outgoingLoader?.invalidate()
+        }
         currentPlaybackResult = nil
         currentStreamURL = nil
         isPresented = false
@@ -1421,16 +1489,28 @@ public final class PlayerManager: ObservableObject {
         generation += 1
         let requestGeneration = generation
         playbackEndHandledGeneration = nil
-        stopCustomMP4Engine()
-        customEngineFallbackReason = nil
-        customEngineFallbackDetail = nil
-        cancelPreviewGenerationWork()
+        isLoading = true
+        errorMessage = nil
+        completionMessage = nil
+
+        // Invalidate old observers and detach AVPlayer before opening the next
+        // progressive MP4. Automatic mode must not preflight the stream through
+        // AVPlayer and then fetch the same Range data again for the custom core.
         endVideoFrameCapture()
+        clearObservers()
+        avPlayer.pause()
+        avPlayer.replaceCurrentItem(with: nil)
+        fallbackAVPlayerItem = nil
+        currentVideoOutput = nil
+        currentVideoOutputItem = nil
+        cancelPreviewGenerationWork()
         cancelPrewarmTask()
         activeLoader?.setPlaybackRangeDiagnostics(enabled: false)
         activeLoader?.cancelPreload()
-        avPlayer.pause()
         isPlaying = false
+
+        await stopCustomMP4EngineAndWait()
+        guard requestGeneration == generation else { return }
 
         let outgoingIndex = currentIndex
         let outgoingEpisode = currentEpisode
@@ -1440,9 +1520,6 @@ public final class PlayerManager: ObservableObject {
         let outgoingStreamURL = currentStreamURL
         let outgoingAsset = currentAsset
 
-        isLoading = true
-        errorMessage = nil
-        completionMessage = nil
         if saveCurrentProgress, currentEpisode != nil { saveProgress() }
         onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episodeList[index].number)")
 
@@ -1511,22 +1588,7 @@ public final class PlayerManager: ObservableObject {
             }
 
             applyAudioPitchExperiment(to: item)
-
-            if #available(iOS 16.0, *) {
-                // Preserve the v1.0.37 iOS 16+ capture path and output pixel format.
-                let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-                ])
-                item.add(videoOutput)
-                currentVideoOutput = videoOutput
-                currentVideoOutputItem = item
-            } else {
-                // iOS 15 attaches its lower-overhead NV12 output only after vertical gesture intent.
-                currentVideoOutput = nil
-                currentVideoOutputItem = nil
-            }
-
-            clearObservers()
+            fallbackAVPlayerItem = item
 
             // Park the outgoing episode inside the sliding window instead of discarding it,
             // so swiping back to recently watched episodes hits RAM immediately.
@@ -1567,7 +1629,10 @@ public final class PlayerManager: ObservableObject {
 
             if let newLoader {
                 newLoader.setPlaybackRangeDiagnostics(enabled: true) { [weak self] event in
-                    Task { @MainActor [weak self] in self?.recordPlaybackTelemetry(event) }
+                    Task { @MainActor [weak self] in
+                        guard let self, requestGeneration == self.generation else { return }
+                        self.recordPlaybackTelemetry(event)
+                    }
                 }
             }
             activeLoader = newLoader
@@ -1594,23 +1659,13 @@ public final class PlayerManager: ObservableObject {
             }
 
             pruneStandbyCachesForWindow()
-            avPlayer.replaceCurrentItem(with: item)
-
             position = max(0, resumeAt)
             duration = 0
             lastProgressWriteSecond = -Double.infinity
-            installObservers(for: item)
-            try await waitUntilReadyToPlay(item, generation: requestGeneration)
-            guard requestGeneration == generation else { return }
-            logReadyItemMetadata(item)
 
-            if resumeAt > 0 {
-                await avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
-            }
-            guard requestGeneration == generation else { return }
-
-            let itemDuration = item.duration.seconds
-            if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
+            // Try the RAM-backed MP4 engine before attaching any AVPlayerItem.
+            // HLS, AVPlayer-only policy, unsupported codecs and parser failures
+            // route through the common AVPlayer fallback helper below.
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
                 using: newLoader,
                 resumeAt: resumeAt,
@@ -1618,13 +1673,25 @@ public final class PlayerManager: ObservableObject {
                 shouldAutoplay: shouldAutoplay
             )
             guard requestGeneration == generation else { return }
-            if !shouldAutoplay {
-                customMP4Engine?.pause()
-                avPlayer.pause()
-                isPlaying = false
-            } else if !customEngineActivated {
-                resumeAtSelectedSpeed(path: "resume_new_item")
+
+            if customEngineActivated {
+                if !shouldAutoplay {
+                    customMP4Engine?.pause()
+                    avPlayer.pause()
+                    isPlaying = false
+                }
+            } else {
+                let fallbackActivated = try await activateAVPlayerFallbackItem(
+                    item,
+                    generation: requestGeneration,
+                    resumeAt: resumeAt,
+                    shouldResume: shouldAutoplay,
+                    resumePath: "resume_new_item"
+                )
+                guard requestGeneration == generation else { return }
+                guard fallbackActivated else { return }
             }
+
             onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
             saveProgress()
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
@@ -1632,6 +1699,7 @@ public final class PlayerManager: ObservableObject {
         } catch {
             guard requestGeneration == generation else { return }
             errorMessage = error.localizedDescription
+            isPlaying = false
             onDiagnostic?("播放失败：\(error.localizedDescription)")
         }
     }
@@ -1645,15 +1713,16 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
-    private func stopCustomMP4Engine() {
+    private func detachCustomMP4EngineForStop() -> CustomMP4Engine? {
         sampleBufferPiPDisplayPump.stop()
         sampleBufferPiPSession?.stop()
+        sampleBufferPiPSession = nil
+        sampleBufferPiPEngine = nil
         isCustomSampleBufferPiPActive = false
-        if let engine = customMP4Engine {
-            engine.onFailure = nil
-            engine.onPlaybackEnded = nil
-            engine.stop()
-        }
+
+        let engine = customMP4Engine
+        engine?.onFailure = nil
+        engine?.onPlaybackEnded = nil
         customMP4Engine = nil
         sampleBufferDisplayLayer = nil
         sampleBufferPresentationSize = nil
@@ -1662,6 +1731,15 @@ public final class PlayerManager: ObservableObject {
         customMetricsEnqueueCount = 0
         customVideoDecodeFPS = 0
         customRendererEnqueueFPS = 0
+        return engine
+    }
+
+    private func stopCustomMP4Engine() {
+        detachCustomMP4EngineForStop()?.stop()
+    }
+
+    private func stopCustomMP4EngineAndWait() async {
+        await detachCustomMP4EngineForStop()?.stopAndWait()
     }
 
 #if os(iOS)
@@ -1678,6 +1756,7 @@ public final class PlayerManager: ObservableObject {
         generation requestGeneration: Int,
         shouldAutoplay: Bool = true
     ) async -> Bool {
+        guard requestGeneration == generation else { return false }
         let contentType: PlaybackContentType
         if currentStreamIsHLS == true {
             contentType = .hls
@@ -1712,6 +1791,7 @@ public final class PlayerManager: ObservableObject {
             return false
         }
 
+        let observedEpisodeID = currentEpisode?.id
         let engine: CustomMP4Engine
         do {
 #if os(iOS)
@@ -1723,13 +1803,17 @@ public final class PlayerManager: ObservableObject {
                 audioPitchAlgorithm: audioPitchAlgorithm
             )
         } catch {
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID else { return false }
             customEngineFallbackReason = .customEngineInitializationFailed
             customEngineFallbackDetail = error.localizedDescription
-            onDiagnostic?("自研 MP4 引擎初始化失败，保留 AVPlayer：\(error.localizedDescription)")
+            recordPlaybackTelemetry("CUSTOM_ENGINE_OPEN_FAILED sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") error=\(error.localizedDescription)")
+            onDiagnostic?("自研 MP4 引擎初始化失败，回退 AVPlayer：\(error.localizedDescription)")
             return false
         }
-        guard requestGeneration == generation else {
-            engine.stop()
+        guard requestGeneration == generation,
+              currentEpisode?.id == observedEpisodeID else {
+            await engine.stopAndWait()
             return false
         }
 
@@ -1741,14 +1825,17 @@ public final class PlayerManager: ObservableObject {
         customEngineFallbackDetail = nil
         engine.onFailure = { [weak self, weak engine] error in
             Task { @MainActor [weak self, weak engine] in
-                guard let self, let engine, self.customMP4Engine === engine else { return }
+                guard let self,
+                      let engine,
+                      self.generation == requestGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.customMP4Engine === engine else { return }
                 await self.fallbackToAVPlayer(
                     reason: "CustomMP4Engine decode/audio/render failure: \(error.localizedDescription)",
                     routeReason: .customEngineInitializationFailed
                 )
             }
         }
-        let observedEpisodeID = currentEpisode?.id
         engine.onPlaybackEnded = { [weak self, weak engine] in
             Task { @MainActor [weak self, weak engine] in
                 guard let self, let engine, let observedEpisodeID else { return }
@@ -1771,31 +1858,139 @@ public final class PlayerManager: ObservableObject {
                 }
                 if shouldAutoplay { try engine.resume() }
             }
-            guard requestGeneration == generation, customMP4Engine === engine else {
-                engine.stop()
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID,
+                  customMP4Engine === engine else {
+                engine.onFailure = nil
+                engine.onPlaybackEnded = nil
+                await engine.stopAndWait()
                 return false
             }
             // Only attach the renderer after engine.start and any saved-position seek succeed.
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
+            let itemDuration = engine.duration.seconds
+            if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
+            let trackDurations = engine.demuxer.videoTrack?.samples.map(\.duration) ?? []
+            let nominalFrameInterval = PlaybackDecodeAheadPolicy.medianPositiveFrameInterval(trackDurations)
+            let sourceFPS: String
+            if let interval = nominalFrameInterval {
+                let seconds = CMTimeGetSeconds(interval)
+                sourceFPS = seconds.isFinite && seconds > 0
+                    ? String(format: "%.2f", 1.0 / seconds)
+                    : "UNKNOWN"
+            } else {
+                sourceFPS = "UNKNOWN"
+            }
+            let presentationSize = engine.videoPresentationSize
+            let resolution = "\(Int(presentationSize.width.rounded()))x\(Int(presentationSize.height.rounded()))"
+            recordPlaybackTelemetry(
+                "CUSTOM_MEDIA_METADATA sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") " +
+                "codec=\(engine.videoCodecIdentifier) audioCodec=\(engine.audioCodecIdentifier ?? "none") " +
+                "resolution=\(resolution) sourceFPS=\(sourceFPS) " +
+                "hardwareCodecSupported=\(engine.hardwareCodecSupported) runtimeHardwareAccelerated=\(engine.hardwareAccelerationEnabled.map { String($0) } ?? "UNKNOWN")"
+            )
             avPlayer.pause()
             isPlaying = shouldAutoplay
-            recordPlaybackTelemetry("CUSTOM_ENGINE_ACTIVE codec=\(engine.videoCodecIdentifier) audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(shouldAutoplay)")
+            recordPlaybackTelemetry(
+                "CUSTOM_ENGINE_ACTIVE sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") " +
+                "engineID=\(String(describing: ObjectIdentifier(engine))) codec=\(engine.videoCodecIdentifier) " +
+                "audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(shouldAutoplay) " +
+                "state=\(engine.playbackStateDiagnosticDescription)"
+            )
+            updateHighRateDiagnosticTimer(for: speed)
             onDiagnostic?("自研播放核心已接管 progressive MP4：\(engine.videoCodecIdentifier)")
             return true
         } catch {
             engine.onFailure = nil
-            engine.stop()
+            engine.onPlaybackEnded = nil
             if customMP4Engine === engine {
                 customMP4Engine = nil
                 sampleBufferDisplayLayer = nil
                 sampleBufferPresentationSize = nil
             }
+            await engine.stopAndWait()
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID else { return false }
             customEngineFallbackReason = .customEngineInitializationFailed
             customEngineFallbackDetail = error.localizedDescription
+            recordPlaybackTelemetry("CUSTOM_ENGINE_START_FAILED sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") error=\(error.localizedDescription)")
             onDiagnostic?("自研播放核心启动/seek 失败，回退 AVPlayer：\(error.localizedDescription)")
             return false
         }
+    }
+
+    private func prepareAVPlayerItemVideoOutput(_ item: AVPlayerItem) {
+        guard currentVideoOutputItem !== item else { return }
+        currentVideoOutput = nil
+        currentVideoOutputItem = nil
+#if os(iOS)
+        if #available(iOS 16.0, *) {
+            // Keep the permanent BGRA path for iOS 16+ only when AVPlayer is
+            // actually selected. Custom-engine-first startup does not attach it.
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            item.add(output)
+            currentVideoOutput = output
+            currentVideoOutputItem = item
+        }
+#endif
+    }
+
+    private func activateAVPlayerFallbackItem(
+        _ item: AVPlayerItem,
+        generation requestGeneration: Int,
+        resumeAt: Double,
+        shouldResume: Bool,
+        resumePath: String
+    ) async throws -> Bool {
+        guard requestGeneration == generation else { return false }
+        guard fallbackAVPlayerItem === item else {
+            throw AppError("当前分集的 AVPlayer 回退项已被新播放会话替换")
+        }
+
+        if avPlayer.currentItem !== item {
+            avPlayer.pause()
+            clearObservers()
+            prepareAVPlayerItemVideoOutput(item)
+            avPlayer.replaceCurrentItem(with: item)
+            installObservers(for: item)
+        } else if currentVideoOutputItem !== item {
+            prepareAVPlayerItemVideoOutput(item)
+        }
+
+        try await waitUntilReadyToPlay(item, generation: requestGeneration)
+        guard requestGeneration == generation,
+              fallbackAVPlayerItem === item,
+              avPlayer.currentItem === item else { return false }
+        logReadyItemMetadata(item)
+
+        if resumeAt > 0 {
+            let didSeek = await seekAVPlayer(
+                to: CMTime(seconds: resumeAt, preferredTimescale: 600)
+            )
+            guard requestGeneration == generation,
+                  fallbackAVPlayerItem === item,
+                  avPlayer.currentItem === item else { return false }
+            guard didSeek else {
+                throw AppError("AVPlayer 回退后无法恢复到上次播放位置")
+            }
+        }
+
+        let itemDuration = item.duration.seconds
+        if itemDuration.isFinite, itemDuration > 0 {
+            duration = itemDuration
+        }
+        position = max(0, resumeAt)
+        if shouldResume {
+            resumeAtSelectedSpeed(path: resumePath)
+        } else {
+            avPlayer.pause()
+            isPlaying = false
+        }
+        updateHighRateDiagnosticTimer(for: speed)
+        return true
     }
 
     private func waitUntilReadyToPlay(_ item: AVPlayerItem, generation: Int) async throws {
@@ -2002,7 +2197,11 @@ public final class PlayerManager: ObservableObject {
             queue: .main
         ) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.generation == observedGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.avPlayer.currentItem === item,
+                      self.fallbackAVPlayerItem === item else { return }
                 let secondsDuration = item.duration.seconds
                 self.duration = secondsDuration.isFinite ? max(0, secondsDuration) : 0
                 guard self.customMP4Engine == nil else { return }
@@ -2018,7 +2217,10 @@ public final class PlayerManager: ObservableObject {
 
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.generation == observedGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.fallbackAVPlayerItem === item else { return }
                 switch item.status {
                 case .readyToPlay:
                     if self.avPlayer.currentItem === item { self.logReadyItemMetadata(item) }
@@ -2037,7 +2239,12 @@ public final class PlayerManager: ObservableObject {
 
         playerStatusObservation = avPlayer.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.customMP4Engine == nil else { return }
+                guard let self,
+                      self.generation == observedGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.fallbackAVPlayerItem === item,
+                      self.avPlayer.currentItem === item,
+                      self.customMP4Engine == nil else { return }
                 self.isPlaying = player.timeControlStatus == .playing
                 if player.timeControlStatus == .playing {
 #if os(iOS)
@@ -2093,8 +2300,14 @@ public final class PlayerManager: ObservableObject {
         ) { [weak self] note in
             let detail = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
             Task { @MainActor [weak self] in
-                self?.errorMessage = detail ?? "视频播放失败，请检查网络或更换清晰度"
-                self?.onDiagnostic?("播放结束失败：\(detail ?? "未知错误")")
+                guard let self,
+                      self.generation == observedGeneration,
+                      self.currentEpisode?.id == observedEpisodeID,
+                      self.fallbackAVPlayerItem === item,
+                      self.avPlayer.currentItem === item else { return }
+                self.errorMessage = detail ?? "视频播放失败，请检查网络或更换清晰度"
+                self.isPlaying = false
+                self.onDiagnostic?("播放结束失败：\(detail ?? "未知错误")")
             }
         }
     }
