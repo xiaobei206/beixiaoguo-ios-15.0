@@ -1109,12 +1109,28 @@ assert "lastDanmakuBoundClockID" in manager
 assert "lastDanmakuRendererBindingState" in manager
 assert "DANMAKU_CLOCK_BIND" in manager and "DANMAKU_CLOCK_UNBIND" in manager
 assert "danmakuClockMatchesPlayback" in manager
-assert "danmakuClockTime=UNKNOWN(view-private-clock)" in manager
+assert "danmakuClockTime=" in manager
+assert "playbackClockTime=" in manager
+assert "playbackClockRate=" in manager
+assert "seq=" in manager and "monotonic=" in manager
+assert "DANMAKU_RENDER_EVENT_SUPPRESSED" in manager
+assert "isVisualPresentationSuppressed" in manager
+assert "DanmakuRenderIdentity" in manager and "danmakuRevision=" in manager
+assert "RAM_PREFETCH reused state=in-flight" in manager
+assert "RAM_PREFETCH cache-hit" in manager
+assert "applicationWillResignActive" in manager
 assert "danmakuClockBindingState=" in manager
 assert "reportDanmakuClockUnbinding" in screen
 assert "private var sourceClock: PlaybackMediaClock?" in screen
 assert "private weak var sourceClock" not in screen
 assert "DANMAKU_RENDER_EMIT" in screen and "reportDanmakuRenderEvent" in manager
+assert "window-detached" in screen and "stopDisplayLink()" in screen
+assert "applicationIsActive" in screen and "onCanRenderCurrentIdentity" in screen
+assert "gate-open-context-recheck" in screen
+assert "playbackGeneration: player.playbackSessionGeneration" in screen
+assert "danmakuGeneration: player.danmakuGeneration" in screen
+assert "danmakuRevision: player.danmakuRevision" in screen
+assert "fallbackReason=\\(fallback)" in manager
 assert "routeReason = .customEngineStartupFailed" in manager
 assert "routeReason = .customEnginePlaybackStalled" in manager
 

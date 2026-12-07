@@ -1,3 +1,17 @@
+
+## 2026-12-07 · v1.0.54 弹幕呈现状态机 / Renderer 生命周期修复（PR 候选）
+
+基线：正式 v1.0.53（Build 53），main `f886bbf7a429970ab60b3d151dda9255f86d649d`。本项针对 2026-12-07 真机诊断中“自研 Progressive MP4 首帧与弹幕加载成功，但 Overlay 没有自动挂载”的问题；这是单 PR 候选，不代表发布完成。
+
+- 将播放会话、视觉呈现和弹幕数据拆开标识：独立 `playbackGeneration`、`presentationGeneration`、`danmakuGeneration` 与 `danmakuRevision`。Gate 状态发布为 PlayerManager 响应式字段；Gate closed → open 明确触发 Context 再评估，不依赖后续布局或 AVPlayer view 重建。
+- Renderer 绑定及每次 `DANMAKU_RENDER_EMIT` / `DANMAKU_RENDER_TICK` 前核对 session / episode / engine / generation 与当前 playback clock。日志在事件发生时同步捕获单调递增 `seq`、monotonic uptime、状态及两个时钟 ID / 时间 / rate；失效身份会被抑制并记录，不再把旧引擎时钟输出当作当前事件。
+- `willResignActive`、后台及 `window=detached` 提前停止弹幕视觉调度与 `CADisplayLink`，清掉 active layers，但不再为了视觉层停止而强制 AVPlayer 回退；保留原有引擎音频 / 中断处理路径。
+- RAM 预取只做幂等编排：同会话/同配置的 in-flight task 复用，已解析资源/已达缓存目标记为 `cache-hit`，保留现有 `StreamLoader`、内存上限、淘汰策略与预取算法。
+- 增加纯策略身份 / 生命周期测试与静态回归断言。版本候选更新为 1.0.54 / Build 54；未修改解码器、hvc1 路径、Range 加载 / 缓存机制或 RAM 配额算法。
+- **验收状态：BLOCKED / NOT VERIFIED。** 该分支仍须由 PR CI 完成静态检查、SwiftPM 单测、模拟器 Release 与 Device Archive/IPA 编译；即使 CI 成功也不等于真机验收。iPhone 真机上自研核心独立播放、弹幕挂载/时钟、连续切集、前后台恢复、AVPlayer 音频行为及 RAM 预取复用尚未验证，不以 AVPlayer 回退后的恢复作为通过标准。PR URL、最终 commit SHA 与 CI Run 会在检查确实结束后回填。
+
+---
+
 ## 2026-12-07 · v1.0.53 候选：iPhone 11 竖屏满高视频弹幕未挂载
 
 基线：v1.0.52 发布提升提交 `039a152d68ad514e948c9da6ea15e4ee68b89a9a`。用户确认无弹幕日志来自 Build 52 的 ACTION 诊断，不按旧包处理。

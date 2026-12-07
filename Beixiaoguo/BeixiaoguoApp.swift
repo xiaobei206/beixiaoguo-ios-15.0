@@ -44,6 +44,7 @@ struct BeixiaoguoApp: App {
                     case .active:
                         model.player.applicationWillEnterForeground()
                     case .inactive:
+                        model.player.applicationWillResignActive()
                         model.player.saveProgress()
                     @unknown default:
                         model.player.saveProgress()
