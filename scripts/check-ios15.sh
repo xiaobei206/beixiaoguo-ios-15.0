@@ -883,7 +883,7 @@ assert "cancelAllCGImageGeneration()" in preview
 assert "numberOfDroppedVideoFrames" in screen, "Diagnostics must expose dropped video frames when available."
 assert "avPlayerRate=" in manager, "Diagnostics must expose the actual AVPlayer rate independently of the active engine rate."
 assert "reasonForWaitingToPlay" in screen, "Diagnostics must expose the AVPlayer wait reason."
-assert manager.count("AVPlayerItemVideoOutput(") == 2, "Diagnostics must not add a third AVPlayerItemVideoOutput."
+assert manager.count("AVPlayerItemVideoOutput(pixelBufferAttributes: [") == 2, "Keep exactly the legacy iOS 15 NV12 and iOS 16+ BGRA output instances."
 stream = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()
 assert "STREAM_RANGE window=1s" in stream, "Missing one-second Range telemetry."
 assert "data.requestedOffset" in stream and "prefixDeliveredBytes" in stream and "networkDeliveredBytes" in stream, "Missing Range and prefix/CDN counters."
