@@ -1,3 +1,12 @@
+## v1.0.55 · 修复自研引擎弹幕 Renderer 未挂载（Build 55 · iOS 15.0+）
+
+- 修复自研 Sample Buffer 播放期间弹幕渲染器停留在 `not-mounted` 的几何依赖：自研引擎按当前视频区域尺寸和 Sample Buffer presentation size 计算 `effectiveVideoRect`；尺寸无效时保持无效，不再回退到可能过期的 AVPlayer rect。
+- UIKit 视频矩形、presentation-state 和 ready 回调改为异步交付，并在状态写入前复核 session、presentation generation、episode 和 engine 身份，避免在 UIKit/SwiftUI 更新事务内同步修改 SwiftUI 状态，也阻止旧播放回调污染新分集。
+- presentation identity 改变时重置矩形报告缓存；弹幕 renderer mount/unmount、媒体时钟绑定与诊断使用 generation 和 renderer identity 进行隔离。
+- 增加 iOS 15 静态回归检查，覆盖自研引擎几何计算、异步回调身份保护、ready/rect 状态写入顺序和 renderer 生命周期事件。
+- 本版不修改 `BeixiaoguoPlaybackCore`、解码器、VideoToolbox、AAC、共享播放时钟、seek、pause/resume 或播放倍速管线。
+- CI 构建与正式 Release 资产状态以本版发布工作流的最终结果为准；CI 不能替代 iPhone 11 / iOS 15.7 真机确认弹幕实际显示、时钟绑定和连续切集同步。
+
 ## v1.0.54 · P0 播放器与弹幕修复重打包验证版（Build 54 · iOS 15.0+）
 
 - 重新生成独立的 v1.0.54 / Build 54 安装包，用于与此前 v1.0.53 安装版本明确区分。
