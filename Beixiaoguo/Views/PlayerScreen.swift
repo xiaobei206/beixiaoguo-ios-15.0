@@ -3368,68 +3368,60 @@ private struct DanmakuRenderItem {
     let offsetMs: Double
 }
 
+private struct DanmakuRenderEventContext {
+    let identity: DanmakuRenderIdentity
+    let rendererID: String
+    let danmakuClockID: String
+    let danmakuClockTime: Double
+    let danmakuClockRate: Double
+    let rendererRunning: Bool
+    let windowAttached: Bool
+}
+
 private struct DanmakuOverlay: UIViewRepresentable {
     let player: PlayerManager
     let clockIdentity: ObjectIdentifier
     let engineID: String
     let sessionID: Int
+    let playbackGeneration: Int
+    let presentationGeneration: Int
     let episodeID: String
-    let generation: Int
-    let revision: Int
+    let danmakuGeneration: Int
+    let danmakuRevision: Int
     let showDanmaku: Bool
+
+    private var identity: DanmakuRenderIdentity {
+        DanmakuRenderIdentity(
+            sessionID: sessionID,
+            episodeID: episodeID,
+            engineID: engineID,
+            playbackGeneration: playbackGeneration,
+            presentationGeneration: presentationGeneration,
+            danmakuGeneration: danmakuGeneration,
+            danmakuRevision: danmakuRevision
+        )
+    }
 
     final class Coordinator {
         private var clockIdentity: ObjectIdentifier?
-        private var engineID = ""
-        private var sessionID = Int.min
-        private var episodeID = ""
-        private var generation = Int.min
-        private var revision = Int.min
+        private var identity: DanmakuRenderIdentity?
         private var enabled: Bool?
 
-        func record(
-            clockIdentity: ObjectIdentifier,
-            engineID: String,
-            sessionID: Int,
-            episodeID: String,
-            generation: Int,
-            revision: Int,
-            enabled: Bool
-        ) {
+        func record(clockIdentity: ObjectIdentifier, identity: DanmakuRenderIdentity, enabled: Bool) {
             self.clockIdentity = clockIdentity
-            self.engineID = engineID
-            self.sessionID = sessionID
-            self.episodeID = episodeID
-            self.generation = generation
-            self.revision = revision
+            self.identity = identity
             self.enabled = enabled
         }
 
         func needsRefresh(
             clockIdentity nextClockIdentity: ObjectIdentifier,
-            engineID nextEngineID: String,
-            sessionID nextSessionID: Int,
-            episodeID nextEpisodeID: String,
-            generation nextGeneration: Int,
-            revision nextRevision: Int,
+            identity nextIdentity: DanmakuRenderIdentity,
             enabled nextEnabled: Bool
         ) -> Bool {
             guard clockIdentity != nextClockIdentity ||
-                  engineID != nextEngineID ||
-                  sessionID != nextSessionID ||
-                  episodeID != nextEpisodeID ||
-                  generation != nextGeneration ||
-                  revision != nextRevision ||
+                  identity != nextIdentity ||
                   enabled != nextEnabled else { return false }
-            record(
-                clockIdentity: nextClockIdentity,
-                engineID: nextEngineID,
-                sessionID: nextSessionID,
-                episodeID: nextEpisodeID,
-                generation: nextGeneration,
-                revision: nextRevision,
-                enabled: nextEnabled
-            )
+            record(clockIdentity: nextClockIdentity, identity: nextIdentity, enabled: nextEnabled)
             return true
         }
     }
@@ -3437,17 +3429,33 @@ private struct DanmakuOverlay: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     private func installCallbacks(on view: DanmakuDrawingView) {
-        view.onDiagnostic = { [weak player] report in
-            if report.hasPrefix("DANMAKU_RENDER_EMIT ") || report.hasPrefix("DANMAKU_RENDER_TICK ") {
-                player?.reportDanmakuRenderEvent(report)
-            } else {
-                player?.reportDanmakuRenderDiagnostic(report)
-            }
+        view.onCanRenderCurrentIdentity = { [weak player, weak view] in
+            guard let player, let view else { return false }
+            return player.isCurrentDanmakuRenderer(
+                identity: view.currentRenderIdentity(),
+                danmakuClockID: view.currentDanmakuClockID(),
+                rendererID: view.rendererID
+            )
         }
-        view.onClockUnbind = { [weak player] clock, sessionID, episodeID, generation, rendererID, reason in
+        view.onDiagnostic = { [weak player] report in
+            player?.reportDanmakuRenderDiagnostic(report)
+        }
+        view.onRenderEvent = { [weak player] report, event in
+            player?.reportDanmakuRenderEvent(
+                report,
+                identity: event.identity,
+                rendererID: event.rendererID,
+                danmakuClockID: event.danmakuClockID,
+                danmakuClockTime: event.danmakuClockTime,
+                danmakuClockRate: event.danmakuClockRate,
+                rendererRunning: event.rendererRunning,
+                windowAttached: event.windowAttached
+            )
+        }
+        view.onClockUnbind = { [weak player] clock, identity, rendererID, reason in
             player?.reportDanmakuClockUnbinding(
-                clock: clock, sessionID: sessionID, episodeID: episodeID,
-                generation: generation, rendererID: rendererID, unbindReason: reason
+                clock: clock, identity: identity,
+                rendererID: rendererID, unbindReason: reason
             )
         }
     }
@@ -3456,57 +3464,44 @@ private struct DanmakuOverlay: UIViewRepresentable {
         let view = DanmakuDrawingView()
         installCallbacks(on: view)
         let clock = player.playbackMediaClock
+        let currentIdentity = identity
         context.coordinator.record(
             clockIdentity: clockIdentity,
-            engineID: engineID,
-            sessionID: sessionID,
-            episodeID: episodeID,
-            generation: generation,
-            revision: revision,
+            identity: currentIdentity,
             enabled: showDanmaku
+        )
+        // Bind the immutable identity before the first update can schedule a layer.
+        player.reportDanmakuClockBinding(
+            clock: clock, identity: currentIdentity,
+            rendererID: view.rendererID, bindReason: "makeUIView"
         )
         view.update(
             clock: clock,
             comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
-            sessionID: sessionID,
-            episodeID: episodeID,
-            generation: generation,
-            revision: revision,
-            enabled: showDanmaku,
-            engineID: engineID
-        )
-        player.reportDanmakuClockBinding(
-            clock: clock, sessionID: sessionID, episodeID: episodeID,
-            generation: generation, rendererID: view.rendererID, bindReason: "makeUIView"
+            identity: currentIdentity,
+            enabled: showDanmaku
         )
         return view
     }
 
     func updateUIView(_ view: DanmakuDrawingView, context: Context) {
         let clock = player.playbackMediaClock
+        let currentIdentity = identity
         guard context.coordinator.needsRefresh(
             clockIdentity: clockIdentity,
-            engineID: engineID,
-            sessionID: sessionID,
-            episodeID: episodeID,
-            generation: generation,
-            revision: revision,
+            identity: currentIdentity,
             enabled: showDanmaku
         ) else { return }
         installCallbacks(on: view)
+        player.reportDanmakuClockBinding(
+            clock: clock, identity: currentIdentity,
+            rendererID: view.rendererID, bindReason: "updateUIView"
+        )
         view.update(
             clock: clock,
             comments: player.danmaku.map { DanmakuRenderItem(text: $0.text, offsetMs: Double($0.offsetMs)) },
-            sessionID: sessionID,
-            episodeID: episodeID,
-            generation: generation,
-            revision: revision,
-            enabled: showDanmaku,
-            engineID: engineID
-        )
-        player.reportDanmakuClockBinding(
-            clock: clock, sessionID: sessionID, episodeID: episodeID,
-            generation: generation, rendererID: view.rendererID, bindReason: "updateUIView"
+            identity: currentIdentity,
+            enabled: showDanmaku
         )
     }
 
