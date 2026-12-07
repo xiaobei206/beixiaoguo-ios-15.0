@@ -610,7 +610,7 @@ struct PlayerScreen: View {
                         .onAppear {
                             let placement = portraitDanmakuCanSitAboveVideo ? "above-video" : "inside-video-top"
                             player.reportDanmakuRenderDiagnostic(
-                                "overlay-container-mounted,orientation=portrait,placement=\\(placement)"
+                                "overlay-container-mounted,orientation=portrait,placement=\(placement)"
                             )
                         }
                         .onDisappear { player.reportDanmakuRenderDiagnostic("overlay-container-disappeared,orientation=portrait") }

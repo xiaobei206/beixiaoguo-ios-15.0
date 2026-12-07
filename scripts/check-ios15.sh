@@ -486,7 +486,7 @@ grep -Fq 'eligible-portrait-inside-video-top' Beixiaoguo/Views/PlayerScreen.swif
   echo "Portrait geometry diagnostics must identify the in-video fallback instead of reporting the overlay as ineligible."
   exit 1
 }
-grep -Fq 'placement=\\(placement)' Beixiaoguo/Views/PlayerScreen.swift || {
+grep -Fq 'placement=\(placement)' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Portrait overlay mount diagnostics must state which placement branch was used."
   exit 1
 }
