@@ -472,7 +472,9 @@ public final class PlayerManager: ObservableObject {
         } else {
             active = "NO_ACTIVE_ENGINE"
         }
-        let decision = PlaybackEngineRouter.route(
+        // Keep the live-engine eligibility calculation, but do not turn a hypothetical
+        // routing decision into a historical fallback event in idle/normal playback.
+        _ = PlaybackEngineRouter.route(
             contentType: contentType,
             policy: labConfig.enginePolicy,
             customEngineEligible: customMP4Engine != nil,
@@ -480,9 +482,7 @@ public final class PlayerManager: ObservableObject {
         )
         let noActivePlayback = currentEpisode == nil && !isLoading &&
             avPlayer.currentItem == nil && customMP4Engine == nil
-        let fallback = noActivePlayback
-            ? "none"
-            : (customEngineFallbackReason?.rawValue ?? decision.fallbackReason?.rawValue ?? "none")
+        let fallback = noActivePlayback ? "none" : (customEngineFallbackReason?.rawValue ?? "none")
         let detail = noActivePlayback || customEngineFallbackReason == nil
             ? ""
             : (customEngineFallbackDetail.map { ", fallbackDetail=\($0)" } ?? "")
