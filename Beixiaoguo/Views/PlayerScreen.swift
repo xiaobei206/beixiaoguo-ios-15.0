@@ -3580,6 +3580,7 @@ private final class DanmakuDrawingView: UIView {
         let identityChanged = sourceSessionID != sessionID ||
             sourceEpisodeID != episodeID || engineChanged
         if identityChanged {
+            didReportFirstDisplayLinkTick = false
             sourceSessionID = sessionID
             sourceEpisodeID = episodeID
         }
