@@ -282,7 +282,7 @@ public final class PlayerManager: ObservableObject {
         var snapshot = [
             "episode=\(currentEpisode.map { String($0.number) } ?? "UNKNOWN"), stream=\(stream), itemStatus=\(itemStatus)",
             "playbackEngine=\(playbackEngineDiagnostic)",
-            "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision)",
+            "danmakuEnabled=\(showDanmaku), danmakuCount=\(danmaku.count), danmakuGeneration=\(danmakuGeneration), danmakuRevision=\(danmakuRevision), danmakuLoadStatus=\(danmakuLoadStatus), danmakuRequestID=\(danmakuRequestID), danmakuTaskActive=\(danmakuTask != nil)",
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
@@ -323,6 +323,8 @@ public final class PlayerManager: ObservableObject {
     private var preferredQuality: String?
     private var generation = 0
     private var danmakuTask: Task<Void, Never>?
+    private var danmakuRequestID = 0
+    private var danmakuLoadStatus = "idle"
     private var prewarmTask: Task<Void, Never>?
     private var prewarmTaskID: UUID?
     private var prefetchLoaders: [Int: StreamLoader] = [:]
@@ -1321,6 +1323,8 @@ public final class PlayerManager: ObservableObject {
         if enabled, let series = currentSeries, let episode = currentEpisode {
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
         } else {
+            danmakuRequestID += 1
+            danmakuLoadStatus = "disabled"
             danmakuTask?.cancel()
             danmakuTask = nil
             danmaku = []
@@ -1489,6 +1493,13 @@ public final class PlayerManager: ObservableObject {
 
         generation += 1
         let requestGeneration = generation
+        danmakuRequestID += 1
+        danmakuTask?.cancel()
+        danmakuTask = nil
+        danmakuLoadStatus = "waiting-for-episode"
+        danmaku = []
+        danmakuGeneration += 1
+        danmakuRevision += 1
         playbackEndHandledGeneration = nil
         isLoading = true
         errorMessage = nil
@@ -1663,30 +1674,6 @@ public final class PlayerManager: ObservableObject {
             position = max(0, resumeAt)
             duration = 0
             lastProgressWriteSecond = -Double.infinity
-
-            // iOS 15 retains the v1.0.49 readiness order: attach and prepare the
-            // AVPlayerItem first, then hand the same RAM-backed source to the custom
-            // engine. On iOS 16+ keep custom-engine-first startup to avoid redundant
-            // AVFoundation preflight. The candidate remains attached but paused while
-            // SampleBuffer owns the visible surface, and is ready for safe fallback.
-#if os(iOS)
-            if #available(iOS 16.0, *) {
-                // Custom-engine-first startup remains enabled on iOS 16 and newer.
-            } else if !stream.hls, newLoader != nil, labConfig.enginePolicy == .automatic {
-                let preflighted = try await activateAVPlayerFallbackItem(
-                    item,
-                    generation: requestGeneration,
-                    resumeAt: resumeAt,
-                    shouldResume: false,
-                    resumePath: "ios15_custom_core_preflight"
-                )
-                guard requestGeneration == generation else { return }
-                guard preflighted else { return }
-                recordPlaybackTelemetry(
-                    "IOS15_AVPLAYER_READY_PREFLIGHT episodeID=\(episode.id) before=BeixiaoguoPlaybackCore"
-                )
-            }
-#endif
 
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
                 using: newLoader,
@@ -2349,42 +2336,98 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func loadDanmaku(seriesID: String, episodeID: String) {
-        guard showDanmaku, let client else { return }
+        danmakuRequestID += 1
+        let requestID = danmakuRequestID
+        let requestGeneration = generation
         danmakuTask?.cancel()
+        danmakuTask = nil
+
+        guard showDanmaku else {
+            danmakuLoadStatus = "disabled"
+            onDiagnostic?("DANMAKU_LOAD_SKIPPED reason=disabled seriesID=\(seriesID) episodeID=\(episodeID)")
+            return
+        }
+        guard let client else {
+            danmakuLoadStatus = "failed(no-client)"
+            onDiagnostic?("DANMAKU_LOAD_SKIPPED reason=no-client seriesID=\(seriesID) episodeID=\(episodeID)")
+            return
+        }
+
         danmaku = []
         danmakuGeneration += 1
         danmakuRevision += 1
+        danmakuLoadStatus = "loading"
+        onDiagnostic?(
+            "DANMAKU_LOAD_START requestID=\(requestID) generation=\(requestGeneration) " +
+            "seriesID=\(seriesID) episodeID=\(episodeID)"
+        )
+
         danmakuTask = Task { [weak self] in
+            guard let self else { return }
             var cursor: String?
             var seen = Set<String>()
+            var pageNumber = 0
+            var serverItemCount = 0
 
             for _ in 0..<100 {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled,
+                      self.danmakuRequestID == requestID,
+                      self.generation == requestGeneration,
+                      self.currentEpisode?.id == episodeID else { return }
                 do {
                     let page = try await client.listDanmaku(
                         seriesID,
                         episodeId: episodeID,
                         options: DanmakuOptions(cursor: cursor, pageSize: 200)
                     )
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled,
+                          self.danmakuRequestID == requestID,
+                          self.generation == requestGeneration,
+                          self.currentEpisode?.id == episodeID else { return }
+
+                    pageNumber += 1
+                    serverItemCount += page.items.count
                     let fresh = page.items.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
                     if !fresh.isEmpty {
-                        self?.danmaku.append(contentsOf: fresh)
-                        self?.danmakuRevision += 1
+                        self.danmaku.append(contentsOf: fresh)
+                        self.danmakuRevision += 1
                     }
+                    self.onDiagnostic?(
+                        "DANMAKU_PAGE requestID=\(requestID) page=\(pageNumber) " +
+                        "serverItems=\(page.items.count) appended=\(fresh.count) " +
+                        "total=\(self.danmaku.count) hasMore=\(page.hasMore)"
+                    )
                     if !page.hasMore || page.cursor.isEmpty || page.cursor == cursor { break }
                     cursor = page.cursor
                 } catch {
                     let nsError = error as NSError
                     let isCancelled = (error is CancellationError)
                         || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
-                    if isCancelled { return }
-                    self?.onDiagnostic?("弹幕加载失败：\(error.localizedDescription)")
-                    break
+                    if isCancelled || Task.isCancelled { return }
+                    guard self.danmakuRequestID == requestID,
+                          self.generation == requestGeneration,
+                          self.currentEpisode?.id == episodeID else { return }
+                    self.danmakuLoadStatus = "failed"
+                    self.onDiagnostic?(
+                        "DANMAKU_LOAD_FAILED requestID=\(requestID) serverItems=\(serverItemCount) " +
+                        "error=\(error.localizedDescription)"
+                    )
+                    self.danmakuTask = nil
+                    return
                 }
             }
-            guard !Task.isCancelled else { return }
-            self?.onDiagnostic?("弹幕加载完成：\(self?.danmaku.count ?? 0) 条")
+
+            guard !Task.isCancelled,
+                  self.danmakuRequestID == requestID,
+                  self.generation == requestGeneration,
+                  self.currentEpisode?.id == episodeID else { return }
+            self.danmakuLoadStatus = "loaded"
+            self.onDiagnostic?(
+                "DANMAKU_LOAD_COMPLETE requestID=\(requestID) pages=\(pageNumber) " +
+                "serverItems=\(serverItemCount) visibleItems=\(self.danmaku.count) " +
+                "generation=\(self.danmakuGeneration) revision=\(self.danmakuRevision)"
+            )
+            self.danmakuTask = nil
         }
     }
 
