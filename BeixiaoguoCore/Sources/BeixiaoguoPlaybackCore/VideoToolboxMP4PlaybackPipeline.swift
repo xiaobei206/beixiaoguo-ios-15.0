@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import VideoToolbox
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -284,6 +285,7 @@ actor PlaybackFramePermitGate {
     }
 
     var waitingCount: Int { waiters.count }
+    var availableCount: Int { available }
 
     func cancel() {
         stopped = true
@@ -292,6 +294,48 @@ actor PlaybackFramePermitGate {
         for continuation in waiting {
             continuation.resume()
         }
+    }
+}
+
+enum VideoToolboxDroppedFrameAccounting {
+    @discardableResult
+    static func removePendingSample(
+        _ pendingSamples: inout [MP4IndexedSample],
+        presentationTime: CMTime
+    ) -> MP4IndexedSample? {
+        guard presentationTime.isNumeric,
+              let index = pendingSamples.firstIndex(where: {
+                  CMTimeCompare($0.presentationTime, presentationTime) == 0
+              }) else { return nil }
+        return pendingSamples.remove(at: index)
+    }
+
+    static func releasePermits(
+        framePermitGate: PlaybackFramePermitGate,
+        outputFrameSlotGate: PlaybackFramePermitGate
+    ) async {
+        await framePermitGate.release()
+        await outputFrameSlotGate.release()
+    }
+}
+
+enum VideoToolboxPipelineTeardown {
+    static func makeTask(
+        decodeTask: Task<Void, Never>?,
+        cancelGates: @escaping () async -> Void,
+        flush: @escaping () -> Void,
+        invalidateDecoder: @escaping () async -> Void
+    ) -> Task<Void, Never> {
+        Task {
+            await cancelGates()
+            await decodeTask?.value
+            flush()
+            await invalidateDecoder()
+        }
+    }
+
+    static func wait(for task: Task<Void, Never>?) async {
+        await task?.value
     }
 }
 
@@ -360,6 +404,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var nextSampleOrdinal = 0
     private var submittedSampleCount = 0
     private var decodedFrameCount = 0
+    private var droppedVideoToolboxFrameCount = 0
     private var didSubmitAllSamples = false
     private var hasFinishedSubmitting = false
     private var started = false
@@ -544,6 +589,13 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         decoder.onDiagnostic = { [weak self] message in
             self?.onDiagnostic?(message)
+        }
+        decoder.onFrameDropped = { [weak self] presentationTime, flags, generation in
+            self?.receiveDroppedDecoderFrame(
+                presentationTime: presentationTime,
+                flags: flags,
+                generation: generation
+            )
         }
     }
 
@@ -780,12 +832,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
         return tick
     }
 
-    public func stop() {
-        lock.lock()
-        guard !stopped else {
-            lock.unlock()
-            return
-        }
+    /// Called with the pipeline lock held. Stop and failure share this retained
+    /// task, ensuring stopAndWait cannot return before decode and VT teardown end.
+    @discardableResult
+    private func beginTeardownLocked() -> Task<Void, Never> {
+        if let teardownTask { return teardownTask }
         stopped = true
         let task = decodeTask
         decodeTask = nil
@@ -795,22 +846,37 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let outputGate = outputFrameSlotGate
         let lifecycleQueue = decoderLifecycleQueue
         let decoder = decoder
-        teardownTask = Task {
-            await frameGate.cancel()
-            await outputGate.cancel()
-            await task?.value
-            await withCheckedContinuation { continuation in
-                lifecycleQueue.async {
-                    decoder.invalidate()
-                    continuation.resume()
+        let clock = playbackClock
+        let renderer = videoRenderer
+        let pump = outputPump
+        let teardown = VideoToolboxPipelineTeardown.makeTask(
+            decodeTask: task,
+            cancelGates: {
+                await frameGate.cancel()
+                await outputGate.cancel()
+            },
+            flush: {
+                clock.pause()
+                renderer.flush()
+                pump.flush()
+            },
+            invalidateDecoder: {
+                await withCheckedContinuation { continuation in
+                    lifecycleQueue.async {
+                        decoder.invalidate()
+                        continuation.resume()
+                    }
                 }
             }
-        }
-        lock.unlock()
+        )
+        teardownTask = teardown
+        return teardown
+    }
 
-        playbackClock.pause()
-        videoRenderer.flush()
-        outputPump.flush()
+    public func stop() {
+        lock.lock()
+        _ = beginTeardownLocked()
+        lock.unlock()
     }
 
     public func stopAndWait() async {
@@ -818,7 +884,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         let task = teardownTask
         lock.unlock()
-        await task?.value
+        await VideoToolboxPipelineTeardown.wait(for: task)
     }
 
     private func submitSamplesInDecodeOrder() async {
@@ -981,6 +1047,46 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
     }
 
+    private func receiveDroppedDecoderFrame(
+        presentationTime: CMTime,
+        flags: VTDecodeInfoFlags,
+        generation: UInt64
+    ) {
+        lock.lock()
+        guard !stopped else {
+            lock.unlock()
+            releaseFramePermits(releaseOutputSlot: true)
+            return
+        }
+        let sample = VideoToolboxDroppedFrameAccounting.removePendingSample(
+            &pendingSamples,
+            presentationTime: presentationTime
+        )
+        guard let sample else {
+            lock.unlock()
+            releaseFramePermits(releaseOutputSlot: true)
+            fail(VideoToolboxMP4PipelineError.unmatchedDecoderOutput)
+            return
+        }
+        droppedVideoToolboxFrameCount += 1
+        let count = droppedVideoToolboxFrameCount
+        lock.unlock()
+
+        onDiagnostic?(
+            "VT_FRAME_DROPPED sampleIndex=\(sample.index) pts=\(CMTimeGetSeconds(presentationTime)) " +
+            "flags=0x\(String(flags.rawValue, radix: 16)) generation=\(generation) total=\(count); " +
+            "pending sample retired and both frame permits released"
+        )
+        let decoderGate = framePermitGate
+        let outputGate = outputFrameSlotGate
+        Task {
+            await VideoToolboxDroppedFrameAccounting.releasePermits(
+                framePermitGate: decoderGate,
+                outputFrameSlotGate: outputGate
+            )
+        }
+    }
+
     private func receiveDecoderOutput(
         _ result: Result<DecodedVideoFrame, VideoToolboxDecoderError>
     ) {
@@ -1051,24 +1157,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
             lock.unlock()
             return
         }
-        stopped = true
         terminalError = error
-        let task = decodeTask
-        decodeTask = nil
         let handler = onFailure
+        _ = beginTeardownLocked()
         lock.unlock()
-
-        task?.cancel()
-        Task {
-            await framePermitGate.cancel()
-            await outputFrameSlotGate.cancel()
-        }
-        playbackClock.pause()
-        videoRenderer.flush()
-        outputPump.flush()
-        decoderLifecycleQueue.async { [decoder] in
-            decoder.invalidate()
-        }
         handler?(error)
     }
+
 }

@@ -27,6 +27,25 @@ final class PlaybackEngineContractTests: XCTestCase {
         XCTAssertFalse(clock.synchronizer.delaysRateChangeUntilHasSufficientMediaData)
     }
 
+    func testCustomMP4SeekOutcomeDistinguishesSupersededFromEngineFailure() {
+        XCTAssertEqual(
+            CustomMP4SeekOutcome.resolve(succeeded: true, isStopped: false, isLatest: true),
+            .completed
+        )
+        XCTAssertEqual(
+            CustomMP4SeekOutcome.resolve(succeeded: false, isStopped: false, isLatest: false),
+            .superseded
+        )
+        XCTAssertEqual(
+            CustomMP4SeekOutcome.resolve(succeeded: false, isStopped: false, isLatest: true),
+            .failed
+        )
+        XCTAssertEqual(
+            CustomMP4SeekOutcome.resolve(succeeded: false, isStopped: true, isLatest: false),
+            .failed
+        )
+    }
+
     func testEngineKindsRemainExplicitAndStable() {
         XCTAssertEqual(PlaybackEngineKind.avPlayer.rawValue, "avPlayer")
         XCTAssertEqual(PlaybackEngineKind.beixiaoguoPlaybackCore.rawValue, "beixiaoguoPlaybackCore")

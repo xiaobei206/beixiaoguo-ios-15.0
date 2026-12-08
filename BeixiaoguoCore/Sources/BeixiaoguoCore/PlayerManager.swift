@@ -57,6 +57,27 @@ public enum PlayerDoubleSpeedHoldDirection: Equatable {
     case down
 }
 
+enum PlaybackPrewarmPolicy {
+    static func shouldRestart(
+        sceneIsBackgrounded: Bool,
+        pictureInPictureActive: Bool,
+        pictureInPictureStarting: Bool,
+        playbackIsActive: Bool,
+        hasCurrentEpisode: Bool,
+        prewarmEnabled: Bool,
+        hasRunningTask: Bool
+    ) -> Bool {
+        (!sceneIsBackgrounded || pictureInPictureActive || pictureInPictureStarting) &&
+            playbackIsActive && hasCurrentEpisode && prewarmEnabled && !hasRunningTask
+    }
+
+    /// Evict the farthest upcoming body first; watched retention is considered
+    /// only after all lower-priority upcoming bytes have been released.
+    static func upcomingEvictionOrder(_ indices: Range<Int>) -> [Int] {
+        Array(indices.reversed())
+    }
+}
+
 @MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
@@ -492,6 +513,7 @@ public final class PlayerManager: ObservableObject {
             "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, activeEngineRate=\(activePlaybackEngine.mediaClock.rate), avPlayerRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
             "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
             "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",
+            "prewarmStatus=\(prewarmStatus), prewarmEnabled=\(labConfig.prewarmEnabled), mediaPrefetchEnabled=\(labConfig.mediaPrefetchEnabled), effectiveRamBudgetMiB=\(effectiveRamBudgetMiB), prewarmedBytes=\(prewarmedBytes), retainedEpisodes=\(retainedEpisodes.map(String.init).joined(separator: ",")), prewarmEpisodes=\(prewarmEpisodes.map(String.init).joined(separator: ","))",
             "startupExperiment=\(startupExperimentMode.rawValue), audioPitchExperiment=\(audioPitchExperimentMode.rawValue), accessLog=\(accessLog)",
             "Range offset classification is heuristic only; it does not prove AVFoundation I-frame-only playback."
         ]
@@ -525,6 +547,9 @@ public final class PlayerManager: ObservableObject {
     private var defaultRateObservation: NSKeyValueObservation?
     private var preferredQuality: String?
     private var generation = 0
+    private var seekRequestID = 0
+    private var pendingDismissTeardownTask: Task<Void, Never>?
+    private var pendingDismissTeardownGeneration = 0
     private var danmakuTask: Task<Void, Never>?
     private var danmakuRequestID = 0
     private var danmakuLoadStatus = "idle"
@@ -544,6 +569,7 @@ public final class PlayerManager: ObservableObject {
     private var labConfig = PlaybackLabConfig.preset(.balanced)
     private var lastProgressWriteSecond: Double = -Double.infinity
     private var playbackTelemetryEvents: [String] = []
+    private let telemetryDateFormatter = ISO8601DateFormatter()
     private weak var metadataLoggedItem: AVPlayerItem?
     private weak var audioPitchExperimentItem: AVPlayerItem?
     private var audioPitchBaselineAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
@@ -729,6 +755,7 @@ public final class PlayerManager: ObservableObject {
             onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
             return
         }
+        await awaitPendingDismissTeardown()
         if currentEpisode != nil { saveProgress() }
         avPlayer.pause()
         cancelPrewarmTask()
@@ -880,10 +907,13 @@ public final class PlayerManager: ObservableObject {
 
     public func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
+        seekRequestID &+= 1
+        let requestID = seekRequestID
         let wasPlaying = playbackIsActivelyPlaying
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.seekRequestID == requestID else { return }
             _ = await self.seekAndWait(to: seconds)
+            guard self.seekRequestID == requestID else { return }
             if wasPlaying { self.resumePlayback() }
         }
     }
@@ -892,20 +922,25 @@ public final class PlayerManager: ObservableObject {
         guard seconds.isFinite else { return false }
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         if let engine = customMP4Engine {
-            let completed = await engine.seek(to: time)
-            if completed {
+            switch await engine.seekWithOutcome(to: time) {
+            case .completed:
                 position = max(0, seconds)
                 isPlaying = !engine.mediaClock.isPaused
                 sampleBufferPiPSession?.invalidatePlaybackState()
                 if position - lastProgressWriteSecond >= 8 { saveProgress(at: position) }
                 return true
+            case .superseded:
+                // A newer request owns the custom engine; never interpret this
+                // expected latest-wins result as a decoder failure.
+                return false
+            case .failed:
+                await fallbackToAVPlayer(
+                    reason: "CustomMP4Engine seek/rebuild failed",
+                    routeReason: .customEngineInitializationFailed,
+                    targetTime: time,
+                    resume: false
+                )
             }
-            await fallbackToAVPlayer(
-                reason: "CustomMP4Engine seek/rebuild returned false",
-                routeReason: .customEngineInitializationFailed,
-                targetTime: time,
-                resume: false
-            )
         }
         let completed = await seekAVPlayer(to: time)
         if completed {
@@ -1012,7 +1047,7 @@ public final class PlayerManager: ObservableObject {
                     self.sampleBufferPiPDisplayPump.start(
                         tick: {
                             let wasPaused = engine.mediaClock.isPaused
-                            _ = try engine.displayTick()
+                            _ = try engine.displayTick(refreshRate: 60)
                             let isPausedNow = engine.mediaClock.isPaused
                             let seconds = engine.mediaClock.currentTime.seconds
                             let resumed = wasPaused && !isPausedNow
@@ -1247,7 +1282,7 @@ public final class PlayerManager: ObservableObject {
             }
             self.isRecoveringCustomRenderer = false
             await self.fallbackToAVPlayer(
-                reason: "SampleBuffer renderer recovery failed ((reason)); fallback to AVPlayer",
+                reason: "SampleBuffer renderer recovery failed (\(reason)); fallback to AVPlayer",
                 routeReason: .customEngineInitializationFailed,
                 targetTime: target,
                 resume: shouldResume
@@ -1340,6 +1375,7 @@ public final class PlayerManager: ObservableObject {
         sampleBufferPiPSession = nil
         sampleBufferPiPEngine = nil
         isCustomSampleBufferPiPActive = false
+        isCustomSampleBufferPiPStarting = false
         sampleBufferPiPDisplayPump.stop()
         customMP4Engine = nil
         sampleBufferDisplayLayer = nil
@@ -1729,6 +1765,9 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func handleMemoryWarning() {
+        recordPlaybackTelemetry(
+            "MEMORY_WARNING source=iOS reason=system-memory-pressure prewarmStatus=\(prewarmStatus) prewarmedBytes=\(prewarmedBytes) retainedEpisodes=\(retainedEpisodes)"
+        )
         onDiagnostic?("MEMORY_WARNING source=iOS reason=system-memory-pressure")
         cancelPrewarmTask()
         activeLoader?.cancelPreload()
@@ -1749,6 +1788,16 @@ public final class PlayerManager: ObservableObject {
             duration: duration
         ))
         lastProgressWriteSecond = position
+    }
+
+    private func awaitPendingDismissTeardown() async {
+        while let pendingTask = pendingDismissTeardownTask {
+            let observedGeneration = pendingDismissTeardownGeneration
+            await pendingTask.value
+            if observedGeneration == pendingDismissTeardownGeneration {
+                pendingDismissTeardownTask = nil
+            }
+        }
     }
 
     public func dismiss() {
@@ -1776,10 +1825,17 @@ public final class PlayerManager: ObservableObject {
         currentVideoOutputItem = nil
         currentAsset = nil
         activeLoader = nil
-        Task {
+        let previousTeardown = pendingDismissTeardownTask
+        pendingDismissTeardownGeneration &+= 1
+        let teardownGeneration = pendingDismissTeardownGeneration
+        pendingDismissTeardownTask = Task { @MainActor [weak self] in
+            await previousTeardown?.value
             await outgoingEngine?.stopAndWait()
             outgoingAsset?.cancelLoading()
             outgoingLoader?.invalidate()
+            guard let self,
+                  self.pendingDismissTeardownGeneration == teardownGeneration else { return }
+            self.pendingDismissTeardownTask = nil
         }
         currentPlaybackResult = nil
         currentStreamURL = nil
@@ -2073,6 +2129,7 @@ public final class PlayerManager: ObservableObject {
         sampleBufferPiPSession = nil
         sampleBufferPiPEngine = nil
         isCustomSampleBufferPiPActive = false
+        isCustomSampleBufferPiPStarting = false
 
         let engine = customMP4Engine
         engine?.onFailure = nil
@@ -2444,7 +2501,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func recordPlaybackTelemetry(_ event: String) {
-        playbackTelemetryEvents.append("\(ISO8601DateFormatter().string(from: Date())) \(event)")
+        playbackTelemetryEvents.append("\(telemetryDateFormatter.string(from: Date())) \(event)")
         if playbackTelemetryEvents.count > 180 { playbackTelemetryEvents.removeFirst(playbackTelemetryEvents.count - 180) }
     }
 
@@ -2862,22 +2919,31 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func restartPrewarmIfNeeded() {
-        guard !sceneIsBackgrounded ||
-              isCustomSampleBufferPiPActive ||
-              isCustomSampleBufferPiPStarting else { return }
-        guard playbackIsActivelyPlaying, currentEpisode != nil else { return }
-        guard labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled else { return }
-        guard prewarmTaskID == nil else { return }
+        guard PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: sceneIsBackgrounded,
+            pictureInPictureActive: isCustomSampleBufferPiPActive,
+            pictureInPictureStarting: isCustomSampleBufferPiPStarting,
+            playbackIsActive: playbackIsActivelyPlaying,
+            hasCurrentEpisode: currentEpisode != nil,
+            prewarmEnabled: labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled,
+            hasRunningTask: prewarmTaskID != nil
+        ) else { return }
         schedulePrewarm()
     }
 
     private func schedulePrewarm() {
+        recordPlaybackTelemetry(
+            "PREWARM schedule episode=\(currentEpisode?.number ?? -1) index=\(currentIndex) " +
+            "resourceEnabled=\(labConfig.prewarmEnabled) bodyEnabled=\(labConfig.mediaPrefetchEnabled) " +
+            "budgetMiB=\(effectiveRamBudgetMiB) retained=\(retainedEpisodes) upcoming=\(prewarmEpisodes)"
+        )
         cancelPrewarmTask()
 
         let resourcePrewarmEnabled = labConfig.prewarmEnabled
         let bodyPrefetchEnabled = labConfig.mediaPrefetchEnabled
         guard resourcePrewarmEnabled || bodyPrefetchEnabled, currentEpisode != nil else {
             prewarmStatus = "资源预热与正文预取均已关闭"
+            recordPlaybackTelemetry("PREWARM skipped reason=disabled-or-no-current-episode status=\(prewarmStatus)")
             return
         }
 
@@ -2899,11 +2965,18 @@ public final class PlayerManager: ObservableObject {
         let runID = UUID()
         prewarmTaskID = runID
 
+        recordPlaybackTelemetry(
+            "PREWARM started runID=\(runID) generation=\(requestGeneration) firstWanted=\(firstWanted) endWanted=\(endWanted) status=\(prewarmStatus)"
+        )
         prewarmTask = Task { @MainActor in
             defer {
+                let wasCancelled = Task.isCancelled
                 if self.prewarmTaskID == runID {
                     self.prewarmTask = nil
                     self.prewarmTaskID = nil
+                    self.recordPlaybackTelemetry(
+                        "PREWARM finished runID=\(runID) cancelled=\(wasCancelled) status=\(self.prewarmStatus) bytes=\(self.prewarmedBytes) retained=\(self.retainedEpisodes) upcoming=\(self.prewarmEpisodes)"
+                    )
                 }
             }
 
@@ -2913,6 +2986,9 @@ public final class PlayerManager: ObservableObject {
                   !self.playbackIsActivelyPlaying {
                 guard Date() < playbackDeadline else {
                     self.prewarmStatus = "等待稳定播放超时；恢复播放后会自动重试"
+                    self.recordPlaybackTelemetry(
+                        "PREWARM wait_timeout runID=\(runID) generation=\(requestGeneration) status=\(self.prewarmStatus)"
+                    )
                     self.onDiagnostic?("RAM 预热等待超时：播放器 30 秒内没有进入稳定播放")
                     return
                 }
@@ -2946,7 +3022,7 @@ public final class PlayerManager: ObservableObject {
                 let activeAdditionalBytes = max(Int64(0), activeTargetBytes - activeCachedBytes)
                 // Give the current episode first claim on the budget. Drop farthest
                 // upcoming body caches before evicting watched-episode retention.
-                for futureIndex in (firstWanted..<endWanted).reversed()
+                for futureIndex in PlaybackPrewarmPolicy.upcomingEvictionOrder(firstWanted..<endWanted)
                 where self.totalCachedBytes() + activeAdditionalBytes > totalBudgetBytes {
                     guard self.episodeList.indices.contains(futureIndex) else { continue }
                     let episode = self.episodeList[futureIndex]

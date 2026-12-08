@@ -1,3 +1,16 @@
+## v1.0.58 · VT 丢帧、Seek 与跨剧生命周期收尾修复（Build 58 · iOS 15.0+）
+
+- 修复 VideoToolbox `.frameDropped` 回调被静默丢弃的问题：显式回传丢帧 PTS，在播放管线移除对应 pending sample、释放 decoder/output 两类许可槽位并记录诊断，避免安全水位永久停在丢帧时间点。
+- 自研引擎 latest-wins Seek 改为 `completed / superseded / failed` 三态；被新请求取代的旧 Seek 不再触发 AVPlayer 回退。PlayerManager 用请求 ID 阻止旧任务恢复播放，且在 `seeking` 清除后再检查共享播放时钟。
+- `VideoToolboxMP4PlaybackPipeline.stop()` 与 `fail()` 共用持有的 teardown task；`stopAndWait()` 等待同一清理任务，确保 VT decoder 生命周期排空后再切换播放实现。
+- `PlayerManager.dismiss()` 保存跨剧 teardown task；下一次 `play(...)` 先等待旧引擎停止、旧 Asset 取消和 Loader 失效，避免退出第一部后立即打开第二部时两套自研解码管线重叠。
+- 修正 Sample Buffer PiP 启动标记在 detach/fallback 后未清零；16ms PiP display pump 明确按 60Hz 传递 refresh rate，避免 120Hz 设备的调度窗口错配。
+- 补齐播放诊断的预热配置/缓存快照、PREWARM 与 MEMORY_WARNING 遥测，复用 ISO8601 formatter；补正 SampleBuffer renderer recovery reason 插值。
+- 修正新剧星期标签的中文 Locale、投屏发送期间关闭按钮、搜索翻页底部重复 spinner、About 页 SDK 版本显示；补齐 MP4 edit-list 零拷贝和字节缓存入口取消检查。
+- 扩充回归测试与 `check-ios15.sh` 门禁，覆盖 VT 丢帧样本/槽位释放、Seek 三态、teardown 等待、跨剧退场等待、预热重启/淘汰顺序、预热诊断、Range 备用源重试与 prepareTask 取消。
+- 版本号为 Marketing Version 1.0.58 / Build 58，最低部署目标仍为 iOS 15.0，SwiftPM 仍精确锁定 `openhongguo v1.0.8`。
+- CI 通过不代表真机验收通过；SideStore 重签安装、连续切剧、连点快进、PiP、后台/音频恢复、HEVC 与弹幕同步仍需在目标 iPhone 上验证。
+
 ## v1.0.57 · iOS 15 播放稳定性与生命周期加固（Build 57 · iOS 15.0+）
 
 - W1：当前分集预热优先于后续分集，按内存预算保留当前播放数据；前后台、音频中断恢复后按播放器状态重新启动预热；取消失效的准备任务，并在内存警告时优先释放非当前缓存。

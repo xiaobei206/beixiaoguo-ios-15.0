@@ -120,7 +120,7 @@ struct SearchView: View {
                         }
                         .onDisappear { footerVisible = false }
                     }
-                    if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 18) }
+                    if loading && results.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 18) }
                 }
                 .padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 26)
             }

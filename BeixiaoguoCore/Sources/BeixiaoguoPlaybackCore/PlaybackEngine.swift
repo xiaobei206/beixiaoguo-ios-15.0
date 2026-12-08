@@ -20,6 +20,18 @@ public protocol PlaybackSeekableEngine: PlaybackEngine {
     func seek(to time: CMTime) async -> Bool
 }
 
+public enum CustomMP4SeekOutcome: Equatable {
+    case completed
+    case superseded
+    case failed
+
+    static func resolve(succeeded: Bool, isStopped: Bool, isLatest: Bool) -> Self {
+        if succeeded && !isStopped && isLatest { return .completed }
+        if !isStopped && !isLatest { return .superseded }
+        return .failed
+    }
+}
+
 public protocol DisplayTickPlaybackEngine: PlaybackEngine {
     var videoDisplayLayer: AVSampleBufferDisplayLayer { get }
     @discardableResult
@@ -219,7 +231,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private struct PendingSeek {
         let time: CMTime
         let generation: Int
-        let continuation: CheckedContinuation<Bool, Never>
+        let continuation: CheckedContinuation<CustomMP4SeekOutcome, Never>
     }
     private var latestSeekGeneration = 0
     private var pendingSeekRequest: PendingSeek?
@@ -468,12 +480,16 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
 
     public func seek(to time: CMTime) async -> Bool {
-        guard time.isNumeric else { return false }
-        return await withCheckedContinuation { continuation in
+        await seekWithOutcome(to: time) == .completed
+    }
+
+    public func seekWithOutcome(to time: CMTime) async -> CustomMP4SeekOutcome {
+        guard time.isNumeric else { return .failed }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<CustomMP4SeekOutcome, Never>) in
             lock.lock()
             guard started, !stopped else {
                 lock.unlock()
-                continuation.resume(returning: false)
+                continuation.resume(returning: .failed)
                 return
             }
             latestSeekGeneration += 1
@@ -488,9 +504,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             if shouldStartWorker { seekWorkerRunning = true }
             lock.unlock()
 
-            // A request not yet in flight is replaced immediately; its caller
-            // receives false rather than accidentally assuming that stale time won.
-            superseded?.continuation.resume(returning: false)
+            // A request not yet in flight is replaced immediately; this is an
+            // expected latest-wins outcome, not a playback-engine failure.
+            superseded?.continuation.resume(returning: .superseded)
             if shouldStartWorker {
                 Task { [weak self] in await self?.drainLatestSeekRequests() }
             }
@@ -510,9 +526,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
             let succeeded = await performSeek(to: request.time, generation: request.generation)
             lock.lock()
-            let isLatest = !stopped && latestSeekGeneration == request.generation && pendingSeekRequest == nil
+            let isStopped = stopped
+            let isLatest = latestSeekGeneration == request.generation && pendingSeekRequest == nil
             lock.unlock()
-            request.continuation.resume(returning: succeeded && isLatest)
+            request.continuation.resume(returning: CustomMP4SeekOutcome.resolve(
+                succeeded: succeeded,
+                isStopped: isStopped,
+                isLatest: isLatest
+            ))
         }
     }
 
@@ -568,7 +589,13 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             } else {
                 watchdogPhase = .suspendedUserPause
             }
+            let currentVideo = videoPipeline
+            let shouldReevaluateClock = shouldResumeWatchdog && !stopped &&
+                started && pendingSeekRequest == nil
             lock.unlock()
+            if shouldReevaluateClock {
+                startPlaybackClockIfReady(currentVideo)
+            }
             if shouldResumeWatchdog {
                 onDiagnostic?(watchdogEvent("WATCHDOG_RESUMED", phase: nil))
             }
@@ -622,7 +649,6 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
             try nextVideo.start(rate: rate, initiallyPaused: true)
             try nextAudio?.start(rate: rate)
-            startPlaybackClockIfReady(nextVideo)
             return isLatestSeekRequest(generation)
         } catch {
             handleFailure(error)
@@ -788,7 +814,8 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             userPaused: userPaused,
             seeking: seeking,
             endOfFile: endOfStreamGate.didEmit
-        ) && !stopped && started && videoPipeline === video
+        ) && !stopped && started && !seeking &&
+            pendingSeekRequest == nil && videoPipeline === video
         guard shouldResume else { return }
         try video.resume()
         let now = ProcessInfo.processInfo.systemUptime
@@ -1022,7 +1049,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
-        abandonedSeek?.continuation.resume(returning: false)
+        abandonedSeek?.continuation.resume(returning: .failed)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -1052,7 +1079,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
-        abandonedSeek?.continuation.resume(returning: false)
+        abandonedSeek?.continuation.resume(returning: .failed)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -1081,7 +1108,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         let audio = audioPipeline
         let handler = onFailure
         lock.unlock()
-        abandonedSeek?.continuation.resume(returning: false)
+        abandonedSeek?.continuation.resume(returning: .failed)
 
         timer?.setEventHandler {}
         timer?.cancel()

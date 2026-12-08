@@ -709,7 +709,7 @@ private enum BoxReader {
 
     private static func parseEditList(_ edts: MP4Box?, bytes b: [UInt8]) throws -> [MP4EditSegment] {
         guard let edts else { return [] }
-        let children = try children(of: edts, in: Data(b))
+        let children = try children(of: edts, bytes: b)
         guard let elst = children.first(where: { $0.type == "elst" }) else { return [] }
         let p = elst.payloadStart
         guard p + 8 <= elst.end else { throw MP4DemuxerError.boxOutOfBounds(type: "elst") }
