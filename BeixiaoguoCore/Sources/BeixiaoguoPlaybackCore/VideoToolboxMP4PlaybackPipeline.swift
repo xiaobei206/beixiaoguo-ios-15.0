@@ -1122,24 +1122,3 @@ public final class VideoToolboxMP4PlaybackPipeline {
     }
 
 }
-        stopped = true
-        terminalError = error
-        let task = decodeTask
-        decodeTask = nil
-        let handler = onFailure
-        lock.unlock()
-
-        task?.cancel()
-        Task {
-            await framePermitGate.cancel()
-            await outputFrameSlotGate.cancel()
-        }
-        playbackClock.pause()
-        videoRenderer.flush()
-        outputPump.flush()
-        decoderLifecycleQueue.async { [decoder] in
-            decoder.invalidate()
-        }
-        handler?(error)
-    }
-}
