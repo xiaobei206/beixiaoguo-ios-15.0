@@ -44,6 +44,9 @@ public struct Layout: Sendable {
     /// `moov`. `fetch` reads auxiliary data that saio places outside moov;
     /// it may be nil when the file keeps its IVs in senc boxes.
     public static func parse(moovOffset: Int64, moov: [UInt8], key: [UInt8], fetch: Fetch?) async throws -> Layout {
+        guard moov.count >= 8, moov.count <= 64 * 1024 * 1024 else {
+            throw CENCError("cenc: moov size is outside the 64 MiB parser budget")
+        }
         guard [16, 24, 32].contains(key.count) else {
             throw CENCError("cenc: invalid key size \(key.count)")
         }
@@ -197,28 +200,43 @@ struct Sample: Sendable {
 /// files keep before mdat and others after it.
 func findMoov(total: Int64, fetch: Fetch) async throws -> (Int64, [UInt8]) {
     let probe: Int64 = 64 << 10
-    let head = try await fetch(0, min(probe, total))
+    guard total >= 8 else { throw CENCError("cenc: file is too short to contain an MP4 box") }
+    let headCount = min(probe, total)
+    let head = try await fetch(0, headCount)
+    guard Int64(head.count) == headCount else { throw CENCError("cenc: short initial MP4 read") }
     var off: Int64 = 0
-    while off + 8 <= total {
+    while off >= 0, off <= total, total - off >= 8 {
+        let remaining = total - off
         let hdr: [UInt8]
-        if off + 16 <= Int64(head.count) {
-            hdr = Array(head[Int(off)..<Int(off) + 16])
+        if remaining >= 16, off <= Int64(head.count), Int64(head.count) - off >= 16 {
+            hdr = Array(head[Int(off)..<Int(off + 16)])
         } else {
-            hdr = try await fetch(off, min(16, total - off))
+            hdr = try await fetch(off, min(16, remaining))
         }
         guard hdr.count >= 8 else { throw CENCError("cenc: short box header at \(off)") }
-        var size = Int64(be32(hdr, 0))
+        let size32 = be32(hdr, 0)
         let type = fourCC(hdr, 4)
-        if size == 1 && hdr.count >= 16 {
-            size = Int64(bitPattern: be64(hdr, 8))
-        } else if size == 0 {
-            size = total - off
+        let size: Int64
+        if size32 == 1 {
+            guard hdr.count >= 16 else { throw CENCError("cenc: short extended box header at \(off)") }
+            let large = be64(hdr, 8)
+            guard large >= 16, large <= UInt64(Int64.max) else {
+                throw CENCError("cenc: invalid extended box size at \(off)")
+            }
+            size = Int64(large)
+        } else if size32 == 0 {
+            size = remaining
+        } else {
+            size = Int64(size32)
         }
-        if size < 8 || off + size > total {
+        guard size >= 8, size <= remaining else {
             throw CENCError("cenc: bad box \"\(type)\" at \(off)")
         }
         if type == "moov" {
-            if off + size <= Int64(head.count) {
+            guard size <= 64 * 1024 * 1024 else {
+                throw CENCError("cenc: moov exceeds the 64 MiB parser budget")
+            }
+            if off <= Int64(head.count), size <= Int64(head.count) - off {
                 return (off, Array(head[Int(off)..<Int(off + size)]))
             }
             let moov = try await fetch(off, size)
@@ -228,7 +246,7 @@ func findMoov(total: Int64, fetch: Fetch) async throws -> (Int64, [UInt8]) {
         off += size
     }
     throw CENCError("cenc: no moov box")
-}
+
 
 /// Track is what one trak says about its protection.
 private struct Track {
@@ -284,10 +302,18 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
         let body = tenc.body
         t.isProtected = body[body.startIndex + 6] != 0
         t.ivSize = Int(body[body.startIndex + 7])
-        if t.isProtected && t.ivSize == 0 && body.count >= 25 {
-            let n = Int(body[body.startIndex + 24])
-            if body.count >= 25 + n {
+        if t.isProtected {
+            if t.ivSize == 0 {
+                guard body.count >= 25 else { throw CENCError("cenc: tenc constant IV length is missing") }
+                let n = Int(body[body.startIndex + 24])
+                guard (n == 8 || n == 16), body.count >= 25 + n else {
+                    throw CENCError("cenc: invalid or truncated tenc constant IV")
+                }
                 t.constIV = body[(body.startIndex + 25)..<(body.startIndex + 25 + n)]
+            } else {
+                guard t.ivSize == 8 || t.ivSize == 16 else {
+                    throw CENCError("cenc: unsupported per-sample IV size \(t.ivSize)")
+                }
             }
         }
         b.rename("free")
