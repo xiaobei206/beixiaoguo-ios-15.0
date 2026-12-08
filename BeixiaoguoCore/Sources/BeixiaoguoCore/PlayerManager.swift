@@ -1256,13 +1256,13 @@ public final class PlayerManager: ObservableObject {
     }
 
     @discardableResult
-    public func displayTick() -> Bool {
+    public func displayTick(refreshRate: Int32? = nil) -> Bool {
         // Once native PiP is active, a background-safe timer drives this engine.
         // The foreground CADisplayLink must not enqueue a second frame stream.
         if isCustomSampleBufferPiPActive { return true }
         guard let engine = customMP4Engine else { return false }
         do {
-            let tick = try engine.displayTick()
+            let tick = try engine.displayTick(refreshRate: refreshRate)
             let now = ProcessInfo.processInfo.systemUptime
             if customMetricsWindowStart == nil {
                 customMetricsWindowStart = now
