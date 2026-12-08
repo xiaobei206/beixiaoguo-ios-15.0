@@ -372,6 +372,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     /// Called once for a terminal parser, range, sample, or VideoToolbox error.
     /// The app should switch to AVPlayer while preserving its current episode.
     public var onFailure: ((Error) -> Void)?
+    public var onDiagnostic: ((String) -> Void)?
 
     public static func open(
         source: any MP4ByteSource,
@@ -535,6 +536,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         relay.setHandler { [weak self] result in
             self?.receiveDecoderOutput(result)
+        }
+        decoder.onDiagnostic = { [weak self] message in
+            self?.onDiagnostic?(message)
         }
     }
 
