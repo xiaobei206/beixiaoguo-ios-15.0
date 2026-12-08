@@ -318,6 +318,26 @@ enum VideoToolboxDroppedFrameAccounting {
     }
 }
 
+enum VideoToolboxPipelineTeardown {
+    static func makeTask(
+        decodeTask: Task<Void, Never>?,
+        cancelGates: @escaping () async -> Void,
+        flush: @escaping () -> Void,
+        invalidateDecoder: @escaping () async -> Void
+    ) -> Task<Void, Never> {
+        Task {
+            await cancelGates()
+            await decodeTask?.value
+            flush()
+            await invalidateDecoder()
+        }
+    }
+
+    static func wait(for task: Task<Void, Never>?) async {
+        await task?.value
+    }
+}
+
 private final class VideoToolboxMP4OutputRelay {
     private let lock = NSLock()
     private var handler: ((Result<DecodedVideoFrame, VideoToolboxDecoderError>) -> Void)?
@@ -828,20 +848,26 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let clock = playbackClock
         let renderer = videoRenderer
         let pump = outputPump
-        let teardown = Task {
-            await frameGate.cancel()
-            await outputGate.cancel()
-            await task?.value
-            clock.pause()
-            renderer.flush()
-            pump.flush()
-            await withCheckedContinuation { continuation in
-                lifecycleQueue.async {
-                    decoder.invalidate()
-                    continuation.resume()
+        let teardown = VideoToolboxPipelineTeardown.makeTask(
+            decodeTask: task,
+            cancelGates: {
+                await frameGate.cancel()
+                await outputGate.cancel()
+            },
+            flush: {
+                clock.pause()
+                renderer.flush()
+                pump.flush()
+            },
+            invalidateDecoder: {
+                await withCheckedContinuation { continuation in
+                    lifecycleQueue.async {
+                        decoder.invalidate()
+                        continuation.resume()
+                    }
                 }
             }
-        }
+        )
         teardownTask = teardown
         return teardown
     }
@@ -857,7 +883,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         lock.lock()
         let task = teardownTask
         lock.unlock()
-        await task?.value
+        await VideoToolboxPipelineTeardown.wait(for: task)
     }
 
     private func submitSamplesInDecodeOrder() async {
