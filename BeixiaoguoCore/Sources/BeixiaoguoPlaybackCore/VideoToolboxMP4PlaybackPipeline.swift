@@ -367,6 +367,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var stopped = false
     private var terminalError: Error?
     private var decodeTask: Task<Void, Never>?
+    private var teardownTask: Task<Void, Never>?
 
     /// Called once for a terminal parser, range, sample, or VideoToolbox error.
     /// The app should switch to AVPlayer while preserving its current episode.
@@ -778,30 +779,36 @@ public final class VideoToolboxMP4PlaybackPipeline {
         stopped = true
         let task = decodeTask
         decodeTask = nil
+        task?.cancel()
+
+        let frameGate = framePermitGate
+        let outputGate = outputFrameSlotGate
+        let lifecycleQueue = decoderLifecycleQueue
+        let decoder = decoder
+        teardownTask = Task {
+            await frameGate.cancel()
+            await outputGate.cancel()
+            await task?.value
+            await withCheckedContinuation { continuation in
+                lifecycleQueue.async {
+                    decoder.invalidate()
+                    continuation.resume()
+                }
+            }
+        }
         lock.unlock()
 
-        task?.cancel()
-        Task {
-            await framePermitGate.cancel()
-            await outputFrameSlotGate.cancel()
-        }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
-        decoderLifecycleQueue.async { [decoder] in
-            decoder.invalidate()
-        }
     }
 
     public func stopAndWait() async {
         stop()
-        await framePermitGate.cancel()
-        await outputFrameSlotGate.cancel()
-        await withCheckedContinuation { continuation in
-            decoderLifecycleQueue.async {
-                continuation.resume()
-            }
-        }
+        lock.lock()
+        let task = teardownTask
+        lock.unlock()
+        await task?.value
     }
 
     private func submitSamplesInDecodeOrder() async {
@@ -847,8 +854,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 }
 
                 do {
-                    try decoderLifecycleQueue.sync {
-                        try decoder.decode(compressedSample)
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        decoderLifecycleQueue.async { [decoder] in
+                            do {
+                                try decoder.decode(compressedSample)
+                                continuation.resume(returning: ())
+                            } catch {
+                                continuation.resume(throwing: error)
+                            }
+                        }
                     }
                 } catch {
                     removePendingSample(withIndex: sample.index)
@@ -869,8 +883,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
         guard canFinishSubmitting() else { return }
         markAllSamplesSubmitted()
         // Input EOF is not decoder drain: wait for every asynchronous VT callback.
-        decoderLifecycleQueue.sync {
-            decoder.finishAndWait()
+        await withCheckedContinuation { continuation in
+            decoderLifecycleQueue.async { [decoder] in
+                decoder.finishAndWait()
+                continuation.resume()
+            }
         }
         markFinishedSubmitting()
     }
