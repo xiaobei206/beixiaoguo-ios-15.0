@@ -5,7 +5,19 @@ import XCTest
 @testable import BeixiaoguoPlaybackCore
 
 private actor PipelineTestSuspendGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var isOpen = false
 
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 private final class PipelineTestFlag: @unchecked Sendable {
@@ -91,7 +103,7 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
             presentationTime: time(100)
         )
         XCTAssertEqual(dropped?.index, 4)
-        XCTAssertEqual(, [5])
+        XCTAssertEqual(pending.map(\.index), [5])
 
         let decoderGate = PlaybackFramePermitGate(limit: 1)
         let outputGate = PlaybackFramePermitGate(limit: 1)
