@@ -2886,7 +2886,8 @@ public final class PlayerManager: ObservableObject {
                 // upcoming body caches before evicting watched-episode retention.
                 for futureIndex in (firstWanted..<endWanted).reversed()
                 where self.totalCachedBytes() + activeAdditionalBytes > totalBudgetBytes {
-                    guard let episode = self.episodeList[safe: futureIndex] else { continue }
+                    guard self.episodeList.indices.contains(futureIndex) else { continue }
+                    let episode = self.episodeList[futureIndex]
                     self.prefetchLoaders[futureIndex]?.releasePreload()
                     self.prewarmCacheProgress[episode.number] = nil
                     self.refreshPrewarmedByteCount()
