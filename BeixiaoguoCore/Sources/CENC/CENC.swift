@@ -72,6 +72,7 @@ public struct Layout: Sendable {
     /// Turns `buf`, the bytes of the file at `offset`, into the clear file's.
     public func decrypt(_ buf: UnsafeMutableRawBufferPointer, at offset: Int64) {
         guard let base = buf.baseAddress?.assumingMemoryBound(to: UInt8.self), buf.count > 0 else { return }
+        guard offset >= 0, Int64(buf.count) <= Int64.max - offset else { return }
         let end = offset + Int64(buf.count)
         // The patched header.
         let mEnd = moovOffset + Int64(moov.count)
@@ -422,6 +423,7 @@ private func parseSenc(_ t: inout Track, _ body: ArraySlice<UInt8>) throws {
     let bytes = Array(body)
     let flags = be32(bytes, 0) & 0xffffff
     let n = Int(be32(bytes, 4))
+    guard n <= 500_000 else { throw CENCError("cenc: senc sample count exceeds 500,000") }
     _ = try readInfo(&t, bytes[8...], count: n, subsamples: flags & 2 != 0, sizes: nil)
 }
 
@@ -431,6 +433,7 @@ private func parseSenc(_ t: inout Track, _ body: ArraySlice<UInt8>) throws {
 @discardableResult
 private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, subsamples: Bool,
                       sizes: ((Int) -> Int)?) throws -> Int {
+    guard n >= 0, n <= 500_000 else { throw CENCError("cenc: sample info count exceeds 500,000") }
     let base = b.startIndex
     var p = 0
     t.ivs = Array(repeating: IV(), count: n)
@@ -476,23 +479,42 @@ private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, su
 private func readAux(_ t: inout Track, moov: [UInt8], moovOffset: Int64, fetch: Fetch?) async throws {
     guard t.saioOffsets.count == 1 else { throw CENCError("cenc: no sample encryption info") }
     let n = t.sizes.count
-    let saizDefault = t.saizDefault, saizSizes = t.saizSizes, ivSize = t.ivSize
+    guard n <= 500_000 else { throw CENCError("cenc: auxiliary sample count exceeds 500,000") }
+    let saizDefault = t.saizDefault, saizSizes = t.saizSizes
+    guard saizDefault != 0 || saizSizes.count >= n else {
+        throw CENCError("cenc: saiz does not describe every sample")
+    }
     let size: (Int) -> Int = { k in
         if saizDefault != 0 { return saizDefault }
-        if k < saizSizes.count { return Int(saizSizes[k]) }
-        return ivSize
+        return Int(saizSizes[k])
     }
     var total = 0
     for k in 0..<n {
-        total += size(k)
+        let next = size(k)
+        guard next >= 0, next <= 64 * 1024 * 1024 - total else {
+            throw CENCError("cenc: auxiliary sample data exceeds the 64 MiB parser budget")
+        }
+        total += next
     }
     let off = t.saioOffsets[0]
+    guard off >= 0, moovOffset >= 0,
+          moovOffset <= Int64.max - Int64(moov.count),
+          off <= Int64.max - Int64(total) else {
+        throw CENCError("cenc: auxiliary sample range overflows")
+    }
+    if total == 0 {
+        try readInfo(&t, [][...], count: n, subsamples: false, sizes: size)
+        return
+    }
+    let moovEnd = moovOffset + Int64(moov.count)
     let b: ArraySlice<UInt8>
-    if off >= moovOffset && off + Int64(total) <= moovOffset + Int64(moov.count) {
+    if off >= moovOffset, off <= moovEnd, Int64(total) <= moovEnd - off {
         let a = Int(off - moovOffset)
         b = moov[a..<(a + total)]
     } else if let fetch {
-        b = try await fetch(off, Int64(total))[...]
+        let fetched = try await fetch(off, Int64(total))
+        guard Int64(fetched.count) == Int64(total) else { throw CENCError("cenc: short auxiliary sample data") }
+        b = fetched[...]
     } else {
         throw CENCError("cenc: sample info is outside moov")
     }
@@ -506,6 +528,7 @@ private func addSamples(_ t: Track, stsc: [UInt32]) throws -> [Sample] {
         throw CENCError("cenc: \(t.ivs.count) IVs for \(t.sizes.count) samples")
     }
     var out: [Sample] = []
+    guard t.sizes.count <= 500_000 else { throw CENCError("cenc: sample count exceeds 500,000") }
     out.reserveCapacity(t.sizes.count)
     var k = 0
     var e = 0
@@ -520,8 +543,23 @@ private func addSamples(_ t: Track, stsc: [UInt32]) throws -> [Sample] {
             var off = t.offsets[chunk]
             var j = 0
             while j < per && k < t.sizes.count {
-                out.append(Sample(offset: off, size: t.sizes[k], iv: t.ivs[k], subsamples: t.subs[k]))
-                off += Int64(t.sizes[k])
+                let sampleSize = t.sizes[k]
+                guard off >= 0, off <= Int64.max - Int64(sampleSize) else {
+                    throw CENCError("cenc: sample byte range overflows")
+                }
+                if let subsamples = t.subs[k] {
+                    var describedBytes: UInt64 = 0
+                    for sub in subsamples {
+                        let pair = UInt64(sub.clear) + UInt64(sub.encrypted)
+                        guard describedBytes <= UInt64(sampleSize),
+                              pair <= UInt64(sampleSize) - describedBytes else {
+                            throw CENCError("cenc: subsample range exceeds sample boundary")
+                        }
+                        describedBytes += pair
+                    }
+                }
+                out.append(Sample(offset: off, size: sampleSize, iv: t.ivs[k], subsamples: t.subs[k]))
+                off += Int64(sampleSize)
                 k += 1
                 j += 1
             }
