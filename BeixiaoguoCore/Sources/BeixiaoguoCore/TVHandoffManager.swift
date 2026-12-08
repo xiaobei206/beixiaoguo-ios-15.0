@@ -10,6 +10,29 @@ public struct TVDevice: Identifiable {
     fileprivate let endpoint: NWEndpoint
 }
 
+private final class TVHandoffCancellationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancellation: (() -> Void)?
+    private var cancelled = false
+
+    func set(_ action: @escaping () -> Void) {
+        lock.lock()
+        let shouldRun = cancelled
+        if !cancelled { cancellation = action }
+        lock.unlock()
+        if shouldRun { action() }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let action = cancellation
+        cancellation = nil
+        lock.unlock()
+        action?()
+    }
+}
+
 @MainActor
 public final class TVHandoffManager: ObservableObject {
     @Published public private(set) var devices: [TVDevice] = []
@@ -27,20 +50,27 @@ public final class TVHandoffManager: ObservableObject {
         let browser = NWBrowser(for: .bonjour(type: "_hongguotv._tcp.", domain: nil), using: .tcp)
         self.browser = browser
 
-        browser.stateUpdateHandler = { [weak self] state in
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
             Task { @MainActor in
+                guard let self, let browser, self.browser === browser else { return }
                 switch state {
-                case .ready: self?.isSearching = true
+                case .ready:
+                    self.isSearching = true
+                case .waiting(let error):
+                    self.errorMessage = "局域网电视发现正在等待网络或本地网络权限：\(error.localizedDescription)"
+                    self.isSearching = false
                 case .failed(let error):
-                    self?.errorMessage = "无法搜索电视：\(error.localizedDescription)"
-                    self?.isSearching = false
-                case .cancelled: self?.isSearching = false
-                default: break
+                    self.errorMessage = "无法搜索电视：\(error.localizedDescription)"
+                    self.isSearching = false
+                case .cancelled:
+                    self.isSearching = false
+                default:
+                    break
                 }
             }
         }
 
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             let found = results.compactMap { result -> TVDevice? in
                 guard case let .service(name, _, _, _) = result.endpoint else { return nil }
                 let deviceID = Self.txtValue(result, key: "deviceid")
@@ -56,18 +86,22 @@ public final class TVHandoffManager: ObservableObject {
                                 detail: detail, endpoint: result.endpoint)
             }
             Task { @MainActor in
-                self?.devices = found.sorted {
+                guard let self, let browser, self.browser === browser else { return }
+                self.devices = found.sorted {
                     $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
                 }
-                self?.isSearching = false
+                self.isSearching = false
             }
         }
         browser.start(queue: DispatchQueue(label: "beixiaoguo.tv.discovery"))
     }
 
     public func stopDiscovery() {
-        browser?.cancel()
+        let oldBrowser = browser
         browser = nil
+        oldBrowser?.stateUpdateHandler = nil
+        oldBrowser?.browseResultsChangedHandler = nil
+        oldBrowser?.cancel()
         isSearching = false
     }
 
@@ -85,86 +119,130 @@ public final class TVHandoffManager: ObservableObject {
         var body = try JSONSerialization.data(withJSONObject: payload)
         body.append(0x0A)
 
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Bool, String), Error>) in
-            let connection = NWConnection(to: device.endpoint, using: .tcp)
-            let queue = DispatchQueue(label: "beixiaoguo.tv.transfer.\(transferID)")
-            var requestSent = false
-            var completed = false
-            var responseBuffer = Data()
+        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        let queue = DispatchQueue(label: "beixiaoguo.tv.transfer.\(transferID)")
+        let cancellationBox = TVHandoffCancellationBox()
 
-            func finish(_ result: Result<(Bool, String), Error>) {
-                guard !completed else { return }
-                completed = true
-                connection.cancel()
-                switch result {
-                case .success(let value): continuation.resume(returning: value)
-                case .failure(let error): continuation.resume(throwing: error)
-                }
-            }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Bool, String), Error>) in
+                var requestSent = false
+                var connected = false
+                var sendStarted = false
+                var completed = false
+                var responseBuffer = Data()
 
-            func receiveLine() {
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, isComplete, error in
-                    if let data { responseBuffer.append(data) }
-                    if responseBuffer.count > 8192 {
-                        finish(.failure(TVHandoffError(message: "电视返回的数据过长，交接结果未知", outcomeUnknown: true)))
-                        return
-                    }
-                    if let newline = responseBuffer.firstIndex(of: 0x0A) {
-                        do {
-                            guard let reply = try JSONSerialization.jsonObject(with: Data(responseBuffer[..<newline])) as? [String: Any] else {
-                                throw TVHandoffError(message: "电视返回的数据格式无效，交接结果未知", outcomeUnknown: true)
-                            }
-                            guard reply["transferId"] as? String == transferID else {
-                                throw TVHandoffError(message: "电视返回的交接编号不匹配，交接结果未知", outcomeUnknown: true)
-                            }
-                            if let responder = reply["deviceId"] as? String,
-                               !responder.isEmpty, responder != device.deviceID {
-                                throw TVHandoffError(message: "响应来自另一台电视，交接结果未知", outcomeUnknown: true)
-                            }
-                            let accepted = reply["accepted"] as? Bool ?? false
-                            let message = (reply["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                                ?? (accepted ? "电视已开始播放" : "电视无法播放该内容")
-                            finish(.success((accepted, message)))
-                        } catch { finish(.failure(error)) }
-                        return
-                    }
-                    if let error {
-                        finish(.failure(TVHandoffError(
-                            message: requestSent ? "连接中断，电视是否开始播放暂时无法确认" : error.localizedDescription,
-                            outcomeUnknown: requestSent)))
-                    } else if isComplete {
-                        finish(.failure(TVHandoffError(message: "电视没有返回完整交接结果", outcomeUnknown: requestSent)))
-                    } else {
-                        receiveLine()
+                func finish(_ result: Result<(Bool, String), Error>) {
+                    guard !completed else { return }
+                    completed = true
+                    connection.stateUpdateHandler = nil
+                    connection.cancel()
+                    switch result {
+                    case .success(let value):
+                        continuation.resume(returning: value)
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
                     }
                 }
-            }
 
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    connection.send(content: body, completion: .contentProcessed { error in
+                func receiveLine() {
+                    guard !completed else { return }
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, isComplete, error in
+                        if let data { responseBuffer.append(data) }
+                        if responseBuffer.count > 8192 {
+                            finish(.failure(TVHandoffError(message: "电视返回的数据过长，交接结果未知", outcomeUnknown: true)))
+                            return
+                        }
+                        if let newline = responseBuffer.firstIndex(of: 0x0A) {
+                            do {
+                                guard let reply = try JSONSerialization.jsonObject(with: Data(responseBuffer[..<newline])) as? [String: Any] else {
+                                    throw TVHandoffError(message: "电视返回的数据格式无效，交接结果未知", outcomeUnknown: true)
+                                }
+                                guard reply["transferId"] as? String == transferID else {
+                                    throw TVHandoffError(message: "电视返回的交接编号不匹配，交接结果未知", outcomeUnknown: true)
+                                }
+                                if let responder = reply["deviceId"] as? String,
+                                   !responder.isEmpty, responder != device.deviceID {
+                                    throw TVHandoffError(message: "响应来自另一台电视，交接结果未知", outcomeUnknown: true)
+                                }
+                                let accepted = reply["accepted"] as? Bool ?? false
+                                let message = (reply["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                                    ?? (accepted ? "电视已开始播放" : "电视无法播放该内容")
+                                finish(.success((accepted, message)))
+                            } catch {
+                                finish(.failure(error))
+                            }
+                            return
+                        }
                         if let error {
-                            finish(.failure(TVHandoffError(message: error.localizedDescription, outcomeUnknown: false)))
+                            finish(.failure(TVHandoffError(
+                                message: requestSent ? "连接中断，电视是否开始播放暂时无法确认" : error.localizedDescription,
+                                outcomeUnknown: requestSent
+                            )))
+                        } else if isComplete {
+                            finish(.failure(TVHandoffError(
+                                message: "电视没有返回完整交接结果",
+                                outcomeUnknown: requestSent
+                            )))
                         } else {
-                            requestSent = true
                             receiveLine()
                         }
-                    })
-                case .failed(let error):
-                    finish(.failure(TVHandoffError(
-                        message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接电视：\(error.localizedDescription)",
-                        outcomeUnknown: requestSent)))
-                default: break
+                    }
+                }
+
+                cancellationBox.set {
+                    queue.async {
+                        finish(.failure(CancellationError()))
+                    }
+                }
+
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        connected = true
+                        guard !sendStarted, !completed else { return }
+                        sendStarted = true
+                        connection.send(content: body, completion: .contentProcessed { error in
+                            if let error {
+                                finish(.failure(TVHandoffError(
+                                    message: error.localizedDescription,
+                                    outcomeUnknown: false
+                                )))
+                                return
+                            }
+                            requestSent = true
+                            queue.asyncAfter(deadline: .now() + 42) {
+                                finish(.failure(TVHandoffError(
+                                    message: "电视可能已经开始播放，但回执超时",
+                                    outcomeUnknown: true
+                                )))
+                            }
+                            receiveLine()
+                        })
+                    case .waiting(let error):
+                        finish(.failure(TVHandoffError(
+                            message: "局域网连接正在等待网络：\(error.localizedDescription)",
+                            outcomeUnknown: requestSent
+                        )))
+                    case .failed(let error):
+                        finish(.failure(TVHandoffError(
+                            message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接电视：\(error.localizedDescription)",
+                            outcomeUnknown: requestSent
+                        )))
+                    case .cancelled:
+                        finish(.failure(CancellationError()))
+                    default:
+                        break
+                    }
+                }
+
+                connection.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + 9) {
+                    guard !completed, !connected else { return }
+                    finish(.failure(TVHandoffError(message: "连接电视超时（9 秒）", outcomeUnknown: false)))
                 }
             }
-
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 42) {
-                finish(.failure(TVHandoffError(
-                    message: requestSent ? "电视可能已经开始播放，但回执超时" : "连接电视超时",
-                    outcomeUnknown: requestSent)))
-            }
+        } onCancel: {
+            cancellationBox.cancel()
         }
     }
 
