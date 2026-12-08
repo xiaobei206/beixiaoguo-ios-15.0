@@ -916,10 +916,21 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func startCustomSampleBufferPiP() -> Bool {
+        ensureCustomSampleBufferPiPSession(startImmediately: true)
+    }
+
+    /// Build and retain the content source as soon as the custom display layer is
+    /// mounted. This does not start PiP; the user still owns the explicit action.
+    private func prepareCustomSampleBufferPiPSessionIfNeeded() {
+        _ = ensureCustomSampleBufferPiPSession(startImmediately: false)
+    }
+
+    private func ensureCustomSampleBufferPiPSession(startImmediately: Bool) -> Bool {
         guard let engine = customMP4Engine else { return false }
         if let existing = sampleBufferPiPSession {
             if sampleBufferPiPEngine === engine {
                 if existing.isPictureInPictureActive { return true }
+                guard startImmediately else { return true }
                 let accepted = existing.start()
                 isCustomSampleBufferPiPStarting = accepted
                 return accepted
@@ -1028,12 +1039,23 @@ public final class PlayerManager: ObservableObject {
                                 }
                             }
                         },
-                        onFailure: { [weak self, weak engine] error in
-                            Task { @MainActor [weak self, weak engine] in
+                        onFailure: { [weak self, weak engine, weak session] error in
+                            Task { @MainActor [weak self, weak engine, weak session] in
                                 guard let self, let engine,
                                       self.customMP4Engine === engine else { return }
                                 self.sampleBufferPiPDisplayPump.stop()
-                                self.isCustomSampleBufferPiPActive = false
+                                if self.isCustomSampleBufferPiPActive || self.isCustomSampleBufferPiPStarting {
+                                    self.onDiagnostic?("SAMPLE_BUFFER_PIP_DISPLAY_FAILURE keepingCustomEngine=true error=\(error.localizedDescription)")
+                                    session?.stop()
+                                    self.isCustomSampleBufferPiPActive = false
+                                    self.isCustomSampleBufferPiPStarting = false
+                                    if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                                        self.shouldResumeAfterBackground = true
+                                        engine.pause()
+                                        self.isPlaying = false
+                                    }
+                                    return
+                                }
                                 await self.fallbackToAVPlayer(
                                     reason: "SampleBuffer PiP display pump failed: \(error.localizedDescription)",
                                     routeReason: .customEngineInitializationFailed
@@ -1078,6 +1100,11 @@ public final class PlayerManager: ObservableObject {
 
         sampleBufferPiPSession = session
         sampleBufferPiPEngine = engine
+        guard startImmediately else {
+            isCustomSampleBufferPiPStarting = false
+            onDiagnostic?("SampleBuffer PiP content source prebuilt; manual start remains user-triggered")
+            return true
+        }
         isCustomSampleBufferPiPStarting = true
         guard session.start() else {
             isCustomSampleBufferPiPStarting = false
@@ -2228,6 +2255,7 @@ public final class PlayerManager: ObservableObject {
             // Only attach the renderer after engine.start and any saved-position seek succeed.
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
+            prepareCustomSampleBufferPiPSessionIfNeeded()
             let itemDuration = engine.duration.seconds
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
             let trackDurations = engine.demuxer.videoTrack?.samples.map(\.duration) ?? []
@@ -2834,7 +2862,9 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func restartPrewarmIfNeeded() {
-        guard !sceneIsBackgrounded || isCustomSampleBufferPiPActive else { return }
+        guard !sceneIsBackgrounded ||
+              isCustomSampleBufferPiPActive ||
+              isCustomSampleBufferPiPStarting else { return }
         guard playbackIsActivelyPlaying, currentEpisode != nil else { return }
         guard labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled else { return }
         guard prewarmTaskID == nil else { return }
