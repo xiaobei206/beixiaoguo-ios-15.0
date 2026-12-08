@@ -492,6 +492,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 videoTrack: videoTrack,
                 playbackClock: playbackClock,
                 videoRenderer: oldVideo.videoRenderer,
+                maximumQueuedFrames: oldVideo.maximumQueuedFrames,
                 startSampleIndex: seekPlan.decodeStartSampleIndex,
                 initialMediaTime: seekPlan.targetPresentationTime,
                 discardDecodedFramesBefore: seekPlan.targetPresentationTime
