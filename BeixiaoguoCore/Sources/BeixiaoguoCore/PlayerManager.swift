@@ -1970,12 +1970,22 @@ public final class PlayerManager: ObservableObject {
             currentStreamIsHLS = stream.hls
             currentTitle = series.title
             currentDefinition = stream.definition.isEmpty ? "自动" : stream.definition
-            availableDefinitions = Array(Set(result.playback.streams
-                .filter { !$0.url.isEmpty && !$0.dash }
-                .map { $0.definition }
-                .filter { !$0.isEmpty }
-            )).sorted {
-                (Int($0.filter(\.isNumber)) ?? 0) > (Int($1.filter(\.isNumber)) ?? 0)
+            let qualityStreams = result.playback.streams.filter {
+                !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.dash && !$0.definition.isEmpty
+            }
+            availableDefinitions = Array(Set(qualityStreams.map(\.definition))).sorted { lhs, rhs in
+                let leftStreams = qualityStreams.filter { $0.definition == lhs }
+                let rightStreams = qualityStreams.filter { $0.definition == rhs }
+                let leftRank = leftStreams.map {
+                    streamQualityScore(definition: $0.definition, width: $0.width, height: $0.height)
+                }.max() ?? 0
+                let rightRank = rightStreams.map {
+                    streamQualityScore(definition: $0.definition, width: $0.width, height: $0.height)
+                }.max() ?? 0
+                if leftRank != rightRank { return leftRank > rightRank }
+                let leftBitrate = leftStreams.map(\.bitrate).max() ?? 0
+                let rightBitrate = rightStreams.map(\.bitrate).max() ?? 0
+                return leftBitrate > rightBitrate
             }
 
             pruneStandbyCachesForWindow()
