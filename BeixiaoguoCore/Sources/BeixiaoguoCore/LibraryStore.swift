@@ -62,6 +62,7 @@ public struct ProgressSnapshot {
 
 final class LocalLibraryStore {
     private let directory: URL
+    private let writeQueue = DispatchQueue(label: "com.beixiaoguo.library-store.write")
 
     init() {
         let root = (try? FileManager.default.url(
@@ -82,8 +83,27 @@ final class LocalLibraryStore {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    func save<T: Encodable>(_ value: T, name: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+    /// Enqueues an immutable value snapshot; writes are serialized in call order.
+    func save<T: Encodable & Sendable>(_ value: T, name: String) {
+        writeQueue.async { [directory] in
+            do {
+                let data = try JSONEncoder().encode(value)
+                try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+            } catch {
+                debugLog("LibraryStore write failed name=\(name) error=\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Waits for all previously enqueued writes. Call from lifecycle/background
+    /// completion paths, never from a frame or scrolling callback.
+    func flush() {
+        writeQueue.sync {}
+    }
+
+    /// Calls completion on the serial write queue after all enqueued writes finish.
+    /// This variant lets app lifecycle code avoid synchronously blocking MainActor.
+    func flush(completion: @escaping () -> Void) {
+        writeQueue.async(execute: completion)
     }
 }

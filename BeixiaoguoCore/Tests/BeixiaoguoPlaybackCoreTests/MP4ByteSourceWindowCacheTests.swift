@@ -24,6 +24,55 @@ final class MP4ByteSourceWindowCacheTests: XCTestCase {
         func readCount() -> Int { ranges.count }
     }
 
+    private actor SlowCancellableSource: MP4ByteSource {
+        let bytes: Data
+        private var readCountValue = 0
+
+        init(bytes: Data) { self.bytes = bytes }
+
+        func byteCount() async throws -> Int64 { Int64(bytes.count) }
+
+        func read(offset: Int64, length: Int) async throws -> Data {
+            readCountValue += 1
+            try await Task.sleep(nanoseconds: 300_000_000)
+            try Task.checkCancellation()
+            guard offset >= 0, length >= 0,
+                  offset <= Int64(bytes.count),
+                  Int64(length) <= Int64(bytes.count) - offset else {
+                throw MP4ByteSourceError.rangeOutOfBounds
+            }
+            return bytes.subdata(in: Int(offset)..<(Int(offset) + length))
+        }
+
+        func readCount() -> Int { readCountValue }
+    }
+
+    func testCancellingLastWaiterCancelsReadAndAllowsRetry() async throws {
+        let data = Data(repeating: 0x6c, count: 1_024)
+        let source = SlowCancellableSource(bytes: data)
+        let cache = MP4ByteSourceWindowCache(source: source, blockSize: 256, maximumCachedBytes: 512)
+        let cancelledRead = Task { try await cache.read(offset: 10, length: 30) }
+
+        for _ in 0..<100 {
+            if await source.readCount() > 0 { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let startedReads = await source.readCount()
+        XCTAssertEqual(startedReads, 1)
+        cancelledRead.cancel()
+        do {
+            _ = try await cancelledRead.value
+            XCTFail("A cancelled sole waiter must not receive a successful range.")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        let retrySource = try await cache.read(offset: 10, length: 30)
+        XCTAssertEqual(retrySource, Data(repeating: 0x6c, count: 30))
+        let totalReads = await source.readCount()
+        XCTAssertEqual(totalReads, 2)
+    }
+
     func testNearbySampleReadsShareOneAlignedRangeRequest() async throws {
         let data = Data((0..<1_024).map { UInt8($0 & 0xff) })
         let source = CountingSource(bytes: data)

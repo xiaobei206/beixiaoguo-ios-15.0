@@ -3,14 +3,26 @@ import SwiftUI
 struct CoverImage: View {
     let url: String
 
+    private var validURL: URL? {
+        guard let value = URL(string: url),
+              let scheme = value.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              value.host?.isEmpty == false else { return nil }
+        return value
+    }
+
     var body: some View {
-        AsyncImage(url: URL(string: url)) { phase in
-            switch phase {
-            case .success(let image): image.resizable().scaledToFill()
-            case .failure: placeholder
-            case .empty: placeholder.overlay(ProgressView().tint(.white))
-            @unknown default: placeholder
+        if let validURL {
+            AsyncImage(url: validURL) { phase in
+                switch phase {
+                case .success(let image): image.resizable().scaledToFill()
+                case .failure: placeholder
+                case .empty: placeholder.overlay(ProgressView().tint(.white))
+                @unknown default: placeholder
+                }
             }
+        } else {
+            placeholder
         }
     }
 

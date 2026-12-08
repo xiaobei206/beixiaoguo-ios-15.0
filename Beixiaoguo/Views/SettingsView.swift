@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("beixiaoguo.appearance") private var appearance = "system"
     @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
     @State private var confirmReset = false
     @State private var resetting = false
     @State private var resetStatus: String?
@@ -26,13 +27,19 @@ struct SettingsView: View {
             }
             Section("匿名与隐私") {
                 Label("无需注册账号", systemImage: "person.crop.circle.badge.checkmark")
-                Text("内容请求由 openhongguo v1.0.7 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
+                Text("内容请求由 openhongguo v1.0.8 匿名 SDK 处理。匿名设备档案、收藏和观看历史保存在本机。诊断事件不会自动上传。")
                     .font(.footnote).foregroundColor(.secondary)
             }
             Section("诊断") {
                 Button {
                     UIPasteboard.general.string = model.diagnosticReport()
                     copied = true
+                    copyResetTask?.cancel()
+                    copyResetTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        copied = false
+                    }
                 } label: {
                     Label(copied ? "诊断信息已复制" : "复制诊断信息",
                           systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -86,6 +93,7 @@ struct SettingsView: View {
         } message: {
             Text("将重新注册一台匿名设备。不会删除收藏、观看历史、播放进度、缓存或设置；新身份不保证一定能解决上游播放问题。")
         }
+        .onDisappear { copyResetTask?.cancel() }
         .navigationTitle("设置与诊断").navigationBarTitleDisplayMode(.inline)
     }
 }

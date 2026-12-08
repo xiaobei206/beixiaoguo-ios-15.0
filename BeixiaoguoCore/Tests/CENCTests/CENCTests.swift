@@ -146,6 +146,29 @@ func decryptsInPieces(info: Info) async throws {
     }
 }
 
+@Test func rejectsUntrustedSampleCountBeforeAllocation() async throws {
+    let source = TestFile(info: .senc)
+    var malformed = source.file
+    let marker = Array("stsz".utf8)
+    guard let typeOffset = malformed.indices.first(where: { index in
+        index + marker.count <= malformed.count &&
+        Array(malformed[index..<(index + marker.count)]) == marker
+    }) else {
+        Issue.record("fixture is missing stsz")
+        return
+    }
+    // Box type is followed by version/flags, fixed sample size, then sample count.
+    let sampleCountOffset = typeOffset + 12
+    malformed.replaceSubrange(sampleCountOffset..<(sampleCountOffset + 4), with: u32(500_001))
+    let fetch: Fetch = { offset, length in
+        Array(malformed[Int(offset)..<Int(offset + length)])
+    }
+    await #expect(throws: CENCError.self) {
+        try await Layout.open(total: Int64(malformed.count), key: source.key, fetch: fetch)
+    }
+}
+
+
 /// Decrypts a real episode when CENC_SAMPLE names one and CENC_KEY holds
 /// its key. CENC_CLEAR, when set, names the clear file the macOS app's Go
 /// decryptor made of it, which this one must match byte for byte.

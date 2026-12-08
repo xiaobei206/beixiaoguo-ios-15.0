@@ -3,6 +3,7 @@ import BeixiaoguoCore
 
 struct RankingView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var footerVisible = false
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
@@ -96,6 +97,11 @@ struct RankingView: View {
                             }
                         }
                     )
+                    .onAppear {
+                        footerVisible = true
+                        triggerNextPageIfNeeded()
+                    }
+                    .onDisappear { footerVisible = false }
                 }
             }
             .padding(.top, 12)
@@ -106,6 +112,17 @@ struct RankingView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadRanking(force: true) }
         .onAppear { Task { await model.loadRanking() } }
+        .onChange(of: model.isLoadingRanking) { isLoading in
+            if !isLoading { triggerNextPageIfNeeded() }
+        }
+    }
+
+    private func triggerNextPageIfNeeded() {
+        guard footerVisible,
+              model.rankingHasMore,
+              !model.isLoadingRanking,
+              model.rankingError == nil else { return }
+        Task { await model.loadMoreRanking() }
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {

@@ -128,14 +128,40 @@ public func selectPreferredStream(
         return match
     }
     return candidates.max {
-        let a = streamLines($0), b = streamLines($1)
+        let a = streamQualityScore(definition: $0.definition, width: $0.width, height: $0.height)
+        let b = streamQualityScore(definition: $1.definition, width: $1.width, height: $1.height)
         return a == b ? $0.bitrate < $1.bitrate : a < b
     }
 }
 
-private func streamLines(_ stream: Openhongguo.Stream) -> Int {
-    let number = Int(stream.definition.prefix(while: { $0.isNumber })) ?? 0
-    if number > 0 { return number }
-    let shortSide = min(stream.width, stream.height)
-    return shortSide > 0 ? shortSide : max(stream.width, stream.height)
+/// Returns a comparable pixel-area rank. Actual dimensions always take priority;
+/// normalized labels are a fallback for SDK responses without dimensions.
+public func streamQualityScore(definition: String, width: Int, height: Int) -> Int64 {
+    if width > 0, height > 0 {
+        let result = Int64(width).multipliedReportingOverflow(by: Int64(height))
+        return result.overflow ? Int64.max : result.partialValue
+    }
+
+    let label = definition.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    let digits = label.prefix(while: { $0.isNumber })
+    guard let number = Int(digits), number > 0 else { return 0 }
+    let vertical: Int64
+    if label.hasSuffix("K") {
+        switch number {
+        case 8: vertical = 4320
+        case 6: vertical = 3240
+        case 4: vertical = 2160
+        case 2: vertical = 1440
+        default: return 0
+        }
+    } else if label.hasSuffix("P") || number >= 240 {
+        vertical = Int64(number)
+    } else {
+        return 0
+    }
+    let width16x9 = vertical.multipliedReportingOverflow(by: 16)
+    guard !width16x9.overflow else { return Int64.max }
+    let widthPixels = width16x9.partialValue / 9
+    let area = vertical.multipliedReportingOverflow(by: widthPixels)
+    return area.overflow ? Int64.max : area.partialValue
 }

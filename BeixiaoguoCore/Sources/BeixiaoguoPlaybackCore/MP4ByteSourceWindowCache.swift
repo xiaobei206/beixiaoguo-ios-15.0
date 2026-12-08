@@ -11,7 +11,14 @@ public actor MP4ByteSourceWindowCache: MP4ByteSource {
     private var totalLength: Int64?
     private var blocks: [Int64: Data] = [:]
     private var leastRecentlyUsed: [Int64] = []
-    private var inFlight: [Int64: Task<Data, Error>] = [:]
+    private struct InFlightBlock {
+        let token: UUID
+        let task: Task<Data, Error>
+        let expectedLength: Int
+        var waiters: [UUID: CheckedContinuation<Data, Error>]
+    }
+
+    private var inFlight: [Int64: InFlightBlock] = [:]
     private var retainedByteCount = 0
 
     public init(
@@ -84,35 +91,92 @@ public actor MP4ByteSourceWindowCache: MP4ByteSource {
         let expected = Int(min(Int64(blockSize), totalLength - blockStart))
         guard expected > 0 else { throw MP4ByteSourceError.rangeOutOfBounds }
 
-        let task: Task<Data, Error>
+        let waiterID = UUID()
+        let token: UUID
         if let existing = inFlight[index] {
-            task = existing
+            token = existing.token
         } else {
             let source = self.source
-            task = Task {
+            token = UUID()
+            let task = Task {
                 try await source.read(offset: blockStart, length: expected)
             }
-            inFlight[index] = task
+            inFlight[index] = InFlightBlock(
+                token: token,
+                task: task,
+                expectedLength: expected,
+                waiters: [:]
+            )
+            Task { [weak self] in
+                let result: Result<Data, Error>
+                do {
+                    result = .success(try await task.value)
+                } catch {
+                    result = .failure(error)
+                }
+                await self?.completeBlock(index, token: token, result: result)
+            }
         }
 
-        do {
-            let data = try await task.value
-            guard data.count == expected else {
-                inFlight[index] = nil
-                throw MP4ByteSourceError.incompleteRead(expected: expected, actual: data.count)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                guard var flight = inFlight[index], flight.token == token else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                flight.waiters[waiterID] = continuation
+                inFlight[index] = flight
             }
-            inFlight[index] = nil
+        } onCancel: {
+            Task { await self.cancelWaiter(index, token: token, waiterID: waiterID) }
+        }
+    }
+
+    private func completeBlock(
+        _ index: Int64,
+        token: UUID,
+        result: Result<Data, Error>
+    ) {
+        guard let flight = inFlight[index], flight.token == token else { return }
+        inFlight[index] = nil
+
+        let finalResult: Result<Data, Error>
+        switch result {
+        case .success(let data) where data.count == flight.expectedLength:
             if blocks[index] == nil {
                 blocks[index] = data
                 retainedByteCount += data.count
             }
             touch(index)
             evictIfNeeded()
-            return data
-        } catch {
-            inFlight[index] = nil
-            throw error
+            finalResult = .success(data)
+        case .success(let data):
+            finalResult = .failure(
+                MP4ByteSourceError.incompleteRead(
+                    expected: flight.expectedLength,
+                    actual: data.count
+                )
+            )
+        case .failure(let error):
+            finalResult = .failure(error)
         }
+        for continuation in flight.waiters.values {
+            continuation.resume(with: finalResult)
+        }
+    }
+
+    private func cancelWaiter(_ index: Int64, token: UUID, waiterID: UUID) {
+        guard var flight = inFlight[index], flight.token == token,
+              let continuation = flight.waiters.removeValue(forKey: waiterID) else {
+            return
+        }
+        if flight.waiters.isEmpty {
+            inFlight[index] = nil
+            flight.task.cancel()
+        } else {
+            inFlight[index] = flight
+        }
+        continuation.resume(throwing: CancellationError())
     }
 
     private func touch(_ index: Int64) {

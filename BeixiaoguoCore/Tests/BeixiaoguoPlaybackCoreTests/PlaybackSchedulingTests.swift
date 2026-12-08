@@ -365,6 +365,28 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(selection.deferredFrames.map(\.payload), ["frame-3"])
     }
 
+    func testDisplaySchedulerUsesMeasuredRefreshRateInsteadOfMaximumRate() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
+        try buffer.insert("frame-1", presentationTime: time(1_000, scale: 60_000))
+        try buffer.insert("frame-2", presentationTime: time(2_000, scale: 60_000))
+        try buffer.insert("frame-3", presentationTime: time(3_000, scale: 60_000))
+        let ordered = buffer.removeReady(through: time(3_000, scale: 60_000))
+        let scheduler = PlaybackDisplayScheduler(refreshRate: 120)
+
+        let measured60 = scheduler.select(
+            from: ordered, mediaClock: time(0, scale: 60_000),
+            playbackRate: 1.0, refreshRate: 60
+        )
+        XCTAssertEqual(measured60.selected?.payload, "frame-1")
+
+        let measured120 = scheduler.select(
+            from: ordered, mediaClock: time(0, scale: 60_000),
+            playbackRate: 1.0, refreshRate: 120
+        )
+        XCTAssertNil(measured120.selected)
+        XCTAssertEqual(measured120.deferredFrames.map(\.payload), ["frame-1", "frame-2", "frame-3"])
+    }
+
     func testDisplaySchedulerDefersFramesBeyondCurrentVSyncWindow() throws {
         var buffer = PlaybackPTSReorderBuffer<String>(capacity: 4)
         try buffer.insert("future", presentationTime: time(2_000, scale: 60_000))
@@ -377,6 +399,41 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertNil(selection.selected)
         XCTAssertEqual(selection.skippedDecodedFrameCount, 0)
         XCTAssertEqual(selection.deferredFrames.map(\.payload), ["future"])
+    }
+
+    func testBufferingWatchdogHasIndependentConfigurableTimeout() {
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 3.1, timeout: 18, userPaused: false, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertTrue(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 18, timeout: 18, userPaused: false, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 25, timeout: 18, userPaused: true, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 25, timeout: 18, userPaused: false, seeking: true,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+    }
+
+    func testDisplaySchedulerScalesMediaHorizonWithPlaybackRate() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
+        try buffer.insert("half", presentationTime: time(500, scale: 60_000))
+        try buffer.insert("one", presentationTime: time(1_000, scale: 60_000))
+        try buffer.insert("three", presentationTime: time(3_000, scale: 60_000))
+        try buffer.insert("five", presentationTime: time(5_000, scale: 60_000))
+        try buffer.insert("future", presentationTime: time(6_000, scale: 60_000))
+        let ordered = buffer.removeReady(through: time(6_000, scale: 60_000))
+        let scheduler = PlaybackDisplayScheduler(refreshRate: 60)
+
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 0.5).selected?.payload, "half")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 1.0).selected?.payload, "one")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 3.0).selected?.payload, "three")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 5.0).selected?.payload, "five")
     }
 
     func testAutomaticRoutingUsesCustomCoreOnlyForEligibleProgressiveMP4() {

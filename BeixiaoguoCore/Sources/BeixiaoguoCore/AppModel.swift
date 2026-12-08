@@ -1,6 +1,22 @@
 import Combine
 import Foundation
 import Openhongguo
+#if canImport(UIKit)
+import UIKit
+#endif
+
+#if canImport(UIKit)
+private final class PersistenceBackgroundTaskLease {
+    var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    func finish() {
+        guard identifier != .invalid else { return }
+        let current = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(current)
+    }
+}
+#endif
 
 @MainActor
 public final class AppModel: ObservableObject {
@@ -33,7 +49,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var history: [WatchRecord]
     @Published public private(set) var resumingHistoryID: String?
     @Published public var historyResumeError: String?
-    @Published public private(set) var diagnostics: [String] = []
+    public private(set) var diagnostics: [String] = []
     @Published public private(set) var startupError: String?
     @Published public var lastError: String?
 
@@ -41,6 +57,9 @@ public final class AppModel: ObservableObject {
     public let playbackLab: PlaybackLabStore
     private let client: OpenhongguoClient?
     private let storage: LocalLibraryStore
+    private let diagnosticsDateFormatter = ISO8601DateFormatter()
+    private var diagnosticsFlushTask: Task<Void, Never>?
+    private var danmakuGateTimingRing: [String] = []
 
     private var recommendationCursor = ""
     private var rankingCursor = ""
@@ -228,8 +247,11 @@ public final class AppModel: ObservableObject {
     }
 
     public func selectRankContent(_ id: String) async {
-        while let active = rankingRequestTask { await active.value }
         guard id != rankContentID else { return }
+        rankingRequestTask?.cancel()
+        rankingRequestTask = nil
+        rankingRequestID = nil
+        isLoadingRanking = false
         rankContentID = id
         rankBoardID = ""
         rankingItems = []
@@ -238,12 +260,15 @@ public final class AppModel: ObservableObject {
         rankingLoadFailed = false
         rankingError = nil
         seenRankings.removeAll()
-        await loadMoreRanking()
+        await runRankingRequest(reset: true)
     }
 
     public func selectRankBoard(_ id: String) async {
-        while let active = rankingRequestTask { await active.value }
         guard id != rankBoardID else { return }
+        rankingRequestTask?.cancel()
+        rankingRequestTask = nil
+        rankingRequestID = nil
+        isLoadingRanking = false
         rankBoardID = id
         rankingItems = []
         rankingCursor = ""
@@ -251,7 +276,7 @@ public final class AppModel: ObservableObject {
         rankingLoadFailed = false
         rankingError = nil
         seenRankings.removeAll()
-        await loadMoreRanking()
+        await runRankingRequest(reset: true)
     }
 
     public func loadRanking(force: Bool = false) async {
@@ -310,6 +335,7 @@ public final class AppModel: ObservableObject {
                     board: boardID.isEmpty ? nil : boardID,
                     cursor: cursor.isEmpty ? nil : cursor
                 ))
+                guard !Task.isCancelled, self.rankingRequestID == requestID else { return }
                 if !page.contents.isEmpty { self.rankContents = page.contents }
                 if self.rankContentID.isEmpty {
                     self.rankContentID = page.content.isEmpty
@@ -342,6 +368,7 @@ public final class AppModel: ObservableObject {
                 self.rankingError = nil
                 self.appendDiagnostic("排行榜成功：返回 \(page.items.count)，新增 \(newItems.count)，累计 \(self.rankingItems.count)，reset=\(reset)")
             } catch {
+                guard !Task.isCancelled, self.rankingRequestID == requestID else { return }
                 if Self.isRequestCancellation(error) {
                     self.appendDiagnostic("排行榜请求被取消；保留现有内容，不显示为业务错误")
                     return
@@ -358,8 +385,11 @@ public final class AppModel: ObservableObject {
     // MARK: - 新剧日历
 
     public func selectNewDate(_ date: String) async {
-        while let active = newReleasesRequestTask { await active.value }
         guard date != selectedNewDate else { return }
+        newReleasesRequestTask?.cancel()
+        newReleasesRequestTask = nil
+        newReleasesRequestID = nil
+        isLoadingNewReleases = false
         selectedNewDate = date
         newReleases = []
         newReleasesCursor = ""
@@ -367,7 +397,7 @@ public final class AppModel: ObservableObject {
         newReleasesLoadFailed = false
         newReleasesError = nil
         seenNewReleases.removeAll()
-        await loadMoreNewReleases()
+        await runNewReleasesRequest(reset: true)
     }
 
     public func loadNewReleases(force: Bool = false) async {
@@ -424,6 +454,7 @@ public final class AppModel: ObservableObject {
                     date: date.isEmpty ? nil : date,
                     cursor: cursor.isEmpty ? nil : cursor
                 ))
+                guard !Task.isCancelled, self.newReleasesRequestID == requestID else { return }
                 if !page.dates.isEmpty { self.newDates = page.dates }
                 if self.selectedNewDate.isEmpty, !page.date.isEmpty { self.selectedNewDate = page.date }
 
@@ -447,6 +478,7 @@ public final class AppModel: ObservableObject {
                 self.newReleasesError = nil
                 self.appendDiagnostic("新剧成功：返回 \(page.items.count)，新增 \(newItems.count)，累计 \(self.newReleases.count)，日期数 \(self.newDates.count)，reset=\(reset)")
             } catch {
+                guard !Task.isCancelled, self.newReleasesRequestID == requestID else { return }
                 if Self.isRequestCancellation(error) {
                     self.appendDiagnostic("新剧请求被取消；保留现有内容，不显示为业务错误")
                     return
@@ -617,7 +649,7 @@ public final class AppModel: ObservableObject {
             "最低系统：iOS 15.0",
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.0.7（匿名设备）",
+            "SDK：openhongguo 1.0.8（匿名设备）",
             "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
@@ -637,7 +669,10 @@ public final class AppModel: ObservableObject {
             "启动状态：\(startupError ?? "正常")",
             "",
             "最近事件：",
-            diagnostics.suffix(80).joined(separator: "\n")
+            diagnostics.suffix(80).joined(separator: "\n"),
+            "",
+            "弹幕 Gate 高频时序（仅内存，最近 20 条）：",
+            danmakuGateTimingRing.suffix(20).joined(separator: "\n")
         ].joined(separator: "\n")
     }
 
@@ -648,12 +683,51 @@ public final class AppModel: ObservableObject {
     }
 
     public func appendDiagnostic(_ message: String) {
-        let line = "\(ISO8601DateFormatter().string(from: Date()))  \(message)"
+        let line = "\(diagnosticsDateFormatter.string(from: Date()))  \(message)"
+        if message.contains("DANMAKU_GATE_EVALUATE") {
+            danmakuGateTimingRing.append(line)
+            if danmakuGateTimingRing.count > 100 {
+                danmakuGateTimingRing.removeFirst(danmakuGateTimingRing.count - 100)
+            }
+            return
+        }
         diagnostics.append(line)
         if diagnostics.count > 200 {
             diagnostics.removeFirst(diagnostics.count - 200)
         }
+        scheduleDiagnosticsFlush()
+    }
+
+    private func scheduleDiagnosticsFlush() {
+        diagnosticsFlushTask?.cancel()
+        diagnosticsFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.storage.save(self.diagnostics, name: "diagnostics.json")
+            self.diagnosticsFlushTask = nil
+        }
+    }
+
+    /// Persists the latest diagnostic snapshot and drains the serial library queue.
+    /// On iOS, hold a background-task lease until the serial writer drains, while
+    /// keeping file I/O and the queue barrier off MainActor.
+    public func flushPersistence() {
+        diagnosticsFlushTask?.cancel()
+        diagnosticsFlushTask = nil
         storage.save(diagnostics, name: "diagnostics.json")
+#if canImport(UIKit)
+        let lease = PersistenceBackgroundTaskLease()
+        lease.identifier = UIApplication.shared.beginBackgroundTask(
+            withName: "BeixiaoguoPersistenceFlush"
+        ) {
+            DispatchQueue.main.async { lease.finish() }
+        }
+        storage.flush {
+            DispatchQueue.main.async { lease.finish() }
+        }
+#else
+        storage.flush()
+#endif
     }
 
     private func recordProgress(_ progress: ProgressSnapshot) {

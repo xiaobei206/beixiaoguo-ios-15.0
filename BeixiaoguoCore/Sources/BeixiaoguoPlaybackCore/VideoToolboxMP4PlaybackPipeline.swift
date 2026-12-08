@@ -1,6 +1,9 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case missingVideoTrack
@@ -136,6 +139,8 @@ public final class PlaybackVideoOutputPump {
     public func displayTick(
         mediaTime: CMTime,
         safeBefore: CMTime,
+        playbackRate: Double = 1.0,
+        refreshRate: Int32? = nil,
         allowFirstFrameOutsideVSync: Bool = false
     ) throws -> PlaybackVideoOutputTick {
         lock.lock()
@@ -172,7 +177,12 @@ public final class PlaybackVideoOutputPump {
             )
         }
 
-        let scheduledSelection = scheduler.select(from: ready, mediaClock: mediaTime)
+        let scheduledSelection = scheduler.select(
+            from: ready,
+            mediaClock: mediaTime,
+            playbackRate: playbackRate,
+            refreshRate: refreshRate
+        )
         let selection: PlaybackDisplaySelection<DecodedVideoFrame>
         if scheduledSelection.selected == nil,
            allowFirstFrameOutsideVSync,
@@ -359,10 +369,12 @@ public final class VideoToolboxMP4PlaybackPipeline {
     private var stopped = false
     private var terminalError: Error?
     private var decodeTask: Task<Void, Never>?
+    private var teardownTask: Task<Void, Never>?
 
     /// Called once for a terminal parser, range, sample, or VideoToolbox error.
     /// The app should switch to AVPlayer while preserving its current episode.
     public var onFailure: ((Error) -> Void)?
+    public var onDiagnostic: ((String) -> Void)?
 
     public static func open(
         source: any MP4ByteSource,
@@ -389,6 +401,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         playbackClock: SampleBufferPlaybackClock? = nil,
         videoRenderer existingVideoRenderer: SampleBufferVideoRenderer? = nil,
         startSampleIndex: Int = 0,
+        /// Legacy target hint retained for caller validation. The actual shared-clock
+        /// origin is the first frame that survives discardDecodedFramesBefore, so
+        /// seeking cannot start the clock before a displayable frame is enqueued.
         initialMediaTime: CMTime? = nil,
         discardDecodedFramesBefore: CMTime? = nil
     ) throws {
@@ -499,9 +514,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
         framePermitGate = gate
         let outputGate = PlaybackFramePermitGate(limit: effectiveQueueCapacity)
         outputFrameSlotGate = outputGate
+        let displayRefreshRate: Int32
+#if canImport(UIKit)
+        displayRefreshRate = Int32(UIScreen.main.maximumFramesPerSecond)
+#else
+        displayRefreshRate = 60
+#endif
         outputPump = PlaybackVideoOutputPump(
             capacity: effectiveQueueCapacity,
-            refreshRate: 60,
+            refreshRate: displayRefreshRate,
             enqueue: { [weak renderer] frame in
                 guard let renderer else { return false }
                 return try renderer.enqueueDecodedFrame(frame)
@@ -520,6 +541,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         }
         relay.setHandler { [weak self] result in
             self?.receiveDecoderOutput(result)
+        }
+        decoder.onDiagnostic = { [weak self] message in
+            self?.onDiagnostic?(message)
         }
     }
 
@@ -716,7 +740,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     /// Called at the display refresh rate. A frame is released only after all
     /// samples with PTS <= that frame have completed VideoToolbox output.
     @discardableResult
-    public func displayTick() throws -> PlaybackVideoOutputTick {
+    public func displayTick(refreshRate: Int32? = nil) throws -> PlaybackVideoOutputTick {
         if videoRenderer.requiresFlushToResumeDecoding {
             throw VideoToolboxMP4PipelineError.rendererRequiresFlush
         }
@@ -739,6 +763,8 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let tick = try outputPump.displayTick(
             mediaTime: playbackClock.mediaClock.currentTime,
             safeBefore: watermark,
+            playbackRate: Double(requestedRate),
+            refreshRate: refreshRate,
             allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame
         )
         if tick.enqueuedFrame, !clockStartState.hasEnqueuedFirstFrame,
@@ -763,30 +789,36 @@ public final class VideoToolboxMP4PlaybackPipeline {
         stopped = true
         let task = decodeTask
         decodeTask = nil
+        task?.cancel()
+
+        let frameGate = framePermitGate
+        let outputGate = outputFrameSlotGate
+        let lifecycleQueue = decoderLifecycleQueue
+        let decoder = decoder
+        teardownTask = Task {
+            await frameGate.cancel()
+            await outputGate.cancel()
+            await task?.value
+            await withCheckedContinuation { continuation in
+                lifecycleQueue.async {
+                    decoder.invalidate()
+                    continuation.resume()
+                }
+            }
+        }
         lock.unlock()
 
-        task?.cancel()
-        Task {
-            await framePermitGate.cancel()
-            await outputFrameSlotGate.cancel()
-        }
         playbackClock.pause()
         videoRenderer.flush()
         outputPump.flush()
-        decoderLifecycleQueue.async { [decoder] in
-            decoder.invalidate()
-        }
     }
 
     public func stopAndWait() async {
         stop()
-        await framePermitGate.cancel()
-        await outputFrameSlotGate.cancel()
-        await withCheckedContinuation { continuation in
-            decoderLifecycleQueue.async {
-                continuation.resume()
-            }
-        }
+        lock.lock()
+        let task = teardownTask
+        lock.unlock()
+        await task?.value
     }
 
     private func submitSamplesInDecodeOrder() async {
@@ -832,8 +864,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 }
 
                 do {
-                    try decoderLifecycleQueue.sync {
-                        try decoder.decode(compressedSample)
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        decoderLifecycleQueue.async { [decoder] in
+                            do {
+                                try decoder.decode(compressedSample)
+                                continuation.resume(returning: ())
+                            } catch {
+                                continuation.resume(throwing: error)
+                            }
+                        }
                     }
                 } catch {
                     removePendingSample(withIndex: sample.index)
@@ -854,8 +893,11 @@ public final class VideoToolboxMP4PlaybackPipeline {
         guard canFinishSubmitting() else { return }
         markAllSamplesSubmitted()
         // Input EOF is not decoder drain: wait for every asynchronous VT callback.
-        decoderLifecycleQueue.sync {
-            decoder.finishAndWait()
+        await withCheckedContinuation { continuation in
+            decoderLifecycleQueue.async { [decoder] in
+                decoder.finishAndWait()
+                continuation.resume()
+            }
         }
         markFinishedSubmitting()
     }

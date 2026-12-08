@@ -63,31 +63,32 @@ public struct MP4VideoCodecConfiguration: Equatable {
     /// Checks that an MP4 length-prefixed access unit is complete. The
     /// original bytes remain unchanged for VideoToolbox submission.
     public func validateAccessUnit(_ data: Data) throws {
-        let bytes = [UInt8](data)
-        guard !bytes.isEmpty else { throw MP4VideoSampleBufferError.malformedAccessUnit }
+        guard !data.isEmpty else { throw MP4VideoSampleBufferError.malformedAccessUnit }
+        try data.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            var offset = 0
+            var nalCount = 0
+            while offset < bytes.count {
+                guard bytes.count - offset >= nalUnitHeaderLength else {
+                    throw MP4VideoSampleBufferError.malformedAccessUnit
+                }
+                var nalSize = 0
+                for index in offset..<(offset + nalUnitHeaderLength) {
+                    nalSize = (nalSize << 8) | Int(bytes[index])
+                }
+                offset += nalUnitHeaderLength
 
-        var offset = 0
-        var nalCount = 0
-        while offset < bytes.count {
-            guard bytes.count - offset >= nalUnitHeaderLength else {
+                let minimumNALHeaderSize = codec == "hevc" ? 2 : 1
+                guard nalSize >= minimumNALHeaderSize,
+                      nalSize <= bytes.count - offset else {
+                    throw MP4VideoSampleBufferError.malformedAccessUnit
+                }
+                offset += nalSize
+                nalCount += 1
+            }
+            guard nalCount > 0, offset == bytes.count else {
                 throw MP4VideoSampleBufferError.malformedAccessUnit
             }
-            var nalSize = 0
-            for byte in bytes[offset..<(offset + nalUnitHeaderLength)] {
-                nalSize = (nalSize << 8) | Int(byte)
-            }
-            offset += nalUnitHeaderLength
-
-            let minimumNALHeaderSize = codec == "hevc" ? 2 : 1
-            guard nalSize >= minimumNALHeaderSize,
-                  nalSize <= bytes.count - offset else {
-                throw MP4VideoSampleBufferError.malformedAccessUnit
-            }
-            offset += nalSize
-            nalCount += 1
-        }
-        guard nalCount > 0, offset == bytes.count else {
-            throw MP4VideoSampleBufferError.malformedAccessUnit
         }
     }
 

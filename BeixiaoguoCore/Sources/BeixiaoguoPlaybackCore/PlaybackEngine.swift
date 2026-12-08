@@ -216,6 +216,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var stopped = false
     private var userPaused = false
     private var seeking = false
+    private struct PendingSeek {
+        let time: CMTime
+        let generation: Int
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+    private var latestSeekGeneration = 0
+    private var pendingSeekRequest: PendingSeek?
+    private var seekWorkerRunning = false
     private var audioRecoveryGeneration = 0
     private var controlGeneration = 0
     private var requestedRate: Float = 1.0
@@ -234,12 +242,29 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var watchdogStallBaselineHostTime: TimeInterval?
     private var watchdogStallBaselineMediaTime: Double?
     private var watchdogResumeGraceUntil: TimeInterval = 0
+    private var watchdogBufferingStartTime: TimeInterval?
+    private var configuredBufferingTimeout: TimeInterval = 18.0
     private var watchdogLastClockProgress = "unknown"
     private var diagnosticSessionID = 0
     private var diagnosticEpisodeID = "UNKNOWN"
 
     /// Diagnostic events are delivered off the media callback path.
     public var onDiagnostic: ((String) -> Void)?
+
+    /// Continuous source-data wait timeout, independent from the 3-second clock stall guard.
+    public var bufferingWatchdogTimeout: TimeInterval {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return configuredBufferingTimeout
+        }
+        set {
+            guard newValue.isFinite, newValue >= 5, newValue <= 120 else { return }
+            lock.lock()
+            configuredBufferingTimeout = newValue
+            lock.unlock()
+        }
+    }
 
     /// Host should keep AVPlayer active and restore it from the current episode
     /// and position when this callback fires.
@@ -296,6 +321,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
         video.onFailure = { [weak self] error in
             self?.handleFailure(error)
+        }
+        video.onDiagnostic = { [weak self] message in
+            self?.onDiagnostic?(message)
         }
         audioPipeline?.onFailure = { [weak self] error in
             self?.handleFailure(error)
@@ -440,16 +468,79 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
 
     public func seek(to time: CMTime) async -> Bool {
-        guard time.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
+        guard time.isNumeric else { return false }
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            guard started, !stopped else {
+                lock.unlock()
+                continuation.resume(returning: false)
+                return
+            }
+            latestSeekGeneration += 1
+            let request = PendingSeek(
+                time: time,
+                generation: latestSeekGeneration,
+                continuation: continuation
+            )
+            let superseded = pendingSeekRequest
+            pendingSeekRequest = request
+            let shouldStartWorker = !seekWorkerRunning
+            if shouldStartWorker { seekWorkerRunning = true }
+            lock.unlock()
+
+            // A request not yet in flight is replaced immediately; its caller
+            // receives false rather than accidentally assuming that stale time won.
+            superseded?.continuation.resume(returning: false)
+            if shouldStartWorker {
+                Task { [weak self] in await self?.drainLatestSeekRequests() }
+            }
+        }
+    }
+
+    private func drainLatestSeekRequests() async {
+        while true {
+            lock.lock()
+            guard let request = pendingSeekRequest else {
+                seekWorkerRunning = false
+                lock.unlock()
+                return
+            }
+            pendingSeekRequest = nil
+            lock.unlock()
+
+            let succeeded = await performSeek(to: request.time, generation: request.generation)
+            lock.lock()
+            let isLatest = !stopped && latestSeekGeneration == request.generation && pendingSeekRequest == nil
+            lock.unlock()
+            request.continuation.resume(returning: succeeded && isLatest)
+        }
+    }
+
+    private func performSeek(to requestedTime: CMTime, generation: Int) async -> Bool {
+        guard requestedTime.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
         let seekPlan: MP4SeekPlan
         do {
-            seekPlan = try videoTrack.seekPlan(to: time)
+            seekPlan = try videoTrack.seekPlan(to: requestedTime)
         } catch {
-            return false
+            // Permit at most one track-timescale tick of positive rounding drift
+            // past the presentation end. Larger requests remain invalid.
+            guard let end = videoTrack.presentationEndTime else { return false }
+            let scale = videoTrack.mediaTimescale
+            guard end.isNumeric, scale > 0,
+                  CMTimeCompare(requestedTime, end) > 0 else { return false }
+            let oneTrackTick = CMTime(value: 1, timescale: scale)
+            let permittedEnd = CMTimeAdd(end, oneTrackTick)
+            guard permittedEnd.isNumeric,
+                  CMTimeCompare(requestedTime, permittedEnd) <= 0 else { return false }
+            do {
+                seekPlan = try videoTrack.seekPlan(to: end)
+            } catch {
+                return false
+            }
         }
 
         lock.lock()
-        guard started, !stopped, !seeking else {
+        guard started, !stopped, !seeking, latestSeekGeneration == generation else {
             lock.unlock()
             return false
         }
@@ -484,12 +575,15 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         await oldVideo.stopAndWait()
-        await oldAudio?.stopAndFlush(from: time)
+        guard isLatestSeekRequest(generation) else { return false }
+        await oldAudio?.stopAndFlush(from: seekPlan.targetPresentationTime)
+        guard isLatestSeekRequest(generation) else { return false }
 
         do {
             let nextVideo = try VideoToolboxMP4PlaybackPipeline(
                 demuxer: demuxer,
                 videoTrack: videoTrack,
+                maximumQueuedFrames: oldVideo.maximumQueuedFrames,
                 playbackClock: playbackClock,
                 videoRenderer: oldVideo.videoRenderer,
                 startSampleIndex: seekPlan.decodeStartSampleIndex,
@@ -510,10 +604,11 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 )
             }
             nextVideo.onFailure = { [weak self] error in self?.handleFailure(error) }
+            nextVideo.onDiagnostic = { [weak self] message in self?.onDiagnostic?(message) }
             nextAudio?.onFailure = { [weak self] error in self?.handleFailure(error) }
 
             lock.lock()
-            guard !stopped else {
+            guard !stopped, seeking, latestSeekGeneration == generation else {
                 lock.unlock()
                 nextVideo.stop()
                 nextAudio?.stop()
@@ -528,11 +623,17 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             try nextVideo.start(rate: rate, initiallyPaused: true)
             try nextAudio?.start(rate: rate)
             startPlaybackClockIfReady(nextVideo)
-            return true
+            return isLatestSeekRequest(generation)
         } catch {
             handleFailure(error)
             return false
         }
+    }
+
+    private func isLatestSeekRequest(_ generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopped && latestSeekGeneration == generation
     }
 
     private func scheduleAutomaticAudioRecovery(at requestedTime: CMTime) {
@@ -613,12 +714,17 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
     @discardableResult
     public func displayTick() throws -> PlaybackVideoOutputTick {
+        try displayTick(refreshRate: nil)
+    }
+
+    @discardableResult
+    public func displayTick(refreshRate: Int32?) throws -> PlaybackVideoOutputTick {
         if let audioFailure = playbackClock.audioRendererFailure {
             handleFailure(audioFailure)
             throw audioFailure
         }
 
-        let tick = try videoPipeline.displayTick()
+        let tick = try videoPipeline.displayTick(refreshRate: refreshRate)
         if let audioFailure = playbackClock.audioRendererFailure {
             handleFailure(audioFailure)
             throw audioFailure
@@ -755,10 +861,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return
         }
         let previousPhase = watchdogPhase
+        let bufferingTimeout = configuredBufferingTimeout
         let previousTick = watchdogLastTickHostTime ?? now
         let delta = max(0, min(1, now - previousTick))
         watchdogLastTickHostTime = now
         let eof = endOfStreamGate.didEmit
+        if !buffering || userPaused || seeking || eof {
+            watchdogBufferingStartTime = nil
+        }
 
         // Startup succeeds only after the UI reports the composite presentation
         // commit and AAC has primed. A later Range wait is a separate buffer state.
@@ -771,27 +881,47 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         if userPaused {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .suspendedUserPause
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
             if previousPhase != .suspendedUserPause { event = "WATCHDOG_SUSPENDED_USER_PAUSE" }
         } else if seeking {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .suspendedSeek
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
             if previousPhase != .suspendedSeek { event = "WATCHDOG_SUSPENDED_SEEK" }
         } else if eof {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .endOfFile
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
         } else if requestedRate <= 0 {
+            watchdogBufferingStartTime = nil
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
         } else if buffering {
             watchdogPhase = .suspendedBuffering
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
-            if previousPhase != .suspendedBuffering && event == nil {
+            if watchdogBufferingStartTime == nil { watchdogBufferingStartTime = now }
+            let bufferingElapsed = max(0, now - (watchdogBufferingStartTime ?? now))
+            if PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+                elapsed: bufferingElapsed,
+                timeout: bufferingTimeout,
+                userPaused: userPaused,
+                seeking: seeking,
+                requestedRate: requestedRate,
+                playbackExpected: true,
+                endOfFile: eof
+            ) {
+                failure = CustomMP4EngineError.playbackClockStalled(
+                    "Buffering watchdog timed out after \(String(format: "%.1f", bufferingElapsed))s (limit=\(bufferingTimeout)s)"
+                )
+                failureGeneration = controlGeneration
+                event = "WATCHDOG_BUFFERING_TIMEOUT"
+            } else if previousPhase != .suspendedBuffering && event == nil {
                 event = "WATCHDOG_SUSPENDED_BUFFERING"
             }
         } else if !watchdogStartupValidated {
@@ -883,12 +1013,16 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         stopped = true
         controlGeneration += 1
         audioRecoveryGeneration += 1
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let video = videoPipeline
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -909,12 +1043,16 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             controlGeneration += 1
             audioRecoveryGeneration += 1
         }
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let video = videoPipeline
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -936,10 +1074,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         stopped = true
         controlGeneration += 1
         audioRecoveryGeneration += 1
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let handler = onFailure
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()

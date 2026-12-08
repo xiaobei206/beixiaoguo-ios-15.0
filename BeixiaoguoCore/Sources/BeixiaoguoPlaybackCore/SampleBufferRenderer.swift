@@ -43,11 +43,14 @@ public final class SampleBufferPlaybackClock {
     private var partialFlushInProgress = false
     private var pendingAudioOperations: [PendingAudioOperation] = []
     private var automaticFlushObserver: NSObjectProtocol?
+    private var automaticAudioFlushHandler: ((CMTime) -> Void)?
 
-    /// Called on the renderer serialization queue after an automatic flush has
-    /// been converted into an explicit full flush. The time is the first flushed
-    /// sample PTS, falling back to the shared clock when the key is unavailable.
-    public var onAutomaticAudioFlush: ((CMTime) -> Void)?
+    /// Synchronized external access; the renderer callback reads the backing
+    /// handler directly because it already runs on audioSerializationQueue.
+    public var onAutomaticAudioFlush: ((CMTime) -> Void)? {
+        get { audioSerializationQueue.sync { automaticAudioFlushHandler } }
+        set { audioSerializationQueue.sync { automaticAudioFlushHandler = newValue } }
+    }
 
     public init(audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain) {
         synchronizer = AVSampleBufferRenderSynchronizer()
@@ -80,7 +83,7 @@ public final class SampleBufferPlaybackClock {
                     self.pendingAudioOperations.append(.automaticFlush(restartTime))
                 } else {
                     self.audioRenderer.flush()
-                    self.onAutomaticAudioFlush?(restartTime)
+                    self.automaticAudioFlushHandler?(restartTime)
                 }
             }
         }
@@ -215,7 +218,7 @@ public final class SampleBufferPlaybackClock {
                 continuation.resume()
             case .automaticFlush(let restartTime):
                 audioRenderer.flush()
-                onAutomaticAudioFlush?(restartTime)
+                automaticAudioFlushHandler?(restartTime)
             case .partialFlush(let time, let continuation):
                 beginPartialFlush(from: time, continuation: continuation)
                 return

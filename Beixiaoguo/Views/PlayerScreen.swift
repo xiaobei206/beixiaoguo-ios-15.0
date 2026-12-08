@@ -561,7 +561,7 @@ struct PlayerScreen: View {
                     )
                     evaluateDanmakuOverlayGate(trigger: attached ? "window-attach-or-layout" : "window-detach")
                 },
-                onDisplayTick: { player.displayTick() },
+                onDisplayTick: { player.displayTick(refreshRate: $0) },
                 onDisplayFailure: { detail in
                     Task { @MainActor in
                         await player.fallbackToAVPlayer(
@@ -3106,7 +3106,7 @@ private final class PlayerSampleBufferDisplayLinkProxy: NSObject {
     weak var target: PlayerLayerView?
 
     @objc func tick(_ link: CADisplayLink) {
-        target?.displayRefreshTick()
+        target?.displayRefreshTick(link)
     }
 }
 
@@ -3116,7 +3116,7 @@ private final class PlayerLayerView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     var onReadyForDisplay: ((Bool) -> Void)?
     var onVideoRectChange: ((CGRect) -> Void)?
-    var onDisplayTick: (() -> Bool)?
+    var onDisplayTick: ((Int32) -> Bool)?
     var onDisplayFailure: ((String) -> Void)?
     var onPresentationStateChange: ((Bool, CGRect, Bool) -> Void)?
     private var usesAVPlayer = true
@@ -3262,7 +3262,7 @@ private final class PlayerLayerView: UIView {
         usesAVPlayer: Bool,
         hasEnqueuedFirstFrame: @escaping () -> Bool,
         onPresentationStateChange: @escaping (Bool, CGRect, Bool) -> Void,
-        onDisplayTick: @escaping () -> Bool,
+        onDisplayTick: @escaping (Int32) -> Bool,
         onDisplayFailure: @escaping (String) -> Void
     ) {
         self.onDisplayTick = onDisplayTick
@@ -3371,7 +3371,7 @@ private final class PlayerLayerView: UIView {
         emitReadyForDisplay(true)
     }
 
-    func displayRefreshTick() {
+    func displayRefreshTick(_ link: CADisplayLink) {
         guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
         if sampleBufferLayer.status == .failed {
             guard !didReportDisplayFailure else { return }
@@ -3383,7 +3383,14 @@ private final class PlayerLayerView: UIView {
             return
         }
         // CADisplayLink is an auxiliary re-evaluation event, not a presented-frame callback.
-        _ = onDisplayTick?()
+        // Derive the cadence from the actual delivered display-link interval instead
+        // of assuming the display's maximum supported refresh rate is active.
+        let callbackInterval = link.targetTimestamp - link.timestamp
+        let fallbackMaximum = window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+        let measuredRefreshRate = callbackInterval.isFinite && callbackInterval > 0
+            ? Int32(min(240, max(1, Int((1.0 / callbackInterval).rounded()))))
+            : Int32(min(240, max(1, fallbackMaximum)))
+        _ = onDisplayTick?(measuredRefreshRate)
         evaluateSampleBufferFirstFrameCommit()
     }
 
@@ -3477,7 +3484,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let usesAVPlayer: Bool
     let hasEnqueuedFirstFrame: () -> Bool
     let onPresentationStateChange: (Bool, CGRect, Bool) -> Void
-    let onDisplayTick: () -> Bool
+    let onDisplayTick: (Int32) -> Bool
     let onDisplayFailure: (String) -> Void
     let onReadyForDisplay: (Bool) -> Void
     let onVideoRectChange: (CGRect) -> Void
@@ -3545,7 +3552,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             usesAVPlayer: false,
             hasEnqueuedFirstFrame: { false },
             onPresentationStateChange: { _, _, _ in },
-            onDisplayTick: { false },
+            onDisplayTick: { _ in false },
             onDisplayFailure: { _ in }
         )
     }

@@ -291,9 +291,14 @@ private enum BoxReader {
     }
 
     static func children(of box: MP4Box, in data: Data, payloadOffset: Int = 0) throws -> [MP4Box] {
-        let bytes = [UInt8](data)
+        try children(of: box, bytes: [UInt8](data), payloadOffset: payloadOffset)
+    }
+
+    static func children(of box: MP4Box, bytes: [UInt8], payloadOffset: Int = 0) throws -> [MP4Box] {
         let start = box.payloadStart + payloadOffset
-        guard start <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
+        guard start <= box.end, box.end <= bytes.count else {
+            throw MP4DemuxerError.boxOutOfBounds(type: box.type)
+        }
         return try parseBoxes(bytes, range: start..<box.end)
     }
 
@@ -319,13 +324,13 @@ private enum BoxReader {
         mediaDataRanges: [Range<Int64>]
     ) throws -> MP4SampleTableTrack? {
         let b = [UInt8](data)
-        let trakChildren = try children(of: trak, in: data)
+        let trakChildren = try children(of: trak, bytes: b)
         guard let mdia = trakChildren.first(where: { $0.type == "mdia" }),
-              let minf = try children(of: mdia, in: data).first(where: { $0.type == "minf" }),
-              let stbl = try children(of: minf, in: data).first(where: { $0.type == "stbl" }) else {
+              let minf = try children(of: mdia, bytes: b).first(where: { $0.type == "minf" }),
+              let stbl = try children(of: minf, bytes: b).first(where: { $0.type == "stbl" }) else {
             return nil
         }
-        let mdiaChildren = try children(of: mdia, in: data)
+        let mdiaChildren = try children(of: mdia, bytes: b)
         guard let mdhd = mdiaChildren.first(where: { $0.type == "mdhd" }),
               let hdlr = mdiaChildren.first(where: { $0.type == "hdlr" }) else {
             throw MP4DemuxerError.missingBox("mdhd/hdlr")
@@ -343,11 +348,11 @@ private enum BoxReader {
         default: return nil
         }
 
-        guard let stsd = try children(of: stbl, in: data).first(where: { $0.type == "stsd" }) else {
+        guard let stsd = try children(of: stbl, bytes: b).first(where: { $0.type == "stsd" }) else {
             throw MP4DemuxerError.missingBox("stsd")
         }
         let sampleDescription = try parseSampleDescription(stsd, kind: kind, bytes: b)
-        let stblChildren = try children(of: stbl, in: data)
+        let stblChildren = try children(of: stbl, bytes: b)
         guard let stts = stblChildren.first(where: { $0.type == "stts" }),
               let stsz = stblChildren.first(where: { $0.type == "stsz" }),
               let stsc = stblChildren.first(where: { $0.type == "stsc" }) else {
@@ -585,6 +590,9 @@ private enum BoxReader {
 
     private static func expandCompositionOffsets(_ box: MP4Box?, sampleCount: Int, bytes b: [UInt8]) throws -> [Int64] {
         guard let box else { return Array(repeating: 0, count: sampleCount) }
+        guard box.end >= box.payloadStart, box.end - box.payloadStart >= 8 else {
+            throw MP4DemuxerError.boxOutOfBounds(type: "ctts")
+        }
         let version = b[box.payloadStart]
         let entries = try readRunTable(box, type: "ctts", bytes: b, signedValues: version == 1)
         var values: [Int64] = []
@@ -622,7 +630,7 @@ private enum BoxReader {
     private static func parseChunkOffsets(_ box: MP4Box, bytes b: [UInt8]) throws -> [Int64] {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
-        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported \\(box.type) version") }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported \(box.type) version") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count <= 500_000 else { throw MP4DemuxerError.invalidSampleTable("too many chunk offsets") }
         let width = box.type == "co64" ? 8 : 4
@@ -794,19 +802,25 @@ private enum BoxReader {
                   mediaEdit.segmentDuration <= UInt64(Int64.max) else {
                 throw MP4DemuxerError.unsupportedEditList
             }
-            let durationInMediaScale = CMTimeConvertScale(
-                CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
-                timescale: mediaTimescale,
-                method: .roundTowardPositiveInfinity
-            )
-            guard durationInMediaScale.isNumeric,
-                  mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
-                throw MP4DemuxerError.unsupportedEditList
-            }
-
             emptyDurationMovieUnits = Int64(empty)
             mediaStart = mediaEdit.mediaTime
-            mediaEnd = mediaEdit.mediaTime + durationInMediaScale.value
+            if mediaEdit.segmentDuration == 0 {
+                // ISO-BMFF defines a zero-duration media edit as extending
+                // through the remaining media presentation.
+                mediaEnd = nil
+            } else {
+                let durationInMediaScale = CMTimeConvertScale(
+                    CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
+                    timescale: mediaTimescale,
+                    method: .roundTowardPositiveInfinity
+                )
+                guard durationInMediaScale.isNumeric,
+                      durationInMediaScale.value >= 0,
+                      mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
+                    throw MP4DemuxerError.unsupportedEditList
+                }
+                mediaEnd = mediaEdit.mediaTime + durationInMediaScale.value
+            }
         }
 
         func map(mediaPTS: Int64) throws -> (time: CMTime, isInRange: Bool) {

@@ -116,6 +116,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var presentationEpisodeID: String?
     @Published public private(set) var presentationEngineID: String?
     @Published public private(set) var isCustomSampleBufferPiPActive = false
+    @Published public private(set) var isCustomSampleBufferPiPStarting = false
     private var sampleBufferPiPSession: SampleBufferPiPSession?
     private weak var sampleBufferPiPEngine: CustomMP4Engine?
     private let sampleBufferPiPDisplayPump = SampleBufferPiPDisplayPump()
@@ -608,7 +609,9 @@ public final class PlayerManager: ObservableObject {
         guard !sceneIsBackgrounded else { return }
         sceneIsBackgrounded = true
         saveProgress()
-        guard customMP4Engine != nil, !isCustomSampleBufferPiPActive else { return }
+        guard customMP4Engine != nil,
+              !isCustomSampleBufferPiPActive,
+              !isCustomSampleBufferPiPStarting else { return }
         shouldResumeAfterBackground = playbackIsActivelyPlaying
         if shouldResumeAfterBackground {
             customMP4Engine?.pause()
@@ -620,7 +623,10 @@ public final class PlayerManager: ObservableObject {
     public func applicationWillEnterForeground() {
         guard sceneIsBackgrounded else { return }
         sceneIsBackgrounded = false
-        guard shouldResumeAfterBackground else { return }
+        guard shouldResumeAfterBackground else {
+            restartPrewarmIfNeeded()
+            return
+        }
         shouldResumeAfterBackground = false
         guard let engine = customMP4Engine else { return }
         do {
@@ -632,6 +638,7 @@ public final class PlayerManager: ObservableObject {
             isPlaying = true
             sampleBufferPiPSession?.invalidatePlaybackState()
             onDiagnostic?("前台恢复：自研 MP4 解码器与共享时钟已重新预热")
+            restartPrewarmIfNeeded()
         } catch {
             Task { @MainActor [weak self] in
                 await self?.fallbackToAVPlayer(
@@ -683,6 +690,7 @@ public final class PlayerManager: ObservableObject {
             }
             resumeAtSelectedSpeed(path: "audio_interruption_ended")
             sampleBufferPiPSession?.invalidatePlaybackState()
+            restartPrewarmIfNeeded()
             onDiagnostic?("音频会话中断结束：按系统 shouldResume 恢复播放")
         @unknown default:
             shouldResumeAfterInterruption = false
@@ -908,10 +916,24 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func startCustomSampleBufferPiP() -> Bool {
+        ensureCustomSampleBufferPiPSession(startImmediately: true)
+    }
+
+    /// Build and retain the content source as soon as the custom display layer is
+    /// mounted. This does not start PiP; the user still owns the explicit action.
+    private func prepareCustomSampleBufferPiPSessionIfNeeded() {
+        _ = ensureCustomSampleBufferPiPSession(startImmediately: false)
+    }
+
+    private func ensureCustomSampleBufferPiPSession(startImmediately: Bool) -> Bool {
         guard let engine = customMP4Engine else { return false }
         if let existing = sampleBufferPiPSession {
             if sampleBufferPiPEngine === engine {
-                return existing.isPictureInPictureActive || existing.start()
+                if existing.isPictureInPictureActive { return true }
+                guard startImmediately else { return true }
+                let accepted = existing.start()
+                isCustomSampleBufferPiPStarting = accepted
+                return accepted
             }
             existing.stop()
             sampleBufferPiPSession = nil
@@ -970,10 +992,17 @@ public final class PlayerManager: ObservableObject {
         // Throttle UI progress publishes, but never miss pause/resume transitions.
         var lastPiPPublishedPosition = -Double.infinity
         var lastPiPPausedState = engine.mediaClock.isPaused
+        session.onAvailabilityChanged = { [weak self, weak session] possible in
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session, self.sampleBufferPiPSession === session else { return }
+                self.onDiagnostic?("SAMPLE_BUFFER_PIP_AVAILABILITY possible=\(possible) active=\(session.isPictureInPictureActive) starting=\(self.isCustomSampleBufferPiPStarting)")
+            }
+        }
         session.onActiveStateChanged = { [weak self, weak engine, weak session] active in
             Task { @MainActor [weak self, weak engine, weak session] in
                 guard let self, let engine, let session,
                       self.sampleBufferPiPSession === session else { return }
+                self.isCustomSampleBufferPiPStarting = false
                 if active {
                     guard self.customMP4Engine === engine else {
                         session.stop()
@@ -1010,12 +1039,23 @@ public final class PlayerManager: ObservableObject {
                                 }
                             }
                         },
-                        onFailure: { [weak self, weak engine] error in
-                            Task { @MainActor [weak self, weak engine] in
+                        onFailure: { [weak self, weak engine, weak session] error in
+                            Task { @MainActor [weak self, weak engine, weak session] in
                                 guard let self, let engine,
                                       self.customMP4Engine === engine else { return }
                                 self.sampleBufferPiPDisplayPump.stop()
-                                self.isCustomSampleBufferPiPActive = false
+                                if self.isCustomSampleBufferPiPActive || self.isCustomSampleBufferPiPStarting {
+                                    self.onDiagnostic?("SAMPLE_BUFFER_PIP_DISPLAY_FAILURE keepingCustomEngine=true error=\(error.localizedDescription)")
+                                    session?.stop()
+                                    self.isCustomSampleBufferPiPActive = false
+                                    self.isCustomSampleBufferPiPStarting = false
+                                    if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                                        self.shouldResumeAfterBackground = true
+                                        engine.pause()
+                                        self.isPlaying = false
+                                    }
+                                    return
+                                }
                                 await self.fallbackToAVPlayer(
                                     reason: "SampleBuffer PiP display pump failed: \(error.localizedDescription)",
                                     routeReason: .customEngineInitializationFailed
@@ -1026,6 +1066,12 @@ public final class PlayerManager: ObservableObject {
                 } else {
                     self.sampleBufferPiPDisplayPump.stop()
                     self.isCustomSampleBufferPiPActive = false
+                    if self.sceneIsBackgrounded, self.customMP4Engine === engine,
+                       !engine.mediaClock.isPaused {
+                        self.shouldResumeAfterBackground = true
+                        engine.pause()
+                        self.isPlaying = false
+                    }
                     if self.customMP4Engine == nil {
                         self.sampleBufferPiPSession = nil
                         self.sampleBufferPiPEngine = nil
@@ -1034,27 +1080,35 @@ public final class PlayerManager: ObservableObject {
                 self.sampleBufferPiPSession?.invalidatePlaybackState()
             }
         }
-        session.onFailure = { [weak self, weak engine] error in
-            Task { @MainActor [weak self, weak engine] in
-                guard let self, let engine,
-                      self.customMP4Engine === engine else { return }
+        session.onFailure = { [weak self, weak engine, weak session] error in
+            Task { @MainActor [weak self, weak engine, weak session] in
+                guard let self, let engine, let session,
+                      self.customMP4Engine === engine,
+                      self.sampleBufferPiPSession === session else { return }
                 self.sampleBufferPiPDisplayPump.stop()
+                self.isCustomSampleBufferPiPStarting = false
                 self.isCustomSampleBufferPiPActive = false
-                await self.fallbackToAVPlayer(
-                    reason: "SampleBuffer PiP failed to start: \(error.localizedDescription)",
-                    routeReason: .customEngineInitializationFailed
-                )
-                self.sampleBufferPiPSession = nil
-                self.sampleBufferPiPEngine = nil
+                self.onDiagnostic?("SampleBuffer PiP failed to start; keeping CustomMP4Engine active: \(error.localizedDescription)")
+                if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                    self.shouldResumeAfterBackground = true
+                    engine.pause()
+                    self.isPlaying = false
+                }
+                // Keep the session so a later availability change / manual tap can retry.
             }
         }
 
         sampleBufferPiPSession = session
         sampleBufferPiPEngine = engine
+        guard startImmediately else {
+            isCustomSampleBufferPiPStarting = false
+            onDiagnostic?("SampleBuffer PiP content source prebuilt; manual start remains user-triggered")
+            return true
+        }
+        isCustomSampleBufferPiPStarting = true
         guard session.start() else {
-            sampleBufferPiPSession = nil
-            sampleBufferPiPEngine = nil
-            onDiagnostic?("SampleBuffer PiP is not currently possible; CustomMP4Engine remains active")
+            isCustomSampleBufferPiPStarting = false
+            onDiagnostic?("SampleBuffer PiP is not currently possible; CustomMP4Engine remains active and the PiP session is retained")
             return false
         }
         return true
@@ -1119,6 +1173,7 @@ public final class PlayerManager: ObservableObject {
                 sampleBufferPiPSession?.invalidatePlaybackState()
                 recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "accepted")
                 recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "accepted-ui-immediate")
+                restartPrewarmIfNeeded()
             } catch {
                 recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "failed:\(error.localizedDescription)")
                 recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "failed:\(error.localizedDescription)")
@@ -1132,6 +1187,7 @@ public final class PlayerManager: ObservableObject {
             return
         }
         resumeAtSelectedSpeed()
+        restartPrewarmIfNeeded()
         recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "delegated-to-avplayer")
         recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "delegated-to-avplayer")
     }
@@ -1200,13 +1256,13 @@ public final class PlayerManager: ObservableObject {
     }
 
     @discardableResult
-    public func displayTick() -> Bool {
+    public func displayTick(refreshRate: Int32? = nil) -> Bool {
         // Once native PiP is active, a background-safe timer drives this engine.
         // The foreground CADisplayLink must not enqueue a second frame stream.
         if isCustomSampleBufferPiPActive { return true }
         guard let engine = customMP4Engine else { return false }
         do {
-            let tick = try engine.displayTick()
+            let tick = try engine.displayTick(refreshRate: refreshRate)
             let now = ProcessInfo.processInfo.systemUptime
             if customMetricsWindowStart == nil {
                 customMetricsWindowStart = now
@@ -1673,11 +1729,12 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func handleMemoryWarning() {
-        onDiagnostic?("iOS 内存警告：取消预热并释放非当前集缓存")
+        onDiagnostic?("MEMORY_WARNING source=iOS reason=system-memory-pressure")
         cancelPrewarmTask()
-        releaseAllPrefetches(clearActive: true)
-        activeLoader?.releasePreload()
-        prewarmStatus = "系统内存紧张，已释放预热缓存"
+        activeLoader?.cancelPreload()
+        releaseAllPrefetches(clearActive: false)
+        refreshPrewarmedByteCount()
+        prewarmStatus = "系统内存紧张，已释放非当前集缓存；当前集缓存保留，等待下一轮调度重新评估"
     }
 
     public func saveProgress() {
@@ -1940,12 +1997,22 @@ public final class PlayerManager: ObservableObject {
             currentStreamIsHLS = stream.hls
             currentTitle = series.title
             currentDefinition = stream.definition.isEmpty ? "自动" : stream.definition
-            availableDefinitions = Array(Set(result.playback.streams
-                .filter { !$0.url.isEmpty && !$0.dash }
-                .map { $0.definition }
-                .filter { !$0.isEmpty }
-            )).sorted {
-                (Int($0.filter(\.isNumber)) ?? 0) > (Int($1.filter(\.isNumber)) ?? 0)
+            let qualityStreams = result.playback.streams.filter {
+                !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.dash && !$0.definition.isEmpty
+            }
+            availableDefinitions = Array(Set(qualityStreams.map(\.definition))).sorted { lhs, rhs in
+                let leftStreams = qualityStreams.filter { $0.definition == lhs }
+                let rightStreams = qualityStreams.filter { $0.definition == rhs }
+                let leftRank = leftStreams.map {
+                    streamQualityScore(definition: $0.definition, width: $0.width, height: $0.height)
+                }.max() ?? 0
+                let rightRank = rightStreams.map {
+                    streamQualityScore(definition: $0.definition, width: $0.width, height: $0.height)
+                }.max() ?? 0
+                if leftRank != rightRank { return leftRank > rightRank }
+                let leftBitrate = leftStreams.map(\.bitrate).max() ?? 0
+                let rightBitrate = rightStreams.map(\.bitrate).max() ?? 0
+                return leftBitrate > rightBitrate
             }
 
             pruneStandbyCachesForWindow()
@@ -2188,6 +2255,7 @@ public final class PlayerManager: ObservableObject {
             // Only attach the renderer after engine.start and any saved-position seek succeed.
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
+            prepareCustomSampleBufferPiPSessionIfNeeded()
             let itemDuration = engine.duration.seconds
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
             let trackDurations = engine.demuxer.videoTrack?.samples.map(\.duration) ?? []
@@ -2587,10 +2655,7 @@ public final class PlayerManager: ObservableObject {
                         player.rate = self.speed
                     }
 #endif
-                    if self.prewarmTask == nil &&
-                        (self.prewarmStatus.contains("等待") || self.prewarmStatus.contains("暂缓")) {
-                        self.schedulePrewarm()
-                    }
+                    self.restartPrewarmIfNeeded()
                 } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
                             player.timeControlStatus == .paused {
                     self.cancelPrewarmTask()
@@ -2792,7 +2857,18 @@ public final class PlayerManager: ObservableObject {
         prewarmTaskID = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+        activeLoader?.cancelPreload()
         for loader in prefetchLoaders.values { loader.cancelPreload() }
+    }
+
+    private func restartPrewarmIfNeeded() {
+        guard !sceneIsBackgrounded ||
+              isCustomSampleBufferPiPActive ||
+              isCustomSampleBufferPiPStarting else { return }
+        guard playbackIsActivelyPlaying, currentEpisode != nil else { return }
+        guard labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled else { return }
+        guard prewarmTaskID == nil else { return }
+        schedulePrewarm()
     }
 
     private func schedulePrewarm() {
@@ -2864,6 +2940,55 @@ public final class PlayerManager: ObservableObject {
             let totalBudgetBytes = Int64(effectiveBudgetMiB) * 1024 * 1024
             let perEpisodeCapBytes = Int64(self.labConfig.prefetchLimitMiB) * 1024 * 1024
             self.onDiagnostic?("播放实验室 RAM 预取启动：有效上限 \(effectiveBudgetMiB) MiB（配置 \(self.labConfig.ramLimitMiB) MiB），已看保留 \(self.labConfig.retainedPreviousDepth) 集，后续 \(self.labConfig.resourceDepth) 集，单集上限 \(self.labConfig.prefetchLimitMiB) MiB")
+            if bodyPrefetchEnabled, let loader = self.activeLoader, self.playbackIsActivelyPlaying {
+                let activeTargetBytes = min(perEpisodeCapBytes, totalBudgetBytes)
+                let activeCachedBytes = self.activeCacheProgress?.cachedBytes ?? 0
+                let activeAdditionalBytes = max(Int64(0), activeTargetBytes - activeCachedBytes)
+                // Give the current episode first claim on the budget. Drop farthest
+                // upcoming body caches before evicting watched-episode retention.
+                for futureIndex in (firstWanted..<endWanted).reversed()
+                where self.totalCachedBytes() + activeAdditionalBytes > totalBudgetBytes {
+                    guard self.episodeList.indices.contains(futureIndex) else { continue }
+                    let episode = self.episodeList[futureIndex]
+                    self.prefetchLoaders[futureIndex]?.releasePreload()
+                    self.prewarmCacheProgress[episode.number] = nil
+                    self.refreshPrewarmedByteCount()
+                }
+                self.evictOldestRetainedIfNeeded(
+                    totalBudgetBytes: totalBudgetBytes,
+                    reserveBytes: activeAdditionalBytes,
+                    excludingUpcomingNumber: Int.min
+                )
+                if activeTargetBytes > 64 * 1024 {
+                    let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                        loader.preload(
+                            activeTargetBytes,
+                            onProgress: { [weak self] progress in
+                                Task { @MainActor [weak self] in
+                                    guard let self,
+                                          requestGeneration == self.generation,
+                                          self.prewarmTaskID == runID else { return }
+                                    self.activeCacheProgress = progress
+                                    self.refreshPrewarmedByteCount()
+                                }
+                            },
+                            completion: { result in continuation.resume(returning: result) }
+                        )
+                    }
+                    guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
+                    switch activeResult {
+                    case .success(let progress):
+                        self.activeCacheProgress = progress
+                        self.warmAssetMetadata(for: self.currentIndex, loader: loader)
+                        self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
+                    case .failure(let error):
+                        if !(error is CancellationError) {
+                            self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
+                        }
+                    }
+                }
+            }
+
 
             if resourcePrewarmEnabled {
                 guard let client = self.client else {
@@ -2957,12 +3082,7 @@ public final class PlayerManager: ObservableObject {
                                 continue
                             }
 
-                            // Dynamically allocate from actual remaining RAM budget; evict oldest watched episode if tight.
-                            self.evictOldestRetainedIfNeeded(
-                                totalBudgetBytes: totalBudgetBytes,
-                                reserveBytes: min(perEpisodeCapBytes, 8 * 1024 * 1024),
-                                excludingUpcomingNumber: episodeNumber
-                            )
+                            // Current episode and watched retention outrank upcoming body caches.
                             let occupiedOtherBytes = self.totalCachedBytes(excludingUpcomingNumber: episodeNumber)
                             let remainingBudgetBytes = max(Int64(0), totalBudgetBytes - occupiedOtherBytes)
                             let targetBytes = min(perEpisodeCapBytes, remainingBudgetBytes)
@@ -3027,39 +3147,7 @@ public final class PlayerManager: ObservableObject {
 
             guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
 
-            if bodyPrefetchEnabled, let loader = self.activeLoader, self.playbackIsActivelyPlaying {
-                let otherBytes = self.retainedCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
-                    + self.prewarmCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
-                let activeTargetBytes = max(Int64(0), totalBudgetBytes - otherBytes)
-                if activeTargetBytes > 64 * 1024 {
-                    let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                        loader.preload(
-                            activeTargetBytes,
-                            onProgress: { [weak self] progress in
-                                Task { @MainActor [weak self] in
-                                    guard let self,
-                                          requestGeneration == self.generation,
-                                          self.prewarmTaskID == runID else { return }
-                                    self.activeCacheProgress = progress
-                                    self.refreshPrewarmedByteCount()
-                                }
-                            },
-                            completion: { result in continuation.resume(returning: result) }
-                        )
-                    }
-                    guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
-                    switch activeResult {
-                    case .success(let progress):
-                        self.activeCacheProgress = progress
-                        self.warmAssetMetadata(for: self.currentIndex, loader: loader)
-                        self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
-                    case .failure(let error):
-                        if !(error is CancellationError) {
-                            self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
-                        }
-                    }
-                }
-            }
+
 
             self.refreshPrewarmedByteCount()
             if resourcePrewarmEnabled {

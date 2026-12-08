@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: beixiaoguo-ios15-${github.workflow}-${github.ref}-${github.sha}
+  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

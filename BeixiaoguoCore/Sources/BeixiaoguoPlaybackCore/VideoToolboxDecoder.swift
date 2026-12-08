@@ -72,6 +72,7 @@ private func beixiaoguoVideoToolboxOutputCallback(
     callbackContext.decoder?.receiveDecodedFrame(
         generation: frameContext.generation,
         status: status,
+        infoFlags: infoFlags,
         imageBuffer: imageBuffer,
         presentationTime: presentationTimeStamp,
         duration: presentationDuration
@@ -95,12 +96,27 @@ public final class VideoToolboxDecoder {
     private var session: VTDecompressionSession?
     private var generation: UInt64 = 1
     private var invalidated = false
+    private var droppedFrameCount = 0
+    private var diagnosticHandler: ((String) -> Void)?
 
     /// nil means VideoToolbox does not expose a runtime hardware-status query
     /// on this OS version; it must not be interpreted as software decoding.
     public private(set) var isHardwareAccelerated: Bool?
     public private(set) var hardwareStatusKnown: Bool
     public private(set) var hardwareCodecSupported: Bool
+
+    public var onDiagnostic: ((String) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return diagnosticHandler
+        }
+        set {
+            lock.lock()
+            diagnosticHandler = newValue
+            lock.unlock()
+        }
+    }
 
     /// Codec capability is not proof that a particular session is executing in hardware.
     public var hardwareDiagnosticDescription: String {
@@ -254,14 +270,26 @@ public final class VideoToolboxDecoder {
     fileprivate func receiveDecodedFrame(
         generation callbackGeneration: UInt64,
         status: OSStatus,
+        infoFlags: VTDecodeInfoFlags,
         imageBuffer: CVImageBuffer?,
         presentationTime: CMTime,
         duration: CMTime
     ) {
         lock.lock()
         let isCurrent = !invalidated && callbackGeneration == generation
+        guard isCurrent else {
+            lock.unlock()
+            return
+        }
+        if infoFlags.contains(.frameDropped) {
+            droppedFrameCount += 1
+            let count = droppedFrameCount
+            let handler = diagnosticHandler
+            lock.unlock()
+            handler?("VT_FRAME_DROPPED count=\(count) flags=0x\(String(infoFlags.rawValue, radix: 16))")
+            return
+        }
         lock.unlock()
-        guard isCurrent else { return }
 
         guard status == noErr else {
             outputHandler(.failure(.decodeSubmissionFailed(status)))

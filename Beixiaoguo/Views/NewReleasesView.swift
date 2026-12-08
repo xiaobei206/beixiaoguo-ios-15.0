@@ -3,23 +3,29 @@ import BeixiaoguoCore
 
 struct NewReleasesView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var footerVisible = false
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     private static let keyFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyyMMdd"
         return formatter
     }()
 
     private static let labelFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "M/d"
         return formatter
     }()
 
     private static let weekdayFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "EEE"
         return formatter
     }()
@@ -118,6 +124,11 @@ struct NewReleasesView: View {
                             }
                         }
                     )
+                    .onAppear {
+                        footerVisible = true
+                        triggerNextPageIfNeeded()
+                    }
+                    .onDisappear { footerVisible = false }
                 }
             }
             .padding(.top, 12)
@@ -128,6 +139,17 @@ struct NewReleasesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadNewReleases(force: true) }
         .onAppear { Task { await model.loadNewReleases() } }
+        .onChange(of: model.isLoadingNewReleases) { isLoading in
+            if !isLoading { triggerNextPageIfNeeded() }
+        }
+    }
+
+    private func triggerNextPageIfNeeded() {
+        guard footerVisible,
+              model.newReleasesHasMore,
+              !model.isLoadingNewReleases,
+              model.newReleasesError == nil else { return }
+        Task { await model.loadMoreNewReleases() }
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {

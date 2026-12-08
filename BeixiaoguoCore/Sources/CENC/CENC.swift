@@ -44,6 +44,12 @@ public struct Layout: Sendable {
     /// `moov`. `fetch` reads auxiliary data that saio places outside moov;
     /// it may be nil when the file keeps its IVs in senc boxes.
     public static func parse(moovOffset: Int64, moov: [UInt8], key: [UInt8], fetch: Fetch?) async throws -> Layout {
+        guard moovOffset >= 0, Int64(moov.count) <= Int64.max - moovOffset else {
+            throw CENCError("cenc: moov byte range overflows")
+        }
+        guard moov.count >= 8, moov.count <= 64 * 1024 * 1024 else {
+            throw CENCError("cenc: moov size is outside the 64 MiB parser budget")
+        }
         guard [16, 24, 32].contains(key.count) else {
             throw CENCError("cenc: invalid key size \(key.count)")
         }
@@ -69,6 +75,7 @@ public struct Layout: Sendable {
     /// Turns `buf`, the bytes of the file at `offset`, into the clear file's.
     public func decrypt(_ buf: UnsafeMutableRawBufferPointer, at offset: Int64) {
         guard let base = buf.baseAddress?.assumingMemoryBound(to: UInt8.self), buf.count > 0 else { return }
+        guard offset >= 0, Int64(buf.count) <= Int64.max - offset else { return }
         let end = offset + Int64(buf.count)
         // The patched header.
         let mEnd = moovOffset + Int64(moov.count)
@@ -83,22 +90,31 @@ public struct Layout: Sendable {
         while i < samples.count && samples[i].offset < end {
             let s = samples[i]
             i += 1
+            let sampleEnd = s.offset.addingReportingOverflow(Int64(s.size))
+            guard !sampleEnd.overflow, s.offset >= 0 else { continue }
             guard let subs = s.subsamples else {
-                let a = max(offset, s.offset), b = min(end, s.offset + Int64(s.size))
-                xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: a - s.offset)
+                let a = max(offset, s.offset), b = min(end, sampleEnd.partialValue)
+                if a < b {
+                    xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: a - s.offset)
+                }
                 continue
             }
-            // Subsamples: the encrypted parts make one CTR stream.
+            // Clip all subsample spans to the sample boundary before touching bytes.
             var pos = s.offset, stream: Int64 = 0
             for sub in subs {
-                pos += Int64(sub.clear)
-                let encEnd = pos + Int64(sub.encrypted)
-                let a = max(offset, pos), b = min(end, encEnd)
+                guard pos < sampleEnd.partialValue else { break }
+                let clearEnd = pos.addingReportingOverflow(Int64(sub.clear))
+                guard !clearEnd.overflow else { break }
+                pos = min(clearEnd.partialValue, sampleEnd.partialValue)
+                let encEnd = pos.addingReportingOverflow(Int64(sub.encrypted))
+                guard !encEnd.overflow else { break }
+                let boundedEncEnd = min(encEnd.partialValue, sampleEnd.partialValue)
+                let a = max(offset, pos), b = min(end, boundedEncEnd)
                 if a < b {
                     xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: stream + (a - pos))
                 }
-                stream += Int64(sub.encrypted)
-                pos = encEnd
+                stream += max(0, boundedEncEnd - pos)
+                pos = boundedEncEnd
             }
         }
     }
@@ -197,28 +213,43 @@ struct Sample: Sendable {
 /// files keep before mdat and others after it.
 func findMoov(total: Int64, fetch: Fetch) async throws -> (Int64, [UInt8]) {
     let probe: Int64 = 64 << 10
-    let head = try await fetch(0, min(probe, total))
+    guard total >= 8 else { throw CENCError("cenc: file is too short to contain an MP4 box") }
+    let headCount = min(probe, total)
+    let head = try await fetch(0, headCount)
+    guard Int64(head.count) == headCount else { throw CENCError("cenc: short initial MP4 read") }
     var off: Int64 = 0
-    while off + 8 <= total {
+    while off >= 0, off <= total, total - off >= 8 {
+        let remaining = total - off
         let hdr: [UInt8]
-        if off + 16 <= Int64(head.count) {
-            hdr = Array(head[Int(off)..<Int(off) + 16])
+        if remaining >= 16, off <= Int64(head.count), Int64(head.count) - off >= 16 {
+            hdr = Array(head[Int(off)..<Int(off + 16)])
         } else {
-            hdr = try await fetch(off, min(16, total - off))
+            hdr = try await fetch(off, min(16, remaining))
         }
         guard hdr.count >= 8 else { throw CENCError("cenc: short box header at \(off)") }
-        var size = Int64(be32(hdr, 0))
+        let size32 = be32(hdr, 0)
         let type = fourCC(hdr, 4)
-        if size == 1 && hdr.count >= 16 {
-            size = Int64(bitPattern: be64(hdr, 8))
-        } else if size == 0 {
-            size = total - off
+        let size: Int64
+        if size32 == 1 {
+            guard hdr.count >= 16 else { throw CENCError("cenc: short extended box header at \(off)") }
+            let large = be64(hdr, 8)
+            guard large >= 16, large <= UInt64(Int64.max) else {
+                throw CENCError("cenc: invalid extended box size at \(off)")
+            }
+            size = Int64(large)
+        } else if size32 == 0 {
+            size = remaining
+        } else {
+            size = Int64(size32)
         }
-        if size < 8 || off + size > total {
+        guard size >= 8, size <= remaining else {
             throw CENCError("cenc: bad box \"\(type)\" at \(off)")
         }
         if type == "moov" {
-            if off + size <= Int64(head.count) {
+            guard size <= 64 * 1024 * 1024 else {
+                throw CENCError("cenc: moov exceeds the 64 MiB parser budget")
+            }
+            if off <= Int64(head.count), size <= Int64(head.count) - off {
                 return (off, Array(head[Int(off)..<Int(off + size)]))
             }
             let moov = try await fetch(off, size)
@@ -284,10 +315,18 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
         let body = tenc.body
         t.isProtected = body[body.startIndex + 6] != 0
         t.ivSize = Int(body[body.startIndex + 7])
-        if t.isProtected && t.ivSize == 0 && body.count >= 25 {
-            let n = Int(body[body.startIndex + 24])
-            if body.count >= 25 + n {
+        if t.isProtected {
+            if t.ivSize == 0 {
+                guard body.count >= 25 else { throw CENCError("cenc: tenc constant IV length is missing") }
+                let n = Int(body[body.startIndex + 24])
+                guard (n == 8 || n == 16), body.count >= 25 + n else {
+                    throw CENCError("cenc: invalid or truncated tenc constant IV")
+                }
                 t.constIV = body[(body.startIndex + 25)..<(body.startIndex + 25 + n)]
+            } else {
+                guard t.ivSize == 8 || t.ivSize == 16 else {
+                    throw CENCError("cenc: unsupported per-sample IV size \(t.ivSize)")
+                }
             }
         }
         b.rename("free")
@@ -308,15 +347,22 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
         case "stsz":
             guard body.count >= 12 else { throw CENCError("cenc: bad stsz") }
             let fixed = be32(buf.bytes, p0 + 4), n = Int(be32(buf.bytes, p0 + 8))
+            guard n <= 500_000 else { throw CENCError("cenc: stsz sample count exceeds 500,000") }
+            if fixed == 0 {
+                guard n <= (body.count - 12) / 4 else { throw CENCError("cenc: truncated stsz sample sizes") }
+            }
             t.sizes = (0..<n).map { k in
                 if fixed != 0 { return fixed }
-                return 12 + 4 * k + 4 <= body.count ? be32(buf.bytes, p0 + 12 + 4 * k) : 0
+                return be32(buf.bytes, p0 + 12 + 4 * k)
             }
         case "stsc":
             guard body.count >= 8 else { throw CENCError("cenc: bad stsc") }
             let n = Int(be32(buf.bytes, p0 + 4))
+            guard n <= 500_000, n <= (body.count - 8) / 12 else {
+                throw CENCError("cenc: invalid or truncated stsc entries")
+            }
             var k = 0
-            while k < n && 8 + 12 * k + 12 <= body.count {
+            while k < n {
                 let e = p0 + 8 + 12 * k
                 stsc += [be32(buf.bytes, e), be32(buf.bytes, e + 4)]
                 k += 1
@@ -325,13 +371,16 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= 8 else { throw CENCError("cenc: bad \(b.type)") }
             let n = Int(be32(buf.bytes, p0 + 4))
             let w = b.type == "co64" ? 8 : 4
+            guard n <= 500_000, n <= (body.count - 8) / w else {
+                throw CENCError("cenc: invalid or truncated \(b.type) entries")
+            }
             t.offsets = []
             t.offsets.reserveCapacity(n)
-            var k = 0
-            while k < n && 8 + w * k + w <= body.count {
+            for k in 0..<n {
                 let e = p0 + 8 + w * k
-                t.offsets.append(w == 4 ? Int64(be32(buf.bytes, e)) : Int64(bitPattern: be64(buf.bytes, e)))
-                k += 1
+                let value = w == 4 ? UInt64(be32(buf.bytes, e)) : be64(buf.bytes, e)
+                guard value <= UInt64(Int64.max) else { throw CENCError("cenc: chunk offset exceeds Int64") }
+                t.offsets.append(Int64(value))
             }
         case "senc":
             try parseSenc(&t, body)
@@ -345,7 +394,9 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= p + 5 else { throw CENCError("cenc: bad saiz") }
             t.saizDefault = Int(body[p0 + p])
             let n = Int(be32(buf.bytes, p0 + p + 1))
-            if t.saizDefault == 0 && body.count >= p + 5 + n {
+            guard n <= 500_000 else { throw CENCError("cenc: saiz entry count exceeds 500,000") }
+            if t.saizDefault == 0 {
+                guard n <= body.count - (p + 5) else { throw CENCError("cenc: truncated saiz entries") }
                 t.saizSizes = Array(body[(p0 + p + 5)..<(p0 + p + 5 + n)])
             }
             b.rename("free")
@@ -358,11 +409,14 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= p + 4 else { throw CENCError("cenc: bad saio") }
             let n = Int(be32(buf.bytes, p0 + p))
             let w = body[p0] == 1 ? 8 : 4
-            var k = 0
-            while k < n && p + 4 + w * k + w <= body.count {
+            guard n <= 500_000, n <= (body.count - p - 4) / w else {
+                throw CENCError("cenc: invalid or truncated saio entries")
+            }
+            for k in 0..<n {
                 let e = p0 + p + 4 + w * k
-                t.saioOffsets.append(w == 4 ? Int64(be32(buf.bytes, e)) : Int64(bitPattern: be64(buf.bytes, e)))
-                k += 1
+                let value = w == 4 ? UInt64(be32(buf.bytes, e)) : be64(buf.bytes, e)
+                guard value <= UInt64(Int64.max) else { throw CENCError("cenc: saio offset exceeds Int64") }
+                t.saioOffsets.append(Int64(value))
             }
             b.rename("free")
         default:
@@ -381,6 +435,7 @@ private func parseSenc(_ t: inout Track, _ body: ArraySlice<UInt8>) throws {
     let bytes = Array(body)
     let flags = be32(bytes, 0) & 0xffffff
     let n = Int(be32(bytes, 4))
+    guard n <= 500_000 else { throw CENCError("cenc: senc sample count exceeds 500,000") }
     _ = try readInfo(&t, bytes[8...], count: n, subsamples: flags & 2 != 0, sizes: nil)
 }
 
@@ -390,6 +445,7 @@ private func parseSenc(_ t: inout Track, _ body: ArraySlice<UInt8>) throws {
 @discardableResult
 private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, subsamples: Bool,
                       sizes: ((Int) -> Int)?) throws -> Int {
+    guard n >= 0, n <= 500_000 else { throw CENCError("cenc: sample info count exceeds 500,000") }
     let base = b.startIndex
     var p = 0
     t.ivs = Array(repeating: IV(), count: n)
@@ -435,23 +491,42 @@ private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, su
 private func readAux(_ t: inout Track, moov: [UInt8], moovOffset: Int64, fetch: Fetch?) async throws {
     guard t.saioOffsets.count == 1 else { throw CENCError("cenc: no sample encryption info") }
     let n = t.sizes.count
-    let saizDefault = t.saizDefault, saizSizes = t.saizSizes, ivSize = t.ivSize
+    guard n <= 500_000 else { throw CENCError("cenc: auxiliary sample count exceeds 500,000") }
+    let saizDefault = t.saizDefault, saizSizes = t.saizSizes
+    guard saizDefault != 0 || saizSizes.count >= n else {
+        throw CENCError("cenc: saiz does not describe every sample")
+    }
     let size: (Int) -> Int = { k in
         if saizDefault != 0 { return saizDefault }
-        if k < saizSizes.count { return Int(saizSizes[k]) }
-        return ivSize
+        return Int(saizSizes[k])
     }
     var total = 0
     for k in 0..<n {
-        total += size(k)
+        let next = size(k)
+        guard next >= 0, next <= 64 * 1024 * 1024 - total else {
+            throw CENCError("cenc: auxiliary sample data exceeds the 64 MiB parser budget")
+        }
+        total += next
     }
     let off = t.saioOffsets[0]
+    guard off >= 0, moovOffset >= 0,
+          moovOffset <= Int64.max - Int64(moov.count),
+          off <= Int64.max - Int64(total) else {
+        throw CENCError("cenc: auxiliary sample range overflows")
+    }
+    if total == 0 {
+        try readInfo(&t, [][...], count: n, subsamples: false, sizes: size)
+        return
+    }
+    let moovEnd = moovOffset + Int64(moov.count)
     let b: ArraySlice<UInt8>
-    if off >= moovOffset && off + Int64(total) <= moovOffset + Int64(moov.count) {
+    if off >= moovOffset, off <= moovEnd, Int64(total) <= moovEnd - off {
         let a = Int(off - moovOffset)
         b = moov[a..<(a + total)]
     } else if let fetch {
-        b = try await fetch(off, Int64(total))[...]
+        let fetched = try await fetch(off, Int64(total))
+        guard Int64(fetched.count) == Int64(total) else { throw CENCError("cenc: short auxiliary sample data") }
+        b = fetched[...]
     } else {
         throw CENCError("cenc: sample info is outside moov")
     }
@@ -465,6 +540,7 @@ private func addSamples(_ t: Track, stsc: [UInt32]) throws -> [Sample] {
         throw CENCError("cenc: \(t.ivs.count) IVs for \(t.sizes.count) samples")
     }
     var out: [Sample] = []
+    guard t.sizes.count <= 500_000 else { throw CENCError("cenc: sample count exceeds 500,000") }
     out.reserveCapacity(t.sizes.count)
     var k = 0
     var e = 0
@@ -479,8 +555,23 @@ private func addSamples(_ t: Track, stsc: [UInt32]) throws -> [Sample] {
             var off = t.offsets[chunk]
             var j = 0
             while j < per && k < t.sizes.count {
-                out.append(Sample(offset: off, size: t.sizes[k], iv: t.ivs[k], subsamples: t.subs[k]))
-                off += Int64(t.sizes[k])
+                let sampleSize = t.sizes[k]
+                guard off >= 0, off <= Int64.max - Int64(sampleSize) else {
+                    throw CENCError("cenc: sample byte range overflows")
+                }
+                if let subsamples = t.subs[k] {
+                    var describedBytes: UInt64 = 0
+                    for sub in subsamples {
+                        let pair = UInt64(sub.clear) + UInt64(sub.encrypted)
+                        guard describedBytes <= UInt64(sampleSize),
+                              pair <= UInt64(sampleSize) - describedBytes else {
+                            throw CENCError("cenc: subsample range exceeds sample boundary")
+                        }
+                        describedBytes += pair
+                    }
+                }
+                out.append(Sample(offset: off, size: sampleSize, iv: t.ivs[k], subsamples: t.subs[k]))
+                off += Int64(sampleSize)
                 k += 1
                 j += 1
             }
@@ -518,19 +609,23 @@ struct Box {
 
     /// Reads the box at `at`, which must end by `limit`.
     static func parse(_ buf: Buffer, at: Int, limit: Int) -> Box? {
-        guard at + 8 <= limit else { return nil }
+        guard at >= 0, limit >= 0, at <= limit, limit - at >= 8,
+              limit <= buf.count else { return nil }
         var size = Int(be32(buf.bytes, at))
         var hdr = 8
+        let available = limit - at
         if size == 1 {
-            guard at + 16 <= limit else { return nil }
+            guard available >= 16 else { return nil }
             let big = be64(buf.bytes, at + 8)
-            guard big <= UInt64(Int.max) else { return nil }
+            // Compare against the enclosing range before converting to Int or
+            // forming at + size, so malformed 64-bit sizes cannot overflow.
+            guard big >= 16, big <= UInt64(available) else { return nil }
             size = Int(big)
             hdr = 16
         } else if size == 0 {
-            size = limit - at
+            size = available
         }
-        guard size >= hdr, at + size <= limit else { return nil }
+        guard size >= hdr, size <= available else { return nil }
         return Box(buf: buf, at: at, bodyAt: at + hdr, end: at + size, type: fourCC(buf.bytes, at + 4))
     }
 
