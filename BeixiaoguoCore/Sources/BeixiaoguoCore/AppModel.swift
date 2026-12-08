@@ -352,6 +352,7 @@ public final class AppModel: ObservableObject {
                 self.rankingError = nil
                 self.appendDiagnostic("排行榜成功：返回 \(page.items.count)，新增 \(newItems.count)，累计 \(self.rankingItems.count)，reset=\(reset)")
             } catch {
+                guard !Task.isCancelled, self.rankingRequestID == requestID else { return }
                 if Self.isRequestCancellation(error) {
                     self.appendDiagnostic("排行榜请求被取消；保留现有内容，不显示为业务错误")
                     return
@@ -461,6 +462,7 @@ public final class AppModel: ObservableObject {
                 self.newReleasesError = nil
                 self.appendDiagnostic("新剧成功：返回 \(page.items.count)，新增 \(newItems.count)，累计 \(self.newReleases.count)，日期数 \(self.newDates.count)，reset=\(reset)")
             } catch {
+                guard !Task.isCancelled, self.newReleasesRequestID == requestID else { return }
                 if Self.isRequestCancellation(error) {
                     self.appendDiagnostic("新剧请求被取消；保留现有内容，不显示为业务错误")
                     return
