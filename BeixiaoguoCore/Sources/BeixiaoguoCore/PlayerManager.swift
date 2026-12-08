@@ -57,6 +57,27 @@ public enum PlayerDoubleSpeedHoldDirection: Equatable {
     case down
 }
 
+enum PlaybackPrewarmPolicy {
+    static func shouldRestart(
+        sceneIsBackgrounded: Bool,
+        pictureInPictureActive: Bool,
+        pictureInPictureStarting: Bool,
+        playbackIsActive: Bool,
+        hasCurrentEpisode: Bool,
+        prewarmEnabled: Bool,
+        hasRunningTask: Bool
+    ) -> Bool {
+        (!sceneIsBackgrounded || pictureInPictureActive || pictureInPictureStarting) &&
+            playbackIsActive && hasCurrentEpisode && prewarmEnabled && !hasRunningTask
+    }
+
+    /// Evict the farthest upcoming body first; watched retention is considered
+    /// only after all lower-priority upcoming bytes have been released.
+    static func upcomingEvictionOrder(_ indices: Range<Int>) -> [Int] {
+        Array(indices.reversed())
+    }
+}
+
 @MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
@@ -2898,12 +2919,15 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func restartPrewarmIfNeeded() {
-        guard !sceneIsBackgrounded ||
-              isCustomSampleBufferPiPActive ||
-              isCustomSampleBufferPiPStarting else { return }
-        guard playbackIsActivelyPlaying, currentEpisode != nil else { return }
-        guard labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled else { return }
-        guard prewarmTaskID == nil else { return }
+        guard PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: sceneIsBackgrounded,
+            pictureInPictureActive: isCustomSampleBufferPiPActive,
+            pictureInPictureStarting: isCustomSampleBufferPiPStarting,
+            playbackIsActive: playbackIsActivelyPlaying,
+            hasCurrentEpisode: currentEpisode != nil,
+            prewarmEnabled: labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled,
+            hasRunningTask: prewarmTaskID != nil
+        ) else { return }
         schedulePrewarm()
     }
 
@@ -2998,7 +3022,7 @@ public final class PlayerManager: ObservableObject {
                 let activeAdditionalBytes = max(Int64(0), activeTargetBytes - activeCachedBytes)
                 // Give the current episode first claim on the budget. Drop farthest
                 // upcoming body caches before evicting watched-episode retention.
-                for futureIndex in (firstWanted..<endWanted).reversed()
+                for futureIndex in PlaybackPrewarmPolicy.upcomingEvictionOrder(firstWanted..<endWanted)
                 where self.totalCachedBytes() + activeAdditionalBytes > totalBudgetBytes {
                     guard self.episodeList.indices.contains(futureIndex) else { continue }
                     let episode = self.episodeList[futureIndex]
