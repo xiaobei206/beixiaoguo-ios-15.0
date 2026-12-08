@@ -52,7 +52,7 @@ struct PlaybackLabView: View {
                     }
                     .pickerStyle(SegmentedPickerStyle())
                     .tint(gold)
-                    Text("自动模式会对支持的非加密 progressive MP4 优先启用自研解码与 SampleBuffer 渲染；HLS、受保护/不支持编码、AirPlay、画中画及系统生命周期切换使用 AVPlayer。播放实验室切换会作用于当前集；遇到初始化、seek、解码或渲染错误自动回退。")
+                    Text("自动模式会对经 StreamLoader 成功解密/规范化、且解析器与编码器均支持的 progressive MP4 优先启用自研解码与 SampleBuffer 渲染；HLS、未知容器和不支持的编码继续使用 AVPlayer。自研引擎可使用 SampleBuffer PiP；系统生命周期、音频路由或解码/渲染错误可能触发受控回退。播放实验室切换会作用于当前集。")
                         .font(.caption2).foregroundColor(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
                     Toggle("自动准备后续剧集资源", isOn: Binding(
                         get: { draft.prewarmEnabled },
