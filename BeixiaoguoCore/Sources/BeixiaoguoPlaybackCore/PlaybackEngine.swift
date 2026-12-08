@@ -322,6 +322,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         video.onFailure = { [weak self] error in
             self?.handleFailure(error)
         }
+        video.onDiagnostic = { [weak self] message in
+            self?.onDiagnostic?(message)
+        }
         audioPipeline?.onFailure = { [weak self] error in
             self?.handleFailure(error)
         }
@@ -601,6 +604,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
                 )
             }
             nextVideo.onFailure = { [weak self] error in self?.handleFailure(error) }
+            nextVideo.onDiagnostic = { [weak self] message in self?.onDiagnostic?(message) }
             nextAudio?.onFailure = { [weak self] error in self?.handleFailure(error) }
 
             lock.lock()
