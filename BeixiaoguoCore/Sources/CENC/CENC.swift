@@ -609,19 +609,23 @@ struct Box {
 
     /// Reads the box at `at`, which must end by `limit`.
     static func parse(_ buf: Buffer, at: Int, limit: Int) -> Box? {
-        guard at + 8 <= limit else { return nil }
+        guard at >= 0, limit >= 0, at <= limit, limit - at >= 8,
+              limit <= buf.count else { return nil }
         var size = Int(be32(buf.bytes, at))
         var hdr = 8
+        let available = limit - at
         if size == 1 {
-            guard at + 16 <= limit else { return nil }
+            guard available >= 16 else { return nil }
             let big = be64(buf.bytes, at + 8)
-            guard big <= UInt64(Int.max) else { return nil }
+            // Compare against the enclosing range before converting to Int or
+            // forming at + size, so malformed 64-bit sizes cannot overflow.
+            guard big >= 16, big <= UInt64(available) else { return nil }
             size = Int(big)
             hdr = 16
         } else if size == 0 {
-            size = limit - at
+            size = available
         }
-        guard size >= hdr, at + size <= limit else { return nil }
+        guard size >= hdr, size <= available else { return nil }
         return Box(buf: buf, at: at, bodyAt: at + hdr, end: at + size, type: fourCC(buf.bytes, at + 4))
     }
 
