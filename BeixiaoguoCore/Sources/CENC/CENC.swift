@@ -334,15 +334,22 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
         case "stsz":
             guard body.count >= 12 else { throw CENCError("cenc: bad stsz") }
             let fixed = be32(buf.bytes, p0 + 4), n = Int(be32(buf.bytes, p0 + 8))
+            guard n <= 500_000 else { throw CENCError("cenc: stsz sample count exceeds 500,000") }
+            if fixed == 0 {
+                guard n <= (body.count - 12) / 4 else { throw CENCError("cenc: truncated stsz sample sizes") }
+            }
             t.sizes = (0..<n).map { k in
                 if fixed != 0 { return fixed }
-                return 12 + 4 * k + 4 <= body.count ? be32(buf.bytes, p0 + 12 + 4 * k) : 0
+                return be32(buf.bytes, p0 + 12 + 4 * k)
             }
         case "stsc":
             guard body.count >= 8 else { throw CENCError("cenc: bad stsc") }
             let n = Int(be32(buf.bytes, p0 + 4))
+            guard n <= 500_000, n <= (body.count - 8) / 12 else {
+                throw CENCError("cenc: invalid or truncated stsc entries")
+            }
             var k = 0
-            while k < n && 8 + 12 * k + 12 <= body.count {
+            while k < n {
                 let e = p0 + 8 + 12 * k
                 stsc += [be32(buf.bytes, e), be32(buf.bytes, e + 4)]
                 k += 1
@@ -351,13 +358,16 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= 8 else { throw CENCError("cenc: bad \(b.type)") }
             let n = Int(be32(buf.bytes, p0 + 4))
             let w = b.type == "co64" ? 8 : 4
+            guard n <= 500_000, n <= (body.count - 8) / w else {
+                throw CENCError("cenc: invalid or truncated \(b.type) entries")
+            }
             t.offsets = []
             t.offsets.reserveCapacity(n)
-            var k = 0
-            while k < n && 8 + w * k + w <= body.count {
+            for k in 0..<n {
                 let e = p0 + 8 + w * k
-                t.offsets.append(w == 4 ? Int64(be32(buf.bytes, e)) : Int64(bitPattern: be64(buf.bytes, e)))
-                k += 1
+                let value = w == 4 ? UInt64(be32(buf.bytes, e)) : be64(buf.bytes, e)
+                guard value <= UInt64(Int64.max) else { throw CENCError("cenc: chunk offset exceeds Int64") }
+                t.offsets.append(Int64(value))
             }
         case "senc":
             try parseSenc(&t, body)
@@ -371,7 +381,9 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= p + 5 else { throw CENCError("cenc: bad saiz") }
             t.saizDefault = Int(body[p0 + p])
             let n = Int(be32(buf.bytes, p0 + p + 1))
-            if t.saizDefault == 0 && body.count >= p + 5 + n {
+            guard n <= 500_000 else { throw CENCError("cenc: saiz entry count exceeds 500,000") }
+            if t.saizDefault == 0 {
+                guard n <= body.count - (p + 5) else { throw CENCError("cenc: truncated saiz entries") }
                 t.saizSizes = Array(body[(p0 + p + 5)..<(p0 + p + 5 + n)])
             }
             b.rename("free")
@@ -384,11 +396,14 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             guard body.count >= p + 4 else { throw CENCError("cenc: bad saio") }
             let n = Int(be32(buf.bytes, p0 + p))
             let w = body[p0] == 1 ? 8 : 4
-            var k = 0
-            while k < n && p + 4 + w * k + w <= body.count {
+            guard n <= 500_000, n <= (body.count - p - 4) / w else {
+                throw CENCError("cenc: invalid or truncated saio entries")
+            }
+            for k in 0..<n {
                 let e = p0 + p + 4 + w * k
-                t.saioOffsets.append(w == 4 ? Int64(be32(buf.bytes, e)) : Int64(bitPattern: be64(buf.bytes, e)))
-                k += 1
+                let value = w == 4 ? UInt64(be32(buf.bytes, e)) : be64(buf.bytes, e)
+                guard value <= UInt64(Int64.max) else { throw CENCError("cenc: saio offset exceeds Int64") }
+                t.saioOffsets.append(Int64(value))
             }
             b.rename("free")
         default:
