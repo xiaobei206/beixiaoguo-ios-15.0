@@ -100,8 +100,6 @@ public struct Layout: Sendable {
                 continue
             }
             // Clip all subsample spans to the sample boundary before touching bytes.
-            let sampleEnd = s.offset.addingReportingOverflow(Int64(s.size))
-            guard !sampleEnd.overflow, s.offset >= 0 else { continue }
             var pos = s.offset, stream: Int64 = 0
             for sub in subs {
                 guard pos < sampleEnd.partialValue else { break }
@@ -261,7 +259,7 @@ func findMoov(total: Int64, fetch: Fetch) async throws -> (Int64, [UInt8]) {
         off += size
     }
     throw CENCError("cenc: no moov box")
-
+}
 
 /// Track is what one trak says about its protection.
 private struct Track {
