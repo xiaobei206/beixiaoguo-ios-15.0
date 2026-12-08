@@ -116,6 +116,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var presentationEpisodeID: String?
     @Published public private(set) var presentationEngineID: String?
     @Published public private(set) var isCustomSampleBufferPiPActive = false
+    @Published public private(set) var isCustomSampleBufferPiPStarting = false
     private var sampleBufferPiPSession: SampleBufferPiPSession?
     private weak var sampleBufferPiPEngine: CustomMP4Engine?
     private let sampleBufferPiPDisplayPump = SampleBufferPiPDisplayPump()
@@ -608,7 +609,9 @@ public final class PlayerManager: ObservableObject {
         guard !sceneIsBackgrounded else { return }
         sceneIsBackgrounded = true
         saveProgress()
-        guard customMP4Engine != nil, !isCustomSampleBufferPiPActive else { return }
+        guard customMP4Engine != nil,
+              !isCustomSampleBufferPiPActive,
+              !isCustomSampleBufferPiPStarting else { return }
         shouldResumeAfterBackground = playbackIsActivelyPlaying
         if shouldResumeAfterBackground {
             customMP4Engine?.pause()
@@ -916,7 +919,10 @@ public final class PlayerManager: ObservableObject {
         guard let engine = customMP4Engine else { return false }
         if let existing = sampleBufferPiPSession {
             if sampleBufferPiPEngine === engine {
-                return existing.isPictureInPictureActive || existing.start()
+                if existing.isPictureInPictureActive { return true }
+                let accepted = existing.start()
+                isCustomSampleBufferPiPStarting = accepted
+                return accepted
             }
             existing.stop()
             sampleBufferPiPSession = nil
@@ -975,10 +981,17 @@ public final class PlayerManager: ObservableObject {
         // Throttle UI progress publishes, but never miss pause/resume transitions.
         var lastPiPPublishedPosition = -Double.infinity
         var lastPiPPausedState = engine.mediaClock.isPaused
+        session.onAvailabilityChanged = { [weak self, weak session] possible in
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session, self.sampleBufferPiPSession === session else { return }
+                self.onDiagnostic?("SAMPLE_BUFFER_PIP_AVAILABILITY possible=\(possible) active=\(session.isPictureInPictureActive) starting=\(self.isCustomSampleBufferPiPStarting)")
+            }
+        }
         session.onActiveStateChanged = { [weak self, weak engine, weak session] active in
             Task { @MainActor [weak self, weak engine, weak session] in
                 guard let self, let engine, let session,
                       self.sampleBufferPiPSession === session else { return }
+                self.isCustomSampleBufferPiPStarting = false
                 if active {
                     guard self.customMP4Engine === engine else {
                         session.stop()
@@ -1031,6 +1044,12 @@ public final class PlayerManager: ObservableObject {
                 } else {
                     self.sampleBufferPiPDisplayPump.stop()
                     self.isCustomSampleBufferPiPActive = false
+                    if self.sceneIsBackgrounded, self.customMP4Engine === engine,
+                       !engine.mediaClock.isPaused {
+                        self.shouldResumeAfterBackground = true
+                        engine.pause()
+                        self.isPlaying = false
+                    }
                     if self.customMP4Engine == nil {
                         self.sampleBufferPiPSession = nil
                         self.sampleBufferPiPEngine = nil
@@ -1039,27 +1058,30 @@ public final class PlayerManager: ObservableObject {
                 self.sampleBufferPiPSession?.invalidatePlaybackState()
             }
         }
-        session.onFailure = { [weak self, weak engine] error in
-            Task { @MainActor [weak self, weak engine] in
-                guard let self, let engine,
-                      self.customMP4Engine === engine else { return }
+        session.onFailure = { [weak self, weak engine, weak session] error in
+            Task { @MainActor [weak self, weak engine, weak session] in
+                guard let self, let engine, let session,
+                      self.customMP4Engine === engine,
+                      self.sampleBufferPiPSession === session else { return }
                 self.sampleBufferPiPDisplayPump.stop()
+                self.isCustomSampleBufferPiPStarting = false
                 self.isCustomSampleBufferPiPActive = false
-                await self.fallbackToAVPlayer(
-                    reason: "SampleBuffer PiP failed to start: \(error.localizedDescription)",
-                    routeReason: .customEngineInitializationFailed
-                )
-                self.sampleBufferPiPSession = nil
-                self.sampleBufferPiPEngine = nil
+                self.onDiagnostic?("SampleBuffer PiP failed to start; keeping CustomMP4Engine active: \(error.localizedDescription)")
+                if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                    self.shouldResumeAfterBackground = true
+                    engine.pause()
+                    self.isPlaying = false
+                }
+                // Keep the session so a later availability change / manual tap can retry.
             }
         }
 
         sampleBufferPiPSession = session
         sampleBufferPiPEngine = engine
+        isCustomSampleBufferPiPStarting = true
         guard session.start() else {
-            sampleBufferPiPSession = nil
-            sampleBufferPiPEngine = nil
-            onDiagnostic?("SampleBuffer PiP is not currently possible; CustomMP4Engine remains active")
+            isCustomSampleBufferPiPStarting = false
+            onDiagnostic?("SampleBuffer PiP is not currently possible; CustomMP4Engine remains active and the PiP session is retained")
             return false
         }
         return true
