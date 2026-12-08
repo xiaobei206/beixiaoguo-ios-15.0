@@ -86,7 +86,9 @@ public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControlle
     public let contentSource: AVPictureInPictureController.ContentSource
     public let controller: AVPictureInPictureController
     public var onActiveStateChanged: ((Bool) -> Void)?
+    public var onAvailabilityChanged: ((Bool) -> Void)?
     public var onFailure: ((Error) -> Void)?
+    private var possibleObservation: NSKeyValueObservation?
 
     public static var isSupported: Bool {
         AVPictureInPictureController.isPictureInPictureSupported()
@@ -110,6 +112,18 @@ public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControlle
         self.controller = controller
         super.init()
         controller.delegate = self
+        // This app exposes an explicit manual PiP action; automatic inline
+        // launch is a separate UX decision and remains disabled.
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
+        possibleObservation = controller.observe(
+            \.isPictureInPicturePossible,
+            options: [.initial, .new]
+        ) { [weak self] observedController, _ in
+            let possible = observedController.isPictureInPicturePossible
+            DispatchQueue.main.async { [weak self] in
+                self?.onAvailabilityChanged?(possible)
+            }
+        }
     }
 
     public var isPictureInPictureActive: Bool {
@@ -155,6 +169,10 @@ public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControlle
         failedToStartPictureInPictureWithError error: Error
     ) {
         onFailure?(error)
+    }
+
+    deinit {
+        possibleObservation?.invalidate()
     }
 }
 
