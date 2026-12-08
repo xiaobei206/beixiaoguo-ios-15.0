@@ -1,3 +1,14 @@
+## v1.0.57 · iOS 15 播放稳定性与生命周期加固（Build 57 · iOS 15.0+）
+
+- W1：当前分集预热优先于后续分集，按内存预算保留当前播放数据；前后台、音频中断恢复后按播放器状态重新启动预热；取消失效的准备任务，并在内存警告时优先释放非当前缓存。
+- W2：移除应用短暂 inactive 时强制回退 AVPlayer 的路径；整理 Sample Buffer PiP 生命周期与手动启动状态；后台保存异步刷新；横竖屏策略结合前台 Scene 与控制器状态。
+- W3：播放调度依据实测显示刷新间隔和倍速计算缓冲窗口，覆盖 60/120Hz；Seek 使用 latest-wins 串行处理并取消过期请求；字节窗口缓存支持等待者取消；补强 MP4 表格边界检查、缓冲 watchdog 与解码/队列遥测。
+- W4：加强 CENC box、样本数、IV、辅助信息和偏移范围校验；资料库写入串行化并提供 flush；统一清晰度评分，优先使用实际画面尺寸。
+- W5：电视投屏等待/超时/取消时清理连接；搜索、榜单、新片和分页请求在视图退出或请求代次变化时取消过期工作，避免旧响应覆盖新状态。
+- W6：补充 iOS 15 API 静态门禁、播放调度/缓存/MP4/CENC 回归测试，并更新播放器架构说明及 CI 并发策略。
+- SDK 继续精确使用 `openhongguo v1.0.8`；本次版本号为 Marketing Version 1.0.57、Build 57，最低部署目标仍为 iOS 15.0。
+- 自动化 CI 通过不代表真实设备验收完成。iPhone 上的 SideStore 重签安装、播放连续性、后台/音频恢复、PiP、Seek、倍速、HEVC 与弹幕表现仍需实机确认。
+
 ## v1.0.56 · 同步 openhongguo v1.0.8 HEVC DPB 修复（Build 56 · iOS 15.0+）
 
 - SwiftPM 精确依赖升级到自有正式版 `openhongguo v1.0.8`；CI 通过该版本 Swift Package manifest 校验 `OpenhongguoCore.xcframework.zip` 的 checksum。
