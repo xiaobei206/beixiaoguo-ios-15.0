@@ -1292,7 +1292,10 @@ assert "DANMAKU_GATE_EVALUATE" in app_model and "storage.flush()" in app_model
 assert "requestID == requestID" in app_model or "self.rankingRequestID == requestID" in app_model
 assert "self.newReleasesRequestID == requestID" in app_model
 assert "playbackRate: Double = 1.0" in schedule
-assert "validRate / Double(refreshRate)" in schedule
+assert "validRate / Double(effectiveRefreshRate)" in schedule
+player_screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+assert "link.targetTimestamp - link.timestamp" in player_screen
+assert "onDisplayTick: { player.displayTick(refreshRate: $0) }" in player_screen
 assert "PlaybackBufferingWatchdogPolicy" in schedule
 assert "WATCHDOG_BUFFERING_TIMEOUT" in engine and "bufferingWatchdogTimeout" in engine
 assert "private func drainLatestSeekRequests()" in engine
