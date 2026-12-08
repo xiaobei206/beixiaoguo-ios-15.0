@@ -282,6 +282,21 @@ final class AnonymousSDKSmokeTests: XCTestCase {
 }
 
 
+final class PlaybackSpeedFormatterTests: XCTestCase {
+    func testBinaryFloatArtifactsRenderAsStableDecimalSpeeds() {
+        XCTAssertEqual(PlaybackSpeedFormatter.text(Float(0.90000004)), "0.9×")
+        XCTAssertEqual(PlaybackSpeedFormatter.text(Float(0.75)), "0.75×")
+        XCTAssertEqual(PlaybackSpeedFormatter.text(Float(1.25)), "1.25×")
+        XCTAssertEqual(PlaybackSpeedFormatter.text(Float(1.5)), "1.5×")
+        XCTAssertEqual(PlaybackSpeedFormatter.text(Float(2.0)), "2×")
+    }
+
+    func testSliderValueIsCanonicalToHundredths() {
+        XCTAssertEqual(PlaybackSpeedFormatter.decimalValue(Float(0.90000004)), 0.9, accuracy: 0.000001)
+        XCTAssertEqual(PlaybackSpeedFormatter.decimalValue(Float(1.25)), 1.25, accuracy: 0.000001)
+    }
+}
+
 final class PlayerManagerDoubleSpeedTests: XCTestCase {
     func testTemporaryHoldRestoresSelectedFiveTimesSpeed() async {
         await MainActor.run {

@@ -50,6 +50,40 @@ public enum PlaybackAudioPitchExperiment: String, CaseIterable, Identifiable {
     }
 }
 
+/// Canonical decimal handling for playback speeds. Float remains the engine API,
+/// but requested rates are quantized to hundredths and never rendered raw.
+public enum PlaybackSpeedFormatter {
+    public static func decimalValue(_ rate: Float) -> Double {
+        guard rate.isFinite else { return .nan }
+        return (Double(rate) * 100).rounded() / 100
+    }
+
+    public static func normalized(_ rate: Float) -> Float {
+        Float(decimalValue(rate))
+    }
+
+    public static func text(_ rate: Float) -> String {
+        text(Double(rate))
+    }
+
+    public static func text(_ rate: Double) -> String {
+        guard rate.isFinite else { return "—×" }
+        let roundedValue = (rate * 100).rounded() / 100
+        var value = String(
+            format: "%.2f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            roundedValue
+        )
+        while value.last == "0" {
+            value.removeLast()
+        }
+        if value.last == "." {
+            value.removeLast()
+        }
+        return "\(value)×"
+    }
+}
+
 /// Direction sampled while a temporary/locked 2x hold is active.
 public enum PlayerDoubleSpeedHoldDirection: Equatable {
     case none
@@ -510,7 +544,7 @@ public final class PlayerManager: ObservableObject {
             customMetrics.joined(separator: "; "),
             "mediaBodyDiskWritePolicy=RAM_RANGE_NO_INTENTIONAL_WRITE, actualObservedWrites=UNKNOWN(no device filesystem instrumentation)",
             "processPhysFootprint=\(physicalFootprintDiagnostic())",
-            "targetSpeed=\(speed)x, baseSpeed=\(baseSpeed)x, activeEngineRate=\(activePlaybackEngine.mediaClock.rate), avPlayerRate=\(avPlayer.rate), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
+            "targetSpeed=\(PlaybackSpeedFormatter.text(speed)), baseSpeed=\(PlaybackSpeedFormatter.text(baseSpeed)), activeEngineRate=\(PlaybackSpeedFormatter.text(activePlaybackEngine.mediaClock.rate)), avPlayerRate=\(PlaybackSpeedFormatter.text(avPlayer.rate)), timeControlStatus=\(String(describing: avPlayer.timeControlStatus)), reasonForWaitingToPlay=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil")",
             "automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling), canPlayFastForward=\(fastForward), isPlaybackLikelyToKeepUp=\(likelyToKeepUp), isPlaybackBufferEmpty=\(bufferEmpty), isPlaybackBufferFull=\(bufferFull)",
             "bufferAhead=\(bufferAhead), activeEpisodeCache=\(activeCache), audioTimePitchAlgorithm=\(algorithm)",
             "prewarmStatus=\(prewarmStatus), prewarmEnabled=\(labConfig.prewarmEnabled), mediaPrefetchEnabled=\(labConfig.mediaPrefetchEnabled), effectiveRamBudgetMiB=\(effectiveRamBudgetMiB), prewarmedBytes=\(prewarmedBytes), retainedEpisodes=\(retainedEpisodes.map(String.init).joined(separator: ",")), prewarmEpisodes=\(prewarmEpisodes.map(String.init).joined(separator: ","))",
@@ -1431,15 +1465,17 @@ public final class PlayerManager: ObservableObject {
     /// Explicit speed-menu selection (and genuine external rate selection).
     public func selectSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
+        let normalizedRate = PlaybackSpeedFormatter.normalized(rate)
+        guard normalizedRate.isFinite, normalizedRate > 0 else { return }
         if playbackIsActivelyPlaying {
             recordPlaybackTelemetry(
-                "PLAYBACK_RATE_CHANGE path=speed_changed_while_playing position=\(Int(position)) actualRateBefore=\(activePlaybackEngine.mediaClock.rate) targetSpeed=\(rate)"
+                "PLAYBACK_RATE_CHANGE path=speed_changed_while_playing position=\(Int(position)) actualRateBefore=\(PlaybackSpeedFormatter.text(activePlaybackEngine.mediaClock.rate)) targetSpeed=\(PlaybackSpeedFormatter.text(normalizedRate))"
             )
         }
-        baseSpeed = rate
+        baseSpeed = normalizedRate
         holdStartedFromLock = false
         doubleSpeedState = .off
-        applyEffectiveSpeed(rate)
+        applyEffectiveSpeed(normalizedRate)
         let activeClock = activePlaybackEngine.mediaClock
         let actualRate = activeClock.rate
         let playbackState = customMP4Engine == nil
@@ -1450,7 +1486,7 @@ public final class PlayerManager: ObservableObject {
             : "UNKNOWN(sample-buffer synchronizer has no AVPlayer waiting reason)"
         let engineState = customMP4Engine?.playbackStateDiagnosticDescription ?? "engine=AVPlayer"
         recordPlaybackTelemetry(
-            "PLAYBACK_RATE_CHANGE_RESULT engine=\(isUsingCustomMP4Engine ? "BeixiaoguoPlaybackCore" : "AVPlayer") targetSpeed=\(rate) actualRate=\(actualRate) " +
+            "PLAYBACK_RATE_CHANGE_RESULT engine=\(isUsingCustomMP4Engine ? "BeixiaoguoPlaybackCore" : "AVPlayer") targetSpeed=\(PlaybackSpeedFormatter.text(normalizedRate)) actualRate=\(PlaybackSpeedFormatter.text(actualRate)) " +
             "timeControlStatus=\(playbackState) waitingReason=\(waitingReason) engineState=\(engineState)"
         )
     }
@@ -1495,11 +1531,13 @@ public final class PlayerManager: ObservableObject {
 
     private func applyEffectiveSpeed(_ rate: Float) {
         guard rate.isFinite, rate > 0 else { return }
+        let normalizedRate = PlaybackSpeedFormatter.normalized(rate)
+        guard normalizedRate.isFinite, normalizedRate > 0 else { return }
         let before = playbackCommandSnapshot()
-        if abs(speed - rate) > 0.001 {
+        if abs(speed - normalizedRate) > 0.001 {
             highRateSampleTracker.reset()
         }
-        speed = rate
+        speed = normalizedRate
 #if os(iOS)
         if #available(iOS 16.0, *), abs(avPlayer.defaultRate - speed) > 0.001 {
             avPlayer.defaultRate = speed
@@ -1507,7 +1545,7 @@ public final class PlayerManager: ObservableObject {
 #endif
         if let customMP4Engine {
             do {
-                try customMP4Engine.setRate(rate)
+                try customMP4Engine.setRate(normalizedRate)
                 sampleBufferPiPSession?.invalidatePlaybackState()
                 recordPlaybackCommandResult(
                     "PLAYBACK_RATE_CHANGE_RESULT", source: "applyEffectiveSpeed",
@@ -1526,8 +1564,8 @@ public final class PlayerManager: ObservableObject {
                 }
             }
         } else {
-            if avPlayer.rate > 0, abs(avPlayer.rate - rate) > 0.001 {
-                avPlayer.rate = rate
+            if avPlayer.rate > 0, abs(avPlayer.rate - normalizedRate) > 0.001 {
+                avPlayer.rate = normalizedRate
             }
             recordPlaybackCommandResult(
                 "PLAYBACK_RATE_CHANGE_RESULT", source: "applyEffectiveSpeed",
@@ -1625,7 +1663,7 @@ public final class PlayerManager: ObservableObject {
             recordPlaybackTelemetry(
                 "PLAYBACK_SAMPLE path=high_rate sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
                 "engine=BeixiaoguoPlaybackCore position=\(String(format: "%.2f", mediaTime)) " +
-                "targetRate=\(speed) clockRate=\(customMP4Engine.mediaClock.rate) observedMediaRate=\(sample.observedMediaRate) " +
+                "targetRate=\(PlaybackSpeedFormatter.text(speed)) clockRate=\(PlaybackSpeedFormatter.text(customMP4Engine.mediaClock.rate)) observedMediaRate=\(sample.observedMediaRate) " +
                 "wallDelta=\(sample.wallDelta) mediaDelta=\(sample.mediaDelta) " +
                 "timeControlStatus=\(customMP4Engine.mediaClock.isPaused ? "sampleBufferPaused" : "sampleBufferPlaying") " +
                 "bufferAhead=UNKNOWN(not-AVPlayer-loadedTimeRanges) " +
@@ -1671,7 +1709,7 @@ public final class PlayerManager: ObservableObject {
 
         recordPlaybackTelemetry(
             "PLAYBACK_SAMPLE path=high_rate sessionID=\(sessionID) episodeID=\(episodeID) engineID=\(engineID) " +
-            "position=\(String(format: "%.2f", mediaTime)) targetRate=\(speed) actualRate=\(avPlayer.rate) " +
+            "position=\(String(format: "%.2f", mediaTime)) targetRate=\(PlaybackSpeedFormatter.text(speed)) actualRate=\(PlaybackSpeedFormatter.text(avPlayer.rate)) " +
             "observedMediaRate=\(sample.observedMediaRate) wallDelta=\(sample.wallDelta) mediaDelta=\(sample.mediaDelta) " +
             "timeControlStatus=\(String(describing: avPlayer.timeControlStatus)) " +
             "waitingReason=\(avPlayer.reasonForWaitingToPlay.map { String(describing: $0) } ?? "nil") " +
@@ -2478,7 +2516,7 @@ public final class PlayerManager: ObservableObject {
         }
         applyEffectiveSpeed(speed)
         recordPlaybackTelemetry(
-            "PLAYBACK_RESUME path=\(path) targetSpeed=\(speed) actualRateBefore=\(avPlayer.rate) " +
+            "PLAYBACK_RESUME path=\(path) targetSpeed=\(PlaybackSpeedFormatter.text(speed)) actualRateBefore=\(PlaybackSpeedFormatter.text(avPlayer.rate)) " +
             "timeControlStatusBefore=\(String(describing: avPlayer.timeControlStatus)) " +
             "startupExperiment=\(startupExperimentMode.rawValue) automaticallyWaitsToMinimizeStalling=\(avPlayer.automaticallyWaitsToMinimizeStalling)"
         )

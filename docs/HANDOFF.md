@@ -1,3 +1,14 @@
+## 2026-12-09 · v1.0.61 倍速浮点精度显示修复（Build 61）
+
+- 基线：main `217d8b277b07ada2b2b6982834433e55410ffe86`（v1.0.60，已正式发布）。本版不改写 v1.0.60 tag。
+- 根因：`PlayerScreen.playbackRateText(_:) ` 对非整数速度直接调用 `String(Float)`，存在显示 `0.90000004` 一类二进制浮点尾数的可能；诊断页另有一处直接插值 `player.speed`，Slider getter 也直接回读 Float。
+- 新增共享 `PlaybackSpeedFormatter`：播放速度在应用前按 0.01 档规范化；所有 UI / 诊断速度标签最多显示两位小数并移除多余尾零，保留 `0.75×`、`1.25×` 等精确档位；滑杆读取规范化的 Double 值。
+- 更新 PlayerManager 的主要速度诊断字段，避免调试文本继续泄漏原始 Float 尾数；播放引擎接口仍使用 Float，不改时钟、解码或调速算法。
+- 新增 formatter 单元测试，并在 `scripts/check-ios15.sh` 增加回归门禁；版本元数据提升至 Marketing Version 1.0.61 / Build 61，最低部署目标仍为 iOS 15.0。
+- 本条提交后的 CI、模拟器构建、设备 Archive、IPA、tag、GitHub Release 与七项资产核验须按远端工作流逐项回填；真机安装、连续变速与画面布局稳定性未验证。
+
+---
+
 ## 2026-12-08 · v1.0.60 常用倍速 + 0.1× 精细调速（Build 60）
 
 - 基线：main 232fb80c4956a33710c8d0dd013b5075506148cf（v1.0.59 源码提交；该版 CI 当时仍在构建）。本版提升版本至 1.0.60 / Build 60，延续 2.5×。

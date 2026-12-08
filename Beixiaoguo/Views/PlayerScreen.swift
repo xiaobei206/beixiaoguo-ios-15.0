@@ -1123,7 +1123,7 @@ struct PlayerScreen: View {
 
             Slider(
                 value: Binding(
-                    get: { Double(player.speed) },
+                    get: { PlaybackSpeedFormatter.decimalValue(player.speed) },
                     set: { player.selectSpeed(Float($0)) }
                 ),
                 in: 0.5...5.0,
@@ -2106,7 +2106,7 @@ struct PlayerScreen: View {
             }
             Text("画质：\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)")
             Text("时间：\(clock(player.position)) / \(clock(player.duration))")
-            Text("目标/实际倍速：\(player.speed)× / \(String(format: "%.2f", Double(player.playbackMediaClock.rate)))×")
+            Text("目标/实际倍速：\(playbackRateText(player.speed)) / \(PlaybackSpeedFormatter.text(player.playbackMediaClock.rate))")
             Text("缓冲余量：\(bufferAheadText)")
             Text("AVPlayer 回退能力 canPlayFastForward：\(fastForwardCapability)")
             Text("AVPlayer 回退缓冲 isPlaybackBufferEmpty：\(bufferEmpty)")
@@ -2906,8 +2906,7 @@ struct PlayerScreen: View {
     }
 
     private func playbackRateText(_ rate: Float) -> String {
-        let value = rate.rounded() == rate ? String(Int(rate)) : String(rate)
-        return "\(value)×"
+        PlaybackSpeedFormatter.text(rate)
     }
 
     private func clock(_ seconds: Double) -> String {

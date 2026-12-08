@@ -174,6 +174,30 @@ grep -Fq 'private func adjustPlaybackSpeed(by delta: Float)' Beixiaoguo/Views/Pl
   echo "Playback speed must provide 0.1x increment/decrement controls."
   exit 1
 }
+grep -Fq 'public enum PlaybackSpeedFormatter' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Shared decimal playback speed formatter is missing."
+  exit 1
+}
+grep -Fq 'PlaybackSpeedFormatter.normalized(rate)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "Selected playback speeds must be normalized before engine application."
+  exit 1
+}
+grep -Fq 'PlaybackSpeedFormatter.decimalValue(player.speed)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "The speed slider must consume the canonical decimal value."
+  exit 1
+}
+python3 - <<'PY'
+from pathlib import Path
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+formatter = manager[manager.index("public enum PlaybackSpeedFormatter"):manager.index("/// Direction sampled while a temporary/locked 2x hold is active.")]
+assert 'String(format: "%.2f"' in formatter
+assert 'while value.last == "0"' in formatter
+assert "PlaybackSpeedFormatter.text(rate)" in screen
+assert 'Text("目标/实际倍速：\\(player.speed)×' not in screen
+assert 'XCTAssertEqual(PlaybackSpeedFormatter.text(Float(0.90000004)), "0.9×")' in tests
+PY
 grep -Fq 'toggleDualLock(isLandscape: isLandscape)' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain touch/orientation dual lock."
   exit 1
