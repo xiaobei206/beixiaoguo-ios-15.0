@@ -170,7 +170,6 @@ grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || {
   echo "Player must retain local TV handoff."
   exit 1
 }
-grep -Fq 'TVHandoffGlyph()' Beixiaoguo/Views/PlayerScreen.swift || { echo "Missing local TV handoff button."; exit 1; }
 grep -Fq '.frame(width: 22, height: 22)' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV glyph visual frame is not explicit."; exit 1; }
 grep -Fq '.background(Color.black.opacity(0.62), in: Circle())' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV button must match PiP circular background."; exit 1; }
 grep -Fq 'overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 1))' Beixiaoguo/Views/PlayerScreen.swift || { echo "Local TV button must match PiP outline."; exit 1; }
