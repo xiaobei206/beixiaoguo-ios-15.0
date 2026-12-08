@@ -379,6 +379,22 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(selection.deferredFrames.map(\.payload), ["future"])
     }
 
+    func testDisplaySchedulerScalesMediaHorizonWithPlaybackRate() throws {
+        var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
+        try buffer.insert("half", presentationTime: time(500, scale: 60_000))
+        try buffer.insert("one", presentationTime: time(1_000, scale: 60_000))
+        try buffer.insert("three", presentationTime: time(3_000, scale: 60_000))
+        try buffer.insert("five", presentationTime: time(5_000, scale: 60_000))
+        try buffer.insert("future", presentationTime: time(6_000, scale: 60_000))
+        let ordered = buffer.removeReady(through: time(6_000, scale: 60_000))
+        let scheduler = PlaybackDisplayScheduler(refreshRate: 60)
+
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 0.5).selected?.payload, "half")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 1.0).selected?.payload, "one")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 3.0).selected?.payload, "three")
+        XCTAssertEqual(scheduler.select(from: ordered, mediaClock: time(0), playbackRate: 5.0).selected?.payload, "five")
+    }
+
     func testAutomaticRoutingUsesCustomCoreOnlyForEligibleProgressiveMP4() {
         XCTAssertEqual(
             PlaybackEngineRouter.route(contentType: .progressiveMP4, customEngineEligible: true),
