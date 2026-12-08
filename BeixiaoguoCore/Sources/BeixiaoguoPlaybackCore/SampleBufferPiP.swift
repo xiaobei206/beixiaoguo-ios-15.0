@@ -113,8 +113,10 @@ public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControlle
         super.init()
         controller.delegate = self
         // This app exposes an explicit manual PiP action; automatic inline
-        // launch is a separate UX decision and remains disabled.
+        // launch is a separate UX decision and remains disabled on iOS.
+#if os(iOS)
         controller.canStartPictureInPictureAutomaticallyFromInline = false
+#endif
         possibleObservation = controller.observe(
             \.isPictureInPicturePossible,
             options: [.initial, .new]
