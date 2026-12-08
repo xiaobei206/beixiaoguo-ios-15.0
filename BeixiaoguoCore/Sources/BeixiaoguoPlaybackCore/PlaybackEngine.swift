@@ -714,12 +714,17 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
 
     @discardableResult
     public func displayTick() throws -> PlaybackVideoOutputTick {
+        try displayTick(refreshRate: nil)
+    }
+
+    @discardableResult
+    public func displayTick(refreshRate: Int32?) throws -> PlaybackVideoOutputTick {
         if let audioFailure = playbackClock.audioRendererFailure {
             handleFailure(audioFailure)
             throw audioFailure
         }
 
-        let tick = try videoPipeline.displayTick()
+        let tick = try videoPipeline.displayTick(refreshRate: refreshRate)
         if let audioFailure = playbackClock.audioRendererFailure {
             handleFailure(audioFailure)
             throw audioFailure
