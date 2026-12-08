@@ -3,6 +3,7 @@ import BeixiaoguoCore
 
 struct DiscoverView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var footerVisible = false
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
@@ -63,6 +64,11 @@ struct DiscoverView: View {
                             }
                         }
                     )
+                    .onAppear {
+                        footerVisible = true
+                        triggerNextPageIfNeeded()
+                    }
+                    .onDisappear { footerVisible = false }
                 } else if model.isLoadingHome {
                     ProgressView("正在加载推荐…")
                         .frame(maxWidth: .infinity)
@@ -106,6 +112,17 @@ struct DiscoverView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadHome(force: true) }
         .onAppear { Task { await model.loadHome() } }
+        .onChange(of: model.isLoadingHome) { isLoading in
+            if !isLoading { triggerNextPageIfNeeded() }
+        }
+    }
+
+    private func triggerNextPageIfNeeded() {
+        guard footerVisible,
+              model.recommendationHasMore,
+              !model.isLoadingHome,
+              model.homeError == nil else { return }
+        Task { await model.loadMoreHome() }
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
