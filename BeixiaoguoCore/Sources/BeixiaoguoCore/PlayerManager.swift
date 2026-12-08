@@ -2797,6 +2797,7 @@ public final class PlayerManager: ObservableObject {
         prewarmTaskID = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+        activeLoader?.cancelPreload()
         for loader in prefetchLoaders.values { loader.cancelPreload() }
     }
 
@@ -2877,6 +2878,54 @@ public final class PlayerManager: ObservableObject {
             let totalBudgetBytes = Int64(effectiveBudgetMiB) * 1024 * 1024
             let perEpisodeCapBytes = Int64(self.labConfig.prefetchLimitMiB) * 1024 * 1024
             self.onDiagnostic?("播放实验室 RAM 预取启动：有效上限 \(effectiveBudgetMiB) MiB（配置 \(self.labConfig.ramLimitMiB) MiB），已看保留 \(self.labConfig.retainedPreviousDepth) 集，后续 \(self.labConfig.resourceDepth) 集，单集上限 \(self.labConfig.prefetchLimitMiB) MiB")
+            if bodyPrefetchEnabled, let loader = self.activeLoader, self.playbackIsActivelyPlaying {
+                let activeTargetBytes = min(perEpisodeCapBytes, totalBudgetBytes)
+                let activeCachedBytes = self.activeCacheProgress?.cachedBytes ?? 0
+                let activeAdditionalBytes = max(Int64(0), activeTargetBytes - activeCachedBytes)
+                // Give the current episode first claim on the budget. Drop farthest
+                // upcoming body caches before evicting watched-episode retention.
+                for futureIndex in (firstWanted..<endWanted).reversed()
+                where self.totalCachedBytes() + activeAdditionalBytes > totalBudgetBytes {
+                    guard let episode = self.episodeList[safe: futureIndex] else { continue }
+                    self.prefetchLoaders[futureIndex]?.releasePreload()
+                    self.prewarmCacheProgress[episode.number] = nil
+                    self.refreshPrewarmedByteCount()
+                }
+                self.evictOldestRetainedIfNeeded(
+                    totalBudgetBytes: totalBudgetBytes,
+                    reserveBytes: activeAdditionalBytes,
+                    excludingUpcomingNumber: Int.min
+                )
+                if activeTargetBytes > 64 * 1024 {
+                    let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+                        loader.preload(
+                            activeTargetBytes,
+                            onProgress: { [weak self] progress in
+                                Task { @MainActor [weak self] in
+                                    guard let self,
+                                          requestGeneration == self.generation,
+                                          self.prewarmTaskID == runID else { return }
+                                    self.activeCacheProgress = progress
+                                    self.refreshPrewarmedByteCount()
+                                }
+                            },
+                            completion: { result in continuation.resume(returning: result) }
+                        )
+                    }
+                    guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
+                    switch activeResult {
+                    case .success(let progress):
+                        self.activeCacheProgress = progress
+                        self.warmAssetMetadata(for: self.currentIndex, loader: loader)
+                        self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
+                    case .failure(let error):
+                        if !(error is CancellationError) {
+                            self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
+                        }
+                    }
+                }
+            }
+
 
             if resourcePrewarmEnabled {
                 guard let client = self.client else {
@@ -2970,12 +3019,7 @@ public final class PlayerManager: ObservableObject {
                                 continue
                             }
 
-                            // Dynamically allocate from actual remaining RAM budget; evict oldest watched episode if tight.
-                            self.evictOldestRetainedIfNeeded(
-                                totalBudgetBytes: totalBudgetBytes,
-                                reserveBytes: min(perEpisodeCapBytes, 8 * 1024 * 1024),
-                                excludingUpcomingNumber: episodeNumber
-                            )
+                            // Current episode and watched retention outrank upcoming body caches.
                             let occupiedOtherBytes = self.totalCachedBytes(excludingUpcomingNumber: episodeNumber)
                             let remainingBudgetBytes = max(Int64(0), totalBudgetBytes - occupiedOtherBytes)
                             let targetBytes = min(perEpisodeCapBytes, remainingBudgetBytes)
@@ -3040,39 +3084,7 @@ public final class PlayerManager: ObservableObject {
 
             guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
 
-            if bodyPrefetchEnabled, let loader = self.activeLoader, self.playbackIsActivelyPlaying {
-                let otherBytes = self.retainedCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
-                    + self.prewarmCacheProgress.values.reduce(Int64(0)) { $0 + $1.cachedBytes }
-                let activeTargetBytes = max(Int64(0), totalBudgetBytes - otherBytes)
-                if activeTargetBytes > 64 * 1024 {
-                    let activeResult: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
-                        loader.preload(
-                            activeTargetBytes,
-                            onProgress: { [weak self] progress in
-                                Task { @MainActor [weak self] in
-                                    guard let self,
-                                          requestGeneration == self.generation,
-                                          self.prewarmTaskID == runID else { return }
-                                    self.activeCacheProgress = progress
-                                    self.refreshPrewarmedByteCount()
-                                }
-                            },
-                            completion: { result in continuation.resume(returning: result) }
-                        )
-                    }
-                    guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { return }
-                    switch activeResult {
-                    case .success(let progress):
-                        self.activeCacheProgress = progress
-                        self.warmAssetMetadata(for: self.currentIndex, loader: loader)
-                        self.onDiagnostic?("当前集 RAM 正文缓存：\(Self.mib(progress.cachedBytes)) / \(Self.mib(progress.totalBytes)) MiB")
-                    case .failure(let error):
-                        if !(error is CancellationError) {
-                            self.onDiagnostic?("当前集后台 RAM 续缓存失败：\(error.localizedDescription)")
-                        }
-                    }
-                }
-            }
+
 
             self.refreshPrewarmedByteCount()
             if resourcePrewarmEnabled {
