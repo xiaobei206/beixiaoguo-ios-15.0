@@ -574,6 +574,25 @@ public enum PlaybackStallWatchdogPolicy {
     }
 }
 
+/// Separate watchdog for a network/range wait that never resolves. This is
+/// intentionally independent from the 3-second post-buffer playback-stall rule.
+public enum PlaybackBufferingWatchdogPolicy {
+    public static func shouldFailBuffering(
+        elapsed: TimeInterval,
+        timeout: TimeInterval = 18,
+        userPaused: Bool,
+        seeking: Bool,
+        requestedRate: Float,
+        playbackExpected: Bool,
+        endOfFile: Bool
+    ) -> Bool {
+        guard elapsed.isFinite, timeout.isFinite, timeout > 0, elapsed >= timeout,
+              !userPaused, !seeking, !endOfFile,
+              requestedRate.isFinite, requestedRate > 0, playbackExpected else { return false }
+        return true
+    }
+}
+
 /// A previously-started clock at rate zero must resume after explicit play intent.
 public enum PlaybackClockResumePolicy {
     public static func shouldResume(
