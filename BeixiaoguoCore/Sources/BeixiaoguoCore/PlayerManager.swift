@@ -1261,7 +1261,7 @@ public final class PlayerManager: ObservableObject {
             }
             self.isRecoveringCustomRenderer = false
             await self.fallbackToAVPlayer(
-                reason: "SampleBuffer renderer recovery failed ((reason)); fallback to AVPlayer",
+                reason: "SampleBuffer renderer recovery failed (\(reason)); fallback to AVPlayer",
                 routeReason: .customEngineInitializationFailed,
                 targetTime: target,
                 resume: shouldResume
@@ -2908,12 +2908,18 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func schedulePrewarm() {
+        recordPlaybackTelemetry(
+            "PREWARM schedule episode=\(currentEpisode?.number ?? -1) index=\(currentIndex) " +
+            "resourceEnabled=\(labConfig.prewarmEnabled) bodyEnabled=\(labConfig.mediaPrefetchEnabled) " +
+            "budgetMiB=\(effectiveRamBudgetMiB) retained=\(retainedEpisodes) upcoming=\(prewarmEpisodes)"
+        )
         cancelPrewarmTask()
 
         let resourcePrewarmEnabled = labConfig.prewarmEnabled
         let bodyPrefetchEnabled = labConfig.mediaPrefetchEnabled
         guard resourcePrewarmEnabled || bodyPrefetchEnabled, currentEpisode != nil else {
             prewarmStatus = "资源预热与正文预取均已关闭"
+            recordPlaybackTelemetry("PREWARM skipped reason=disabled-or-no-current-episode status=\(prewarmStatus)")
             return
         }
 
@@ -2935,11 +2941,18 @@ public final class PlayerManager: ObservableObject {
         let runID = UUID()
         prewarmTaskID = runID
 
+        recordPlaybackTelemetry(
+            "PREWARM started runID=\(runID) generation=\(requestGeneration) firstWanted=\(firstWanted) endWanted=\(endWanted) status=\(prewarmStatus)"
+        )
         prewarmTask = Task { @MainActor in
             defer {
+                let wasCancelled = Task.isCancelled
                 if self.prewarmTaskID == runID {
                     self.prewarmTask = nil
                     self.prewarmTaskID = nil
+                    self.recordPlaybackTelemetry(
+                        "PREWARM finished runID=\(runID) cancelled=\(wasCancelled) status=\(self.prewarmStatus) bytes=\(self.prewarmedBytes) retained=\(self.retainedEpisodes) upcoming=\(self.prewarmEpisodes)"
+                    )
                 }
             }
 
@@ -2949,6 +2962,9 @@ public final class PlayerManager: ObservableObject {
                   !self.playbackIsActivelyPlaying {
                 guard Date() < playbackDeadline else {
                     self.prewarmStatus = "等待稳定播放超时；恢复播放后会自动重试"
+                    self.recordPlaybackTelemetry(
+                        "PREWARM wait_timeout runID=\(runID) generation=\(requestGeneration) status=\(self.prewarmStatus)"
+                    )
                     self.onDiagnostic?("RAM 预热等待超时：播放器 30 秒内没有进入稳定播放")
                     return
                 }
