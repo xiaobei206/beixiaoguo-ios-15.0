@@ -100,4 +100,10 @@ final class LocalLibraryStore {
     func flush() {
         writeQueue.sync {}
     }
+
+    /// Calls completion on the serial write queue after all enqueued writes finish.
+    /// This variant lets app lifecycle code avoid synchronously blocking MainActor.
+    func flush(completion: @escaping () -> Void) {
+        writeQueue.async(execute: completion)
+    }
 }
