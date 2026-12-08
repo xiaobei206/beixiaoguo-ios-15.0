@@ -3,6 +3,7 @@ import BeixiaoguoCore
 
 struct NewReleasesView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var footerVisible = false
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     private static let keyFormatter: DateFormatter = {
@@ -123,6 +124,11 @@ struct NewReleasesView: View {
                             }
                         }
                     )
+                    .onAppear {
+                        footerVisible = true
+                        triggerNextPageIfNeeded()
+                    }
+                    .onDisappear { footerVisible = false }
                 }
             }
             .padding(.top, 12)
@@ -133,6 +139,17 @@ struct NewReleasesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.loadNewReleases(force: true) }
         .onAppear { Task { await model.loadNewReleases() } }
+        .onChange(of: model.isLoadingNewReleases) { isLoading in
+            if !isLoading { triggerNextPageIfNeeded() }
+        }
+    }
+
+    private func triggerNextPageIfNeeded() {
+        guard footerVisible,
+              model.newReleasesHasMore,
+              !model.isLoadingNewReleases,
+              model.newReleasesError == nil else { return }
+        Task { await model.loadMoreNewReleases() }
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
