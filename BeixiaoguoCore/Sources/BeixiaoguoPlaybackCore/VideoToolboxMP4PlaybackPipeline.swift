@@ -284,6 +284,7 @@ actor PlaybackFramePermitGate {
     }
 
     var waitingCount: Int { waiters.count }
+    var availableCount: Int { available }
 
     func cancel() {
         stopped = true
@@ -306,6 +307,14 @@ enum VideoToolboxDroppedFrameAccounting {
                   CMTimeCompare($0.presentationTime, presentationTime) == 0
               }) else { return nil }
         return pendingSamples.remove(at: index)
+    }
+
+    static func releasePermits(
+        framePermitGate: PlaybackFramePermitGate,
+        outputFrameSlotGate: PlaybackFramePermitGate
+    ) async {
+        await framePermitGate.release()
+        await outputFrameSlotGate.release()
     }
 }
 
@@ -1041,7 +1050,14 @@ public final class VideoToolboxMP4PlaybackPipeline {
             "flags=0x\(String(flags.rawValue, radix: 16)) generation=\(generation) total=\(count); " +
             "pending sample retired and both frame permits released"
         )
-        releaseFramePermits(releaseOutputSlot: true)
+        let decoderGate = framePermitGate
+        let outputGate = outputFrameSlotGate
+        Task {
+            await VideoToolboxDroppedFrameAccounting.releasePermits(
+                framePermitGate: decoderGate,
+                outputFrameSlotGate: outputGate
+            )
+        }
     }
 
     private func receiveDecoderOutput(
