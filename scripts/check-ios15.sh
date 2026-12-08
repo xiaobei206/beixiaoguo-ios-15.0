@@ -603,8 +603,8 @@ grep -Fq 'sampleBufferDisplayLayer: player.sampleBufferDisplayLayer' Beixiaoguo/
   echo "PlayerScreen must attach the active custom AVSampleBufferDisplayLayer."
   exit 1
 }
-grep -Fq 'onDisplayTick: { player.displayTick() }' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "PlayerScreen display refresh must drive the custom engine displayTick."
+grep -Fq 'onDisplayTick: { player.displayTick(refreshRate: $0) }' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "PlayerScreen display refresh must pass the measured cadence to the custom engine displayTick."
   exit 1
 }
 grep -Fq 'sampleBufferPresentationSize: player.sampleBufferPresentationSize' Beixiaoguo/Views/PlayerScreen.swift || {
