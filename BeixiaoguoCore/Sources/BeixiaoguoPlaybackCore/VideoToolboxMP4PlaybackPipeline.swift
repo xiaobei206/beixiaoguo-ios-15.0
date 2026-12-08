@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import VideoToolbox
 #if canImport(UIKit)
 import UIKit
 #endif
