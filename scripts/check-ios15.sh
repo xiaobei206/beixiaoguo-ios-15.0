@@ -1332,3 +1332,108 @@ assert "streamQualityScore(definition:" in quality
 assert "beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}" in workflow
 print("W1-W6 prewarm, lifecycle, PiP, cancellation, watchdog, CENC, diagnostics, search-pagination and CI regression gates passed.")
 PY
+
+ 
+# v1.0.58 audit closeout guards: dropped VT frames, tri-state seeks,
+# retained teardown, cross-series serialization, and omitted W1/W6 checks.
+python3 - <<'PY'
+from pathlib import Path
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+decoder = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift").read_text()
+pipeline = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift").read_text()
+engine = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackEngine.swift").read_text()
+window_cache = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4ByteSourceWindowCache.swift").read_text()
+demuxer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
+new_releases = Path("Beixiaoguo/Views/NewReleasesView.swift").read_text()
+tv_handoff = Path("Beixiaoguo/Views/TVHandoffView.swift").read_text()
+search = Path("Beixiaoguo/Views/SearchView.swift").read_text()
+about = Path("Beixiaoguo/Views/AboutView.swift").read_text()
+core_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+pipeline_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoPlaybackCoreTests/VideoToolboxMP4PlaybackPipelineTests.swift").read_text()
+seek_tests = Path("BeixiaoguoCore/Tests/BeixiaoguoPlaybackCoreTests/PlaybackEngineContractTests.swift").read_text()
+
+# VT frameDropped must notify the pipeline, remove its pending sample, and
+# return both permits. Logging alone is not a completion.
+assert "onFrameDropped" in decoder and "dropped?(presentationTime, infoFlags, callbackGeneration)" in decoder
+assert "receiveDroppedDecoderFrame" in pipeline
+drop_handler = pipeline[pipeline.index("private func receiveDroppedDecoderFrame"):pipeline.index("private func receiveDecoderOutput")]
+assert "removePendingSample" in drop_handler
+assert "VideoToolboxDroppedFrameAccounting.releasePermits" in drop_handler
+assert "framePermitGate: decoderGate" in drop_handler and "outputFrameSlotGate: outputGate" in drop_handler
+assert "await framePermitGate.release()" in pipeline and "await outputFrameSlotGate.release()" in pipeline
+
+# Both normal stop and failure must retain the same teardown task, and
+# stopAndWait must await that retained task.
+assert "private func beginTeardownLocked() -> Task<Void, Never>" in pipeline
+stop_start = pipeline.index("public func stop()")
+stop_end = pipeline.index("public func stopAndWait()", stop_start)
+assert "beginTeardownLocked()" in pipeline[stop_start:stop_end]
+wait_start = pipeline.index("public func stopAndWait()")
+wait_end = pipeline.index("private func submitSamplesInDecodeOrder", wait_start)
+assert "let task = teardownTask" in pipeline[wait_start:wait_end]
+assert "VideoToolboxPipelineTeardown.wait(for: task)" in pipeline[wait_start:wait_end]
+fail_start = pipeline.index("private func fail(_ error: Error)")
+assert "beginTeardownLocked()" in pipeline[fail_start:]
+assert "decoderLifecycleQueue.async" not in pipeline[fail_start:], "Failure teardown must not detach an unretained invalidation task."
+
+# latest-wins replacement is not a failure; only .failed may fall back.
+assert "public enum CustomMP4SeekOutcome" in engine
+assert "case superseded" in engine and "seekWithOutcome(to time: CMTime)" in engine
+assert "superseded?.continuation.resume(returning: .superseded)" in engine
+assert "CustomMP4SeekOutcome.resolve(" in engine
+assert "continuation.resume(returning: false)" not in engine
+seek_manager = manager[manager.index("public func seekAndWait(to seconds: Double)"):manager.index("public func startCustomSampleBufferPiP()", manager.index("public func seekAndWait(to seconds: Double)"))]
+assert "case .superseded:" in seek_manager and "return false" in seek_manager
+assert seek_manager.index("case .failed:") < seek_manager.index("fallbackToAVPlayer(")
+assert "seekRequestID" in manager and "self.seekRequestID == requestID" in manager
+assert "shouldReevaluateClock" in engine and "pendingSeekRequest == nil" in engine
+
+# Dismiss teardown is retained and awaited before another series starts.
+assert "pendingDismissTeardownTask" in manager
+assert "await awaitPendingDismissTeardown()" in manager
+assert "await outgoingEngine?.stopAndWait()" in manager
+assert "await previousTeardown?.value" in manager
+
+# PiP state resets on fallback and detach; its independent 16 ms pump is
+# explicitly accounted as a 60 Hz display tick.
+assert manager.count("isCustomSampleBufferPiPStarting = false") >= 2
+assert "displayTick(refreshRate: 60)" in manager
+
+# Warm-cache diagnostics, memory-pressure telemetry, and date formatter reuse.
+for field in ("prewarmStatus=", "prewarmEnabled=", "mediaPrefetchEnabled=", "effectiveRamBudgetMiB=", "prewarmedBytes=", "retainedEpisodes=", "prewarmEpisodes="):
+    assert field in manager
+assert "PREWARM schedule" in manager and "PREWARM finished" in manager and "MEMORY_WARNING" in manager
+assert "private let telemetryDateFormatter = ISO8601DateFormatter()" in manager
+assert "telemetryDateFormatter.string(from: Date())" in manager
+assert "ISO8601DateFormatter().string(from: Date())" not in manager
+assert "PlaybackPrewarmPolicy.shouldRestart(" in manager
+assert "PlaybackPrewarmPolicy.upcomingEvictionOrder(firstWanted..<endWanted)" in manager
+
+# Small omissions and UI correctness.
+assert 'Locale(identifier: "zh_CN")' in new_releases
+assert new_releases.count("DateFormatter()") == 3
+assert "if sendingID == nil { onDismiss() }" not in tv_handoff
+assert tv_handoff.count("Button { onDismiss() } label: {") >= 2
+assert "if loading && results.isEmpty" in search
+assert 'infoRow("Content SDK", "openhongguo 1.0.8")' in about
+assert "children(of: edts, bytes: b)" in demuxer
+load_block_start = window_cache.index("private func loadBlock(")
+load_block_end = window_cache.index("\n    }", load_block_start) + 6
+assert "try Task.checkCancellation()" in window_cache[load_block_start:load_block_end]
+
+# Required regression tests for the audited behaviors and previously missing items.
+for name in (
+    "testStreamQualityScoreNormalizesDefinitionLabelsAndPrioritizesActualDimensions",
+    "testPrewarmRestartHonoursBackgroundPiPAndUpcomingEvictionOrder",
+    "testPlaybackDiagnosticSnapshotIncludesPrewarmAndMemoryWarningTelemetry",
+    "testPreloadRetriesChunkOnBackupMirrorAfterPrimaryRangeFailure",
+    "testInvalidateCancelsInFlightPrepareTaskAndResolvesByteCountWaiter",
+):
+    assert f"func {name}" in core_tests, f"Missing CoreTests regression: {name}"
+assert "STREAM_RANGE" in core_tests
+assert "func testDroppedVTFrameRetiresPendingSampleAndReleasesBothPermitGates" in pipeline_tests
+assert "func testStopAndWaitWaitsUntilTheRetainedTeardownTaskFinishes" in pipeline_tests
+assert "func testCustomMP4SeekOutcomeDistinguishesSupersededFromEngineFailure" in seek_tests
+print("v1.0.58 VT drop, latest-wins seek, teardown, cross-series, PiP, telemetry, omission and regression-test gates passed.")
+PY
