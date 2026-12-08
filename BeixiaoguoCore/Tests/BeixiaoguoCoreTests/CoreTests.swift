@@ -87,7 +87,7 @@ final class CoreTests: XCTestCase {
     func testPlaybackDiagnosticSnapshotIncludesPrewarmAndMemoryWarningTelemetry() async {
         await MainActor.run {
             let manager = PlayerManager(client: nil)
-            let snapshot = manager.playbackDiagnosticSnapshot().joined(separator: "\\n")
+            let snapshot = manager.playbackDiagnosticSnapshot().
             XCTAssertTrue(snapshot.contains("prewarmStatus="))
             XCTAssertTrue(snapshot.contains("prewarmEnabled="))
             XCTAssertTrue(snapshot.contains("effectiveRamBudgetMiB="))
