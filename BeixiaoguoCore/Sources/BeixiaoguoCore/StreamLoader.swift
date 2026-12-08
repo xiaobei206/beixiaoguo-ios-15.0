@@ -68,6 +68,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
     private var file: (size: Int64, layout: Layout?)?
     private var failure: Error?
     private var preparing = false
+    private var prepareTask: Task<Void, Never>?
     private var waiting: [Waiter] = []
     private var transfers: [Int: Transfer] = [:] // by task identifier
     private var good = 0 // the source that answered
@@ -143,6 +144,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
         self.key = key
         url = URL(string: "\(Self.scheme)://episode/\(id).mp4")!
         config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 40
         config.httpMaximumConnectionsPerHost = 6
         if useSharedFetchPool {
             self.fetchPool = .shared
@@ -202,6 +204,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                                 sink.finish(MP4ByteSourceError.rangeOutOfBounds)
                                 return
                             }
+                            recordRangeRequest(requestedOffset: offset, currentOffset: offset, end: end)
                             read(sink, from: offset, to: end)
                         }
                     }
@@ -310,6 +313,12 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             rangeDiagnosticsLock.unlock()
             rangeDiagnosticsHandler = nil
             invalidated = true
+            prepareTask?.cancel()
+            prepareTask = nil
+            preparing = false
+            let pendingWaiters = waiting
+            waiting = []
+            for waiter in pendingWaiters { waiter.then(.failure(CancellationError())) }
             preloadGeneration += 1
             preloadTask?.cancel()
             preloadTask = nil
@@ -350,11 +359,12 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
         guard !preparing else { return }
         preparing = true
         let sources = sources, key = key
-        Task {
+        prepareTask = Task {
             var outcome: Result<(Int64, Layout?, Int, [UInt8]), Error> = .failure(AppError("没有视频地址"))
             for (i, source) in sources.enumerated() {
                 do {
-                    let (head, total) = try await fetch(source, 0, 64 << 10 - 1)
+                    try Task.checkCancellation()
+                    let (head, total) = try await fetch(source, 0, (64 << 10) - 1)
                     var layout: Layout?
                     if let key {
                         layout = try await Layout.open(total: total, key: key) { [self] off, n in
@@ -373,6 +383,8 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             }
             queue.async { [self, outcome] in
                 preparing = false
+                prepareTask = nil
+                guard !invalidated else { return }
                 let ws = waiting
                 waiting = []
                 switch outcome {
@@ -442,21 +454,39 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                         return
                     }
 
-                    let source = sources[good]
+                    let startingSourceIndex = good
                     preloadTask = Task { [weak self] in
                         guard let self else { return }
                         var cursor = start
                         do {
+                            guard !self.sources.isEmpty else { throw AppError("没有可用的视频地址") }
                             while cursor < target {
                                 try Task.checkCancellation()
                                 let end = min(target, cursor + 1024 * 1024)
-                                let (raw, actualSize) = try await self.fetch(source, cursor, end - 1)
-                                guard actualSize == size else {
-                                    throw AppError("预缓存期间媒体文件长度发生变化")
-                                }
                                 let requestedCount = end - cursor
-                                guard !raw.isEmpty, Int64(raw.count) <= requestedCount else {
-                                    throw AppError("媒体预缓存数据不完整：期望不超过 \(requestedCount) 字节，实际 \(raw.count) 字节")
+                                var fetched: ([UInt8], Int64, Int)?
+                                var lastError: Error?
+                                let attempts = max(1, min(3, self.sources.count + 1))
+                                for attempt in 0..<attempts {
+                                    try Task.checkCancellation()
+                                    let sourceIndex = (startingSourceIndex + attempt) % self.sources.count
+                                    do {
+                                        let (raw, actualSize) = try await self.fetch(self.sources[sourceIndex], cursor, end - 1)
+                                        guard actualSize == size else {
+                                            throw AppError("预缓存期间媒体文件长度发生变化")
+                                        }
+                                        guard !raw.isEmpty, Int64(raw.count) <= requestedCount else {
+                                            throw AppError("媒体预缓存数据不完整：期望不超过 \(requestedCount) 字节，实际 \(raw.count) 字节")
+                                        }
+                                        fetched = (raw, actualSize, sourceIndex)
+                                        break
+                                    } catch {
+                                        if error is CancellationError { throw error }
+                                        lastError = error
+                                    }
+                                }
+                                guard let (raw, _, successfulSourceIndex) = fetched else {
+                                    throw lastError ?? AppError("所有媒体源预缓存均失败")
                                 }
 
                                 let chunk = Data(raw)
@@ -471,6 +501,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                                             continuation.resume(throwing: AppError("媒体缓存偏移不连续，已停止预取"))
                                             return
                                         }
+                                        good = successfulSourceIndex
                                         var clear = chunk
                                         file?.layout?.decrypt(&clear, at: offset)
                                         prefix.append(clear)
@@ -600,7 +631,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             let upto = min(end, Int64(prefix.count))
             let prefixData = prefix.subdata(in: Int(start)..<Int(upto))
             let more = sink.respond(prefixData)
-            if sink is LoadingSink { recordRangeDelivery(bytes: Int64(prefixData.count), fromPrefix: true) }
+            if sink is LoadingSink || sink is MemoryRangeReadSink { recordRangeDelivery(bytes: Int64(prefixData.count), fromPrefix: true) }
             start = upto
             if start < end && !more {
                 sink.whenReady { [self, start] in
@@ -842,7 +873,7 @@ extension StreamLoader: URLSessionDataDelegate {
         guard !chunk.isEmpty else { return }
         file?.layout?.decrypt(&chunk, at: t.next)
         let more = t.request.respond(chunk)
-        if t.request is LoadingSink { recordRangeDelivery(bytes: Int64(chunk.count), fromPrefix: false) }
+        if t.request is LoadingSink || t.request is MemoryRangeReadSink { recordRangeDelivery(bytes: Int64(chunk.count), fromPrefix: false) }
         t.next += Int64(chunk.count)
         good = t.source
         if t.next >= t.end {
@@ -879,6 +910,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
     static let shared: RangeFetchPool = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 40
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpMaximumConnectionsPerHost = 6
         return RangeFetchPool(configuration: config)
@@ -909,6 +941,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         super.init()
         let copy = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         copy.timeoutIntervalForRequest = 20
+        copy.timeoutIntervalForResource = 40
         copy.requestCachePolicy = .reloadIgnoringLocalCacheData
         copy.urlCache = nil
         let delegateQueue = OperationQueue()
