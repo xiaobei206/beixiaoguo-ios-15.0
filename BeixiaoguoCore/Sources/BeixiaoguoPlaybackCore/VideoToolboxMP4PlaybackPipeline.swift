@@ -140,6 +140,7 @@ public final class PlaybackVideoOutputPump {
         mediaTime: CMTime,
         safeBefore: CMTime,
         playbackRate: Double = 1.0,
+        refreshRate: Int32? = nil,
         allowFirstFrameOutsideVSync: Bool = false
     ) throws -> PlaybackVideoOutputTick {
         lock.lock()
@@ -179,7 +180,8 @@ public final class PlaybackVideoOutputPump {
         let scheduledSelection = scheduler.select(
             from: ready,
             mediaClock: mediaTime,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            refreshRate: refreshRate
         )
         let selection: PlaybackDisplaySelection<DecodedVideoFrame>
         if scheduledSelection.selected == nil,
@@ -738,7 +740,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
     /// Called at the display refresh rate. A frame is released only after all
     /// samples with PTS <= that frame have completed VideoToolbox output.
     @discardableResult
-    public func displayTick() throws -> PlaybackVideoOutputTick {
+    public func displayTick(refreshRate: Int32? = nil) throws -> PlaybackVideoOutputTick {
         if videoRenderer.requiresFlushToResumeDecoding {
             throw VideoToolboxMP4PipelineError.rendererRequiresFlush
         }
@@ -762,6 +764,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
             mediaTime: playbackClock.mediaClock.currentTime,
             safeBefore: watermark,
             playbackRate: Double(requestedRate),
+            refreshRate: refreshRate,
             allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame
         )
         if tick.enqueuedFrame, !clockStartState.hasEnqueuedFirstFrame,
