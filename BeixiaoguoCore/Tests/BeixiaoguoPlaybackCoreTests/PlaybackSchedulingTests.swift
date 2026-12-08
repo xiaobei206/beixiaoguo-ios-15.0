@@ -379,6 +379,25 @@ final class PlaybackSchedulingTests: XCTestCase {
         XCTAssertEqual(selection.deferredFrames.map(\.payload), ["future"])
     }
 
+    func testBufferingWatchdogHasIndependentConfigurableTimeout() {
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 3.1, timeout: 18, userPaused: false, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertTrue(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 18, timeout: 18, userPaused: false, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 25, timeout: 18, userPaused: true, seeking: false,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+        XCTAssertFalse(PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+            elapsed: 25, timeout: 18, userPaused: false, seeking: true,
+            requestedRate: 1, playbackExpected: true, endOfFile: false
+        ))
+    }
+
     func testDisplaySchedulerScalesMediaHorizonWithPlaybackRate() throws {
         var buffer = PlaybackPTSReorderBuffer<String>(capacity: 8)
         try buffer.insert("half", presentationTime: time(500, scale: 60_000))
