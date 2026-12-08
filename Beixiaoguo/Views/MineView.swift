@@ -80,7 +80,7 @@ struct MineView: View {
                         .foregroundColor(.secondary)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 10) {
+                        LazyHStack(alignment: .top, spacing: 10) {
                             ForEach(model.history) { item in
                                 NavigationLink(destination: SeriesDetailView(
                                     seriesID: item.seriesID,
