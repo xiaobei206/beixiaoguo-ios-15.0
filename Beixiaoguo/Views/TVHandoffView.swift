@@ -68,7 +68,7 @@ struct TVHandoffView: View {
                     Text("附近的 hongguoTV").font(.caption).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 6)
-                Button { if sendingID == nil { onDismiss() } } label: {
+                Button { onDismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.white.opacity(0.82))
@@ -142,7 +142,7 @@ struct TVHandoffView: View {
                 .buttonStyle(.plain)
                 .disabled(sendingID != nil || scanning)
 
-                Button { if sendingID == nil { onDismiss() } } label: {
+                Button { onDismiss() } label: {
                     Text("关闭").font(.subheadline.weight(.semibold))
                         .frame(minWidth: 66).padding(.vertical, 11)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
