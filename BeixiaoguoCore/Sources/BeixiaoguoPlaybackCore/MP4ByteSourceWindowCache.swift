@@ -83,6 +83,7 @@ public actor MP4ByteSourceWindowCache: MP4ByteSource {
         blockStart: Int64,
         totalLength: Int64
     ) async throws -> Data {
+        try Task.checkCancellation()
         if let cached = blocks[index] {
             touch(index)
             return cached
