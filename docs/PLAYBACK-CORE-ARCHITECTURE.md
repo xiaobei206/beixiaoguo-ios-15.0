@@ -108,7 +108,7 @@ M0 先在含 B 帧的真实 MP4 上验证 Reader 的 seek 起点是否确实包�
 
 ## 3. VideoToolbox 与上屏策略
 
-- 创建 VTDecompressionSession 时要求硬件解码；会话创建后读取 UsingHardwareAcceleratedVideoDecoder 等状态确认真实使用情况。仅“API 创建成功”不等于硬件解码已启用。
+- 创建 VTDecompressionSession 时不强制硬解：iOS 17+ 可机会式请求硬件解码并在公开 API 可用时读取 session 实际状态；iOS 15–16 使用系统默认配置并将运行时硬件状态记为 UNKNOWN。
 - M0 首先覆盖实际样本中的 H.264 8-bit 与 HEVC 8-bit SDR；HDR、10-bit、旋转元数据、色彩空间、宽色域与异常 sample description 另立测试矩阵，不在第一轮隐式承诺。
 - VT 输出优先使用设备适合的 bi-planar YUV PixelBuffer；保留并正确传播色彩附件，不要无理由先转 BGRA。
 - 将 VT 输出 CVPixelBuffer 封装为带正确 PTS / duration 的 CMSampleBuffer，再交给 AVSampleBufferDisplayLayer。不得把压缩 sample 再送给 Layer 让它二次解码，否则无法验证自有 VT 解码路径。
@@ -216,7 +216,7 @@ progressive ISO-BMFF Demuxer 已实现受支持的 sample-table 子集和 mdat p
 
 输入一份从真实短剧获取、已解密的本地 MP4 文件，跑通：
 
-MP4 demux → VideoToolbox hardware decode → PTS reorder / display scheduler → AVSampleBufferDisplayLayer → Sample Buffer PiP；同时接入 AVSampleBufferAudioRenderer、统一时钟、音画同步和诊断面板。
+MP4 demux → VideoToolbox decode（按系统版本机会式请求硬解，不保证硬件状态可查询）→ PTS reorder / display scheduler → AVSampleBufferDisplayLayer → Sample Buffer PiP；同时接入 AVSampleBufferAudioRenderer、统一时钟、音画同步和诊断面板。
 
 M0 测的是引擎可行性，不是全量业务播放器；不接 SDK 登录、推荐、收藏、弹幕、AirPlay 或主 App UI。
 
@@ -340,6 +340,10 @@ Gate C 的人工审批不再作为开始代码集成的前置条件；PlaybackEn
 AAC-LC ESDS/AudioSpecificConfig factory 的首次 CI（Run #231 / commit 69121da）在 SwiftPM compile 失败，原因为 CMAudioFormatDescriptionCreate 的 Swift API 参数标签不匹配；自动化测试未运行。修复提交使用 asbd/layoutSize/layout 标签，并加入共享 synchronizer AAC sample worker，其 CI 尚未完成。AAC 真机输出、长时间音画同步与中断恢复仍未验收。
 
 
-### PlaybackEngine contract（2026-12-06）
+### PlaybackEngine contract（2026-12-08）
 
-当前已添加 `PlaybackEngine`、`PlaybackSeekableEngine` 与 `DisplayTickPlaybackEngine` 能力协议；`AVPlayerEngine` 包装现有 AVPlayer，`CustomMP4Engine` 组建共享 synchronizer 上的 VT 视频与 AAC 音频 pipeline。PlayerManager 通过 AVPlayerEngine 暴露当前默认引擎，但路由器 eligibility 仍为 false，因此主播放器 active engine 未切换。CustomMP4Engine 当前不实现 seek 能力；在 decoder generation/rebuild 与 audio repreroll 完成前不得路由实际 seek。UI display surface、CADisplayLink、PiP、背景/音频中断恢复和 AVPlayer 无感回退仍需完成。
+当前代码已实现 `PlaybackEngine`、`PlaybackSeekableEngine` 与 `DisplayTickPlaybackEngine` 能力协议；`AVPlayerEngine` 包装现有 AVPlayer，`CustomMP4Engine` 组建共享 synchronizer 上的 VideoToolbox 视频与 AAC 音频 pipeline。PlayerManager 会经 `PlaybackEngineRouter.route(...)` 按内容类型和 Playback Lab 策略决定是否激活 custom engine；progressive MP4 路由不再由固定的 false eligibility 阻断。
+
+`CustomMP4Engine.seek(to:)` 已通过 generation 与单 worker 实现 latest-request-wins 排队，seek 重建后沿用队列容量、重新建立 VT 解码 pipeline 并执行 AAC repreroll；停止或引擎失败时会取消尚未处理的 seek。只接受最多一个视频轨道 timescale tick 的片尾舍入容差，其他越界时间不放行。播放调度时间窗按播放倍速 / 显示刷新率计算。长时间源数据等待有独立 buffering watchdog，不改变原有播放时钟卡死契约。
+
+PiP content source 在 custom display layer 挂载后预建并持有，但不会自动启动；系统暂时不允许 PiP 时保留 session 并报告可用状态。背景/前台、音频中断与内存警告改为状态驱动处理。上述代码路径的编译和自动化回归以当前分支 CI 为准；具体 iOS 15 真机 PiP、后台续播、音画连续性仍必须真机验收。
