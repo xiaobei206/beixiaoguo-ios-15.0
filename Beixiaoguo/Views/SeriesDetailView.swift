@@ -11,13 +11,12 @@ struct SeriesDetailView: View {
     @State private var album: Album?
     @State private var loading = true
     @State private var errorMessage: String?
+    @State private var isLaunchingPlayback = false
     private let episodeColumns = [GridItem(.adaptive(minimum: 62), spacing: 9)]
 
     private var savedRecord: WatchRecord? {
-        if let historyRecord, historyRecord.seriesID == seriesID {
-            return historyRecord
-        }
-        return model.history.first(where: { $0.seriesID == seriesID })
+        model.history.first(where: { $0.seriesID == seriesID })
+            ?? (historyRecord?.seriesID == seriesID ? historyRecord : nil)
     }
 
     private var savedEpisodeIndex: Int? {
@@ -266,9 +265,11 @@ struct SeriesDetailView: View {
     }
 
     private func playEpisode(at index: Int, resumeAt: Double = 0) {
-        guard let series, episodes.indices.contains(index) else { return }
+        guard !isLaunchingPlayback, let series, episodes.indices.contains(index) else { return }
+        isLaunchingPlayback = true
         let safePosition = resumeAt.isFinite ? max(0, resumeAt) : 0
-        Task {
+        Task { @MainActor in
+            defer { isLaunchingPlayback = false }
             await model.player.play(
                 series: series,
                 episodes: episodes,
