@@ -1004,12 +1004,16 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         stopped = true
         controlGeneration += 1
         audioRecoveryGeneration += 1
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let video = videoPipeline
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -1030,12 +1034,16 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             controlGeneration += 1
             audioRecoveryGeneration += 1
         }
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let video = videoPipeline
         onFailure = nil
         onPlaybackEnded = nil
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()
@@ -1057,10 +1065,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         stopped = true
         controlGeneration += 1
         audioRecoveryGeneration += 1
+        latestSeekGeneration += 1
+        let abandonedSeek = pendingSeekRequest
+        pendingSeekRequest = nil
         let timer = cancelWatchdogLocked()
         let audio = audioPipeline
         let handler = onFailure
         lock.unlock()
+        abandonedSeek?.continuation.resume(returning: false)
 
         timer?.setEventHandler {}
         timer?.cancel()
