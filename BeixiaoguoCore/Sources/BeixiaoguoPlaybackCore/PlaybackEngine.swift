@@ -489,7 +489,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             lock.lock()
             guard started, !stopped else {
                 lock.unlock()
-                continuation.resume(returning: false)
+                continuation.resume(returning: .failed)
                 return
             }
             latestSeekGeneration += 1
