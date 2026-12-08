@@ -458,8 +458,10 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                     preloadTask = Task { [weak self] in
                         guard let self else { return }
                         var cursor = start
+                        var preferredSourceIndex = startingSourceIndex
                         do {
                             guard !self.sources.isEmpty else { throw AppError("没有可用的视频地址") }
+                            preferredSourceIndex = min(max(0, preferredSourceIndex), self.sources.count - 1)
                             while cursor < target {
                                 try Task.checkCancellation()
                                 let end = min(target, cursor + 1024 * 1024)
@@ -469,7 +471,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                                 let attempts = max(1, min(3, self.sources.count + 1))
                                 for attempt in 0..<attempts {
                                     try Task.checkCancellation()
-                                    let sourceIndex = (startingSourceIndex + attempt) % self.sources.count
+                                    let sourceIndex = (preferredSourceIndex + attempt) % self.sources.count
                                     do {
                                         let (raw, actualSize) = try await self.fetch(self.sources[sourceIndex], cursor, end - 1)
                                         guard actualSize == size else {
@@ -488,6 +490,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                                 guard let (raw, _, successfulSourceIndex) = fetched else {
                                     throw lastError ?? AppError("所有媒体源预缓存均失败")
                                 }
+                                preferredSourceIndex = successfulSourceIndex
 
                                 let chunk = Data(raw)
                                 let offset = cursor
@@ -501,7 +504,6 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                                             continuation.resume(throwing: AppError("媒体缓存偏移不连续，已停止预取"))
                                             return
                                         }
-                                        good = successfulSourceIndex
                                         var clear = chunk
                                         file?.layout?.decrypt(&clear, at: offset)
                                         prefix.append(clear)
