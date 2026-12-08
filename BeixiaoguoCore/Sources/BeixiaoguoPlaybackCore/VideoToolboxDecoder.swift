@@ -98,6 +98,22 @@ public final class VideoToolboxDecoder {
     private var invalidated = false
     private var droppedFrameCount = 0
     private var diagnosticHandler: ((String) -> Void)?
+    private var droppedFrameHandler: ((CMTime, VTDecodeInfoFlags, UInt64) -> Void)?
+
+    /// The presentation timestamp is returned separately so the pipeline can
+    /// retire the compressed sample and release both frame-budget permits.
+    public var onFrameDropped: ((CMTime, VTDecodeInfoFlags, UInt64) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return droppedFrameHandler
+        }
+        set {
+            lock.lock()
+            droppedFrameHandler = newValue
+            lock.unlock()
+        }
+    }
 
     /// nil means VideoToolbox does not expose a runtime hardware-status query
     /// on this OS version; it must not be interpreted as software decoding.
@@ -284,9 +300,11 @@ public final class VideoToolboxDecoder {
         if infoFlags.contains(.frameDropped) {
             droppedFrameCount += 1
             let count = droppedFrameCount
-            let handler = diagnosticHandler
+            let diagnostic = diagnosticHandler
+            let dropped = droppedFrameHandler
             lock.unlock()
-            handler?("VT_FRAME_DROPPED count=\(count) flags=0x\(String(infoFlags.rawValue, radix: 16))")
+            diagnostic?("VT_FRAME_DROPPED count=\(count) flags=0x\(String(infoFlags.rawValue, radix: 16)) pts=\(CMTimeGetSeconds(presentationTime))")
+            dropped?(presentationTime, infoFlags, callbackGeneration)
             return
         }
         lock.unlock()
