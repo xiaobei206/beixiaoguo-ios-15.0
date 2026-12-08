@@ -620,7 +620,10 @@ public final class PlayerManager: ObservableObject {
     public func applicationWillEnterForeground() {
         guard sceneIsBackgrounded else { return }
         sceneIsBackgrounded = false
-        guard shouldResumeAfterBackground else { return }
+        guard shouldResumeAfterBackground else {
+            restartPrewarmIfNeeded()
+            return
+        }
         shouldResumeAfterBackground = false
         guard let engine = customMP4Engine else { return }
         do {
@@ -632,6 +635,7 @@ public final class PlayerManager: ObservableObject {
             isPlaying = true
             sampleBufferPiPSession?.invalidatePlaybackState()
             onDiagnostic?("前台恢复：自研 MP4 解码器与共享时钟已重新预热")
+            restartPrewarmIfNeeded()
         } catch {
             Task { @MainActor [weak self] in
                 await self?.fallbackToAVPlayer(
@@ -683,6 +687,7 @@ public final class PlayerManager: ObservableObject {
             }
             resumeAtSelectedSpeed(path: "audio_interruption_ended")
             sampleBufferPiPSession?.invalidatePlaybackState()
+            restartPrewarmIfNeeded()
             onDiagnostic?("音频会话中断结束：按系统 shouldResume 恢复播放")
         @unknown default:
             shouldResumeAfterInterruption = false
@@ -1119,6 +1124,7 @@ public final class PlayerManager: ObservableObject {
                 sampleBufferPiPSession?.invalidatePlaybackState()
                 recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "accepted")
                 recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "accepted-ui-immediate")
+                restartPrewarmIfNeeded()
             } catch {
                 recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "failed:\(error.localizedDescription)")
                 recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "failed:\(error.localizedDescription)")
@@ -1132,6 +1138,7 @@ public final class PlayerManager: ObservableObject {
             return
         }
         resumeAtSelectedSpeed()
+        restartPrewarmIfNeeded()
         recordPlaybackCommandResult("PLAYBACK_USER_RESUME", source: source, before: before, result: "delegated-to-avplayer")
         recordPlaybackCommandResult("PLAYBACK_RESUME_RESULT", source: source, before: before, result: "delegated-to-avplayer")
     }
@@ -1673,11 +1680,12 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func handleMemoryWarning() {
-        onDiagnostic?("iOS 内存警告：取消预热并释放非当前集缓存")
+        onDiagnostic?("MEMORY_WARNING source=iOS reason=system-memory-pressure")
         cancelPrewarmTask()
-        releaseAllPrefetches(clearActive: true)
-        activeLoader?.releasePreload()
-        prewarmStatus = "系统内存紧张，已释放预热缓存"
+        activeLoader?.cancelPreload()
+        releaseAllPrefetches(clearActive: false)
+        refreshPrewarmedByteCount()
+        prewarmStatus = "系统内存紧张，已释放非当前集缓存；当前集缓存保留，等待下一轮调度重新评估"
     }
 
     public func saveProgress() {
@@ -2587,10 +2595,7 @@ public final class PlayerManager: ObservableObject {
                         player.rate = self.speed
                     }
 #endif
-                    if self.prewarmTask == nil &&
-                        (self.prewarmStatus.contains("等待") || self.prewarmStatus.contains("暂缓")) {
-                        self.schedulePrewarm()
-                    }
+                    self.restartPrewarmIfNeeded()
                 } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
                             player.timeControlStatus == .paused {
                     self.cancelPrewarmTask()
@@ -2793,6 +2798,14 @@ public final class PlayerManager: ObservableObject {
         prewarmTask?.cancel()
         prewarmTask = nil
         for loader in prefetchLoaders.values { loader.cancelPreload() }
+    }
+
+    private func restartPrewarmIfNeeded() {
+        guard !sceneIsBackgrounded || isCustomSampleBufferPiPActive else { return }
+        guard playbackIsActivelyPlaying, currentEpisode != nil else { return }
+        guard labConfig.prewarmEnabled || labConfig.mediaPrefetchEnabled else { return }
+        guard prewarmTaskID == nil else { return }
+        schedulePrewarm()
     }
 
     private func schedulePrewarm() {
