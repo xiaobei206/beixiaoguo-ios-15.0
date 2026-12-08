@@ -399,6 +399,9 @@ public final class VideoToolboxMP4PlaybackPipeline {
         playbackClock: SampleBufferPlaybackClock? = nil,
         videoRenderer existingVideoRenderer: SampleBufferVideoRenderer? = nil,
         startSampleIndex: Int = 0,
+        /// Legacy target hint retained for caller validation. The actual shared-clock
+        /// origin is the first frame that survives discardDecodedFramesBefore, so
+        /// seeking cannot start the clock before a displayable frame is enqueued.
         initialMediaTime: CMTime? = nil,
         discardDecodedFramesBefore: CMTime? = nil
     ) throws {
