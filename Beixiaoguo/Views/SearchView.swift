@@ -171,7 +171,7 @@ struct SearchView: View {
     }
 
     private func triggerNextPageIfNeeded() {
-        guard footerVisible, hasMore, !loading, searchTask == nil else { return }
+        guard footerVisible, hasMore, !loading, searchTask == nil, errorMessage == nil else { return }
         startSearch(reset: false)
     }
 
