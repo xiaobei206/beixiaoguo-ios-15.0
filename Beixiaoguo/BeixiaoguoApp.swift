@@ -41,6 +41,7 @@ struct BeixiaoguoApp: App {
                     switch phase {
                     case .background:
                         model.player.applicationDidEnterBackground()
+                        model.flushPersistence()
                     case .active:
                         model.player.applicationWillEnterForeground()
                     case .inactive:
