@@ -4,11 +4,13 @@ import BeixiaoguoCore
 
 struct MineView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var confirmClearHistory = false
+    @State private var containerWidth: CGFloat = 390
 
-    /// Three poster tiles fit across a typical iPhone width; the rest remain
+    /// Three poster tiles fit across the available container width; the rest remain
     /// in the same horizontal shelf and can be reached with a left swipe.
     private var posterCardWidth: CGFloat {
-        min(116, max(76, (UIScreen.main.bounds.width - 84) / 3))
+        min(116, max(76, (containerWidth - 84) / 3))
     }
 
     private var posterShelfHeight: CGFloat {
@@ -42,7 +44,7 @@ struct MineView: View {
                         .foregroundColor(.secondary)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 10) {
+                        LazyHStack(alignment: .top, spacing: 10) {
                             ForEach(model.favorites) { item in
                                 NavigationLink(destination: SeriesDetailView(seriesID: item.seriesID)) {
                                     MinePosterCard(
@@ -109,7 +111,7 @@ struct MineView: View {
                     .listRowBackground(Color.clear)
 
                     Button("清空观看记录", role: .destructive) {
-                        model.clearHistory()
+                        confirmClearHistory = true
                     }
                 }
             } header: {
@@ -130,6 +132,21 @@ struct MineView: View {
         .listStyle(.insetGrouped)
         .background(AmbientBackground())
         .navigationTitle("我的")
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { containerWidth = geometry.size.width }
+                .onChange(of: geometry.size.width) { containerWidth = $0 }
+        })
+        .confirmationDialog(
+            "清空所有观看记录？",
+            isPresented: $confirmClearHistory,
+            titleVisibility: .visible
+        ) {
+            Button("清空观看记录", role: .destructive) { model.clearHistory() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("此操作会删除本机的全部观看历史，不会删除收藏。")
+        }
         .alert(isPresented: Binding(
             get: { model.historyResumeError != nil },
             set: { if !$0 { model.clearHistoryResumeError() } }
