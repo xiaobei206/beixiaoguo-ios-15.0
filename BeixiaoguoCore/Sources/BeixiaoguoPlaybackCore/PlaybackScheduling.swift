@@ -279,7 +279,8 @@ public struct PlaybackDisplayScheduler {
     public func select<Payload>(
         from presentationOrderedFrames: [PlaybackPTSReorderBuffer<Payload>.Entry],
         mediaClock: CMTime,
-        playbackRate: Double = 1.0
+        playbackRate: Double = 1.0,
+        refreshRate: Int32? = nil
     ) -> PlaybackDisplaySelection<Payload> {
         guard mediaClock.isNumeric, !presentationOrderedFrames.isEmpty else {
             return PlaybackDisplaySelection(
@@ -290,8 +291,9 @@ public struct PlaybackDisplayScheduler {
         }
 
         let validRate = playbackRate.isFinite ? min(5.0, max(0.5, playbackRate)) : 1.0
+        let effectiveRefreshRate = min(240, max(1, refreshRate ?? self.refreshRate))
         let interval = CMTime(
-            seconds: validRate / Double(refreshRate),
+            seconds: validRate / Double(effectiveRefreshRate),
             preferredTimescale: 60_000
         )
         let horizon = CMTimeAdd(mediaClock, interval)
