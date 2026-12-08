@@ -55,6 +55,7 @@ struct PlayerScreen: View {
     @State private var transitionWaitToken: UInt64 = 0
     @State private var showMoreMenu = false
     @State private var morePage: PlayerMenuPage = .main
+    @State private var speedPanelOpenedFromMore = false
     @State private var seekGestureStart: Double = 0
     @State private var seekGestureTarget: Double?
     @State private var seekGestureWasPlaying = false
@@ -83,7 +84,7 @@ struct PlayerScreen: View {
     @State private var updateAvailable = false
     @AppStorage("beixiaoguo.player.diagnostics") private var diagnosticsVisible = false
 
-    private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
+    private let commonPlaybackRates: [Float] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
     private let moreMenuRowHeight: CGFloat = 44
     private let moreMenuChoiceRowHeight: CGFloat = 41
     private let moreMenuHeaderHeight: CGFloat = 48
@@ -1061,19 +1062,11 @@ struct PlayerScreen: View {
     }
 
     private func playbackRateButton() -> some View {
-        Menu {
-            ForEach(playbackRates, id: \.self) { rate in
-                Button {
-                    player.selectSpeed(rate)
-                    revealControls()
-                } label: {
-                    if abs(player.speed - rate) < 0.001 {
-                        Label(playbackRateText(rate), systemImage: "checkmark")
-                    } else {
-                        Text(playbackRateText(rate))
-                    }
-                }
-            }
+        Button {
+            speedPanelOpenedFromMore = false
+            morePage = .speed
+            showMoreMenu = true
+            revealControls()
         } label: {
             Text(playbackRateText(player.speed))
                 .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -1082,11 +1075,118 @@ struct PlayerScreen: View {
                 .background(Color.white.opacity(0.14), in: Capsule())
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("播放倍速")
+    }
+
+    private func playbackSpeedSettingsPanel() -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("当前倍速")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.white.opacity(0.58))
+                    Text(playbackRateText(player.speed))
+                        .font(.system(size: 21, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .monospacedDigit()
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    Button {
+                        adjustPlaybackSpeed(by: -0.1)
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 27, height: 27)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("降低 0.1 倍速")
+
+                    Button {
+                        adjustPlaybackSpeed(by: 0.1)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 27, height: 27)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("提高 0.1 倍速")
+                }
+            }
+
+            Slider(
+                value: Binding(
+                    get: { Double(player.speed) },
+                    set: { player.selectSpeed(Float($0)) }
+                ),
+                in: 0.5...5.0,
+                step: 0.1
+            )
+            .tint(accent)
+            .accessibilityLabel("精细调整播放倍速")
+            .accessibilityValue(Text(playbackRateText(player.speed)))
+
+            HStack {
+                Text("常用档位")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.72))
+                Spacer()
+                Text("每档 0.1× · 0.5–5.0×")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(.white.opacity(0.42))
+            }
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                spacing: 6
+            ) {
+                ForEach(commonPlaybackRates, id: \.self) { rate in
+                    let selected = abs(player.speed - rate) < 0.001
+                    Button {
+                        player.selectSpeed(rate)
+                        revealControls()
+                    } label: {
+                        Text(playbackRateText(rate))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(selected ? 1.0 : 0.86))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background(
+                                selected ? accent.opacity(0.86) : Color.white.opacity(0.065),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    Color.white.opacity(selected ? 0.18 : 0.07),
+                                    lineWidth: 1
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func adjustPlaybackSpeed(by delta: Float) {
+        let currentStep = (Double(player.speed) * 10).rounded() / 10
+        let nextSpeed = min(5.0, max(0.5, currentStep + Double(delta)))
+        player.selectSpeed(Float(nextSpeed))
+        revealControls()
     }
 
     private func moreOptionsButton() -> some View {
         Button {
+            speedPanelOpenedFromMore = false
             morePage = .main
             showMoreMenu = true
         } label: {
@@ -1616,7 +1716,7 @@ struct PlayerScreen: View {
                 + separatorHeight * 2
                 + moreMenuSectionGap * 2
         case .speed:
-            return CGFloat(playbackRates.count) * moreMenuChoiceRowHeight + moreMenuSectionGap * 2
+            return CGFloat(180)
         case .quality:
             return CGFloat(1 + player.availableDefinitions.count) * moreMenuChoiceRowHeight
                 + moreMenuSectionGap * 2
@@ -1633,7 +1733,7 @@ struct PlayerScreen: View {
         )
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                if morePage != .main {
+                if morePage != .main && (morePage != .speed || speedPanelOpenedFromMore) {
                     Button {
                         morePage = .main
                     } label: {
@@ -1677,6 +1777,7 @@ struct PlayerScreen: View {
                     switch morePage {
                     case .main:
                         menuRow("倍速", systemImage: "speedometer", detail: playbackRateText(player.speed)) {
+                            speedPanelOpenedFromMore = true
                             morePage = .speed
                         }
 
@@ -1757,17 +1858,7 @@ struct PlayerScreen: View {
                         .disabled(isCheckingForUpdates)
 
                     case .speed:
-                        ForEach(playbackRates, id: \.self) { rate in
-                            menuChoiceRow(
-                                playbackRateText(rate),
-                                systemImage: abs(player.speed - rate) < 0.001 ? "checkmark.circle.fill" : "circle",
-                                selected: abs(player.speed - rate) < 0.001
-                            ) {
-                                player.selectSpeed(rate)
-                                showMoreMenu = false
-                                revealControls()
-                            }
-                        }
+                        playbackSpeedSettingsPanel()
 
                     case .quality:
                         menuChoiceRow("自动 / 最佳", systemImage: "checkmark.circle", selected: player.currentDefinition.isEmpty) {

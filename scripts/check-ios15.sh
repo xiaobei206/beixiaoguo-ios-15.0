@@ -158,8 +158,20 @@ if grep -Fq 'colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .cle
   exit 1
 fi
 # Preserve the v1.0.9 player capabilities while adjusting only its layout.
-grep -Fq 'private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Custom player speed controls must keep the 2.5x/3x/4x/5x options."
+grep -Fq 'private let commonPlaybackRates: [Float] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0]' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Custom player speed panel must keep its six common presets, including 2.5x."
+  exit 1
+}
+grep -Fq 'step: 0.1' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Fine playback speed control must advance in 0.1x steps."
+  exit 1
+}
+grep -Fq 'private func playbackSpeedSettingsPanel()' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Compact playback speed settings panel is missing."
+  exit 1
+}
+grep -Fq 'private func adjustPlaybackSpeed(by delta: Float)' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Playback speed must provide 0.1x increment/decrement controls."
   exit 1
 }
 grep -Fq 'toggleDualLock(isLandscape: isLandscape)' Beixiaoguo/Views/PlayerScreen.swift || {
