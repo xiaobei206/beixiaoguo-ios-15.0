@@ -144,6 +144,82 @@ final class MP4SampleTableDemuxerTests: XCTestCase {
         XCTAssertEqual(plan.samplesToDecode.map(\.index), [2])
     }
 
+    func testZeroDurationMediaEditSpansRemainingPresentation() async throws {
+        let file = Self.progressiveMP4(
+            chunkOffsetOverride: nil,
+            samplePayload: Data(repeating: 0x4a, count: 16),
+            use64BitChunkOffsets: false,
+            includeSyncTable: false,
+            compositionOffsets: nil,
+            editList: [(0, 0)]
+        )
+        let demuxer = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: file.data))
+        let track = try XCTUnwrap(demuxer.videoTrack)
+        XCTAssertEqual(track.samples.map(\.isInPresentationRange), [true, true, true, true])
+        let tail = try track.seekPlan(to: CMTime(value: 3_000, timescale: 1_000))
+        XCTAssertEqual(tail.targetSampleIndex, 3)
+    }
+
+    func testTruncatedCompositionOffsetBoxIsRejectedBeforeReadingVersion() async throws {
+        let file = Self.progressiveMP4(
+            chunkOffsetOverride: nil,
+            samplePayload: Data(repeating: 0x2f, count: 16),
+            use64BitChunkOffsets: false,
+            includeSyncTable: true,
+            compositionOffsets: [0, 0, 0, 0],
+            editList: []
+        )
+        var bytes = [UInt8](file.data)
+        func findBoxType(_ type: String) -> Int? {
+            let marker = Array(type.utf8)
+            return bytes.indices.first { index in
+                index + marker.count <= bytes.count &&
+                Array(bytes[index..<(index + marker.count)]) == marker
+            }
+        }
+        func boxSize(at start: Int) -> Int {
+            Int(bytes[start..<start + 4].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) })
+        }
+        func writeSize(_ value: Int, at start: Int) {
+            let v = UInt32(value)
+            bytes.replaceSubrange(start..<(start + 4), with: [
+                UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)
+            ])
+        }
+        guard let typeOffset = findBoxType("ctts") else {
+            XCTFail("Fixture is missing ctts")
+            return
+        }
+        let cttsStart = typeOffset - 4
+        let oldSize = boxSize(at: cttsStart)
+        XCTAssertGreaterThan(oldSize, 12)
+        let removedBytes = oldSize - 12
+        let containingTypes = ["stbl", "minf", "mdia", "trak", "moov"]
+        var parentStarts: [Int] = []
+        for type in containingTypes {
+            guard let parentTypeOffset = findBoxType(type) else {
+                XCTFail("Fixture is missing \(type)")
+                return
+            }
+            let parentStart = parentTypeOffset - 4
+            let parentSize = boxSize(at: parentStart)
+            if parentStart < cttsStart && parentStart + parentSize >= cttsStart + oldSize {
+                parentStarts.append(parentStart)
+            }
+        }
+        bytes.removeSubrange((cttsStart + 12)..<(cttsStart + oldSize))
+        writeSize(12, at: cttsStart)
+        for parentStart in parentStarts {
+            writeSize(boxSize(at: parentStart) - removedBytes, at: parentStart)
+        }
+        do {
+            _ = try await MP4SampleTableDemuxer.open(source: MemorySource(bytes: Data(bytes)))
+            XCTFail("A ctts box with only its version/flags field must be rejected.")
+        } catch {
+            XCTAssertEqual(error as? MP4DemuxerError, .boxOutOfBounds(type: "ctts"))
+        }
+    }
+
     func testEditListExcludesSamplesBeyondItsMediaSegment() async throws {
         let file = Self.progressiveMP4(
             chunkOffsetOverride: nil,
