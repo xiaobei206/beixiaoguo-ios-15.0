@@ -583,9 +583,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             let nextVideo = try VideoToolboxMP4PlaybackPipeline(
                 demuxer: demuxer,
                 videoTrack: videoTrack,
+                maximumQueuedFrames: oldVideo.maximumQueuedFrames,
                 playbackClock: playbackClock,
                 videoRenderer: oldVideo.videoRenderer,
-                maximumQueuedFrames: oldVideo.maximumQueuedFrames,
                 startSampleIndex: seekPlan.decodeStartSampleIndex,
                 initialMediaTime: seekPlan.targetPresentationTime,
                 discardDecodedFramesBefore: seekPlan.targetPresentationTime
