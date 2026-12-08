@@ -87,7 +87,7 @@ private func beixiaoguoVideoToolboxOutputCallback(
 /// Hardware acceleration is requested opportunistically where the SDK exposes
 /// the enable key. On iOS 15–16, the session uses the system default (nil
 /// specification) and reports codec capability without claiming runtime proof.
-public final class VideoToolboxDecoder {
+public final class VideoToolboxDecoder: @unchecked Sendable {
     public typealias OutputHandler = (Result<DecodedVideoFrame, VideoToolboxDecoderError>) -> Void
 
     private let lock = NSLock()
