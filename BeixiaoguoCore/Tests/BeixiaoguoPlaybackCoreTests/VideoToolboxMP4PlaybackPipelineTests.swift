@@ -4,6 +4,24 @@ import CoreVideo
 import XCTest
 @testable import BeixiaoguoPlaybackCore
 
+private actor PipelineTestSuspendGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func open() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private final class PipelineTestFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = false
+    func set() { lock.lock(); stored = true; lock.unlock() }
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return stored }
+}
+
 final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
     private func time(_ value: Int64, scale: Int32 = 1_000) -> CMTime {
         CMTime(value: value, timescale: scale)
@@ -58,6 +76,45 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertEqual(pump.bufferedFrameCount, 2)
         XCTAssertEqual(releasedSlots, 2)
         XCTAssertEqual(pump.droppedDecodedFrameCount, 1)
+    }
+
+    func testDroppedVTFrameRetiresPendingSampleAndReleasesBothPermitGates() async {
+        func sample(_ index: Int, _ pts: Int64) -> MP4IndexedSample {
+            MP4IndexedSample(
+                index: index,
+                offset: Int64(index * 10),
+                size: 10,
+                decodeTime: time(pts),
+                presentationTime: time(pts),
+                duration: time(33),
+                isSyncSample: index == 0,
+                isInPresentationRange: true
+            )
+        }
+
+        var pending = [sample(4, 100), sample(5, 133)]
+        let dropped = VideoToolboxDroppedFrameAccounting.removePendingSample(
+            &pending,
+            presentationTime: time(100)
+        )
+        XCTAssertEqual(dropped?.index, 4)
+        XCTAssertEqual(pending.map(\\.index), [5])
+
+        let decoderGate = PlaybackFramePermitGate(limit: 1)
+        let outputGate = PlaybackFramePermitGate(limit: 1)
+        let decoderAcquired = await decoderGate.acquire()
+        let outputAcquired = await outputGate.acquire()
+        XCTAssertTrue(decoderAcquired)
+        XCTAssertTrue(outputAcquired)
+
+        await VideoToolboxDroppedFrameAccounting.releasePermits(
+            framePermitGate: decoderGate,
+            outputFrameSlotGate: outputGate
+        )
+        let decoderAvailable = await decoderGate.availableCount
+        let outputAvailable = await outputGate.availableCount
+        XCTAssertEqual(decoderAvailable, 1)
+        XCTAssertEqual(outputAvailable, 1)
     }
 
     func testOutputFrameSlotGateBackpressuresUntilSlotIsReleased() async {
@@ -209,6 +266,29 @@ final class VideoToolboxMP4PlaybackPipelineTests: XCTestCase {
         XCTAssertEqual(pump.lastEnqueuedFrame?.presentationTime.value, 20)
         pump.flush()
         XCTAssertNil(pump.lastEnqueuedFrame)
+    }
+
+    func testStopAndWaitWaitsUntilTheRetainedTeardownTaskFinishes() async {
+        let gate = PipelineTestSuspendGate()
+        let decodeTask = Task { await gate.wait() }
+        let flushed = PipelineTestFlag()
+        let invalidated = PipelineTestFlag()
+        let teardown = VideoToolboxPipelineTeardown.makeTask(
+            decodeTask: decodeTask,
+            cancelGates: {},
+            flush: { flushed.set() },
+            invalidateDecoder: { invalidated.set() }
+        )
+        let waiter = Task { await VideoToolboxPipelineTeardown.wait(for: teardown) }
+
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertFalse(flushed.value)
+        XCTAssertFalse(invalidated.value)
+
+        await gate.open()
+        await waiter.value
+        XCTAssertTrue(flushed.value)
+        XCTAssertTrue(invalidated.value)
     }
 
     func testReorderBufferStrictBoundaryAndPositiveInfinityDrain() throws {
