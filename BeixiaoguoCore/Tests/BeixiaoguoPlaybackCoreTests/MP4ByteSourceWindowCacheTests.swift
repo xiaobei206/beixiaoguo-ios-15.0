@@ -34,7 +34,7 @@ final class MP4ByteSourceWindowCacheTests: XCTestCase {
 
         func read(offset: Int64, length: Int) async throws -> Data {
             readCountValue += 1
-            try await Task.sleep(nanoseconds: 5_000_000_000)
+            try await Task.sleep(nanoseconds: 300_000_000)
             try Task.checkCancellation()
             guard offset >= 0, length >= 0,
                   offset <= Int64(bytes.count),
