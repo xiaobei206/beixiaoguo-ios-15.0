@@ -521,7 +521,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         } catch {
             // Permit at most one track-timescale tick of positive rounding drift
             // past the presentation end. Larger requests remain invalid.
-            let end = videoTrack.presentationEndTime
+            guard let end = videoTrack.presentationEndTime else { return false }
             let scale = videoTrack.mediaTimescale
             guard end.isNumeric, scale > 0,
                   CMTimeCompare(requestedTime, end) > 0 else { return false }
