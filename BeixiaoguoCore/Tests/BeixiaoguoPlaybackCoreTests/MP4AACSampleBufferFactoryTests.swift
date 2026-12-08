@@ -234,7 +234,7 @@ final class MP4AACSampleBufferFactoryTests: XCTestCase {
         var converter: AudioConverterRef?
         let converterStatus = AudioConverterNew(&inputDescription, &pcmDescription, &converter)
         guard converterStatus == noErr, let converter else {
-            XCTFail("AudioConverterNew HE-AAC v2 to PCM failed with OSStatus \\(converterStatus)")
+            XCTFail("AudioConverterNew HE-AAC v2 to PCM failed with OSStatus \(converterStatus)")
             return
         }
         defer { AudioConverterDispose(converter) }
