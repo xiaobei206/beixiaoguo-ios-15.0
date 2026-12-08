@@ -291,9 +291,14 @@ private enum BoxReader {
     }
 
     static func children(of box: MP4Box, in data: Data, payloadOffset: Int = 0) throws -> [MP4Box] {
-        let bytes = [UInt8](data)
+        try children(of: box, bytes: [UInt8](data), payloadOffset: payloadOffset)
+    }
+
+    static func children(of box: MP4Box, bytes: [UInt8], payloadOffset: Int = 0) throws -> [MP4Box] {
         let start = box.payloadStart + payloadOffset
-        guard start <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
+        guard start <= box.end, box.end <= bytes.count else {
+            throw MP4DemuxerError.boxOutOfBounds(type: box.type)
+        }
         return try parseBoxes(bytes, range: start..<box.end)
     }
 
@@ -319,13 +324,13 @@ private enum BoxReader {
         mediaDataRanges: [Range<Int64>]
     ) throws -> MP4SampleTableTrack? {
         let b = [UInt8](data)
-        let trakChildren = try children(of: trak, in: data)
+        let trakChildren = try children(of: trak, bytes: b)
         guard let mdia = trakChildren.first(where: { $0.type == "mdia" }),
-              let minf = try children(of: mdia, in: data).first(where: { $0.type == "minf" }),
-              let stbl = try children(of: minf, in: data).first(where: { $0.type == "stbl" }) else {
+              let minf = try children(of: mdia, bytes: b).first(where: { $0.type == "minf" }),
+              let stbl = try children(of: minf, bytes: b).first(where: { $0.type == "stbl" }) else {
             return nil
         }
-        let mdiaChildren = try children(of: mdia, in: data)
+        let mdiaChildren = try children(of: mdia, bytes: b)
         guard let mdhd = mdiaChildren.first(where: { $0.type == "mdhd" }),
               let hdlr = mdiaChildren.first(where: { $0.type == "hdlr" }) else {
             throw MP4DemuxerError.missingBox("mdhd/hdlr")
@@ -343,11 +348,11 @@ private enum BoxReader {
         default: return nil
         }
 
-        guard let stsd = try children(of: stbl, in: data).first(where: { $0.type == "stsd" }) else {
+        guard let stsd = try children(of: stbl, bytes: b).first(where: { $0.type == "stsd" }) else {
             throw MP4DemuxerError.missingBox("stsd")
         }
         let sampleDescription = try parseSampleDescription(stsd, kind: kind, bytes: b)
-        let stblChildren = try children(of: stbl, in: data)
+        let stblChildren = try children(of: stbl, bytes: b)
         guard let stts = stblChildren.first(where: { $0.type == "stts" }),
               let stsz = stblChildren.first(where: { $0.type == "stsz" }),
               let stsc = stblChildren.first(where: { $0.type == "stsc" }) else {
