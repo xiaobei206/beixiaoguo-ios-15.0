@@ -1241,3 +1241,79 @@ assert "presentationGeneration expectedPresentationGeneration: Int" in manager
 assert "engineID: String," in manager[manager.index("public func reportDanmakuClockBinding"):manager.index("public func reportDanmakuClockUnbinding")]
 print("Danmaku P0 rect-delivery, renderer lifecycle and stale-identity regression checks passed.")
 PY
+
+
+# W1-W6 stability regression gates. These are additive; all older assertions above stay intact.
+python3 - <<'PY'
+from pathlib import Path
+
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+loader = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()
+root = Path("Beixiaoguo/RootView.swift").read_text()
+app = Path("Beixiaoguo/BeixiaoguoApp.swift").read_text()
+app_model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+store = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/LibraryStore.swift").read_text()
+schedule = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackScheduling.swift").read_text()
+engine = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/PlaybackEngine.swift").read_text()
+pipeline = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxMP4PlaybackPipeline.swift").read_text()
+decoder = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/VideoToolboxDecoder.swift").read_text()
+window_cache = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4ByteSourceWindowCache.swift").read_text()
+renderer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRenderer.swift").read_text()
+demuxer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
+cenc = Path("BeixiaoguoCore/Sources/CENC/CENC.swift").read_text()
+search = Path("Beixiaoguo/Views/SearchView.swift").read_text()
+mine = Path("Beixiaoguo/Views/MineView.swift").read_text()
+quality = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/Support.swift").read_text()
+workflow = Path(".github/workflows/ios.yml").read_text()
+
+assert "private func restartPrewarmIfNeeded()" in manager
+assert 'prewarmStatus.contains("等待")' not in manager and 'prewarmStatus.contains("暂缓")' not in manager
+assert "MEMORY_WARNING" in manager and "releaseAllPrefetches(clearActive: false)" in manager
+assert "private var prepareTask: Task<Void, Never>?" in loader
+assert "prepareTask?.cancel()" in loader
+assert "timeoutIntervalForResource = 40" in loader
+assert "recordRangeRequest(requestedOffset: offset, currentOffset: offset, end: end)" in loader
+assert "sink is LoadingSink || sink is MemoryRangeReadSink" in loader
+assert "t.request is LoadingSink || t.request is MemoryRangeReadSink" in loader
+assert "self.sources[sourceIndex]" in loader and "let attempts = max(1, min(3, self.sources.count + 1))" in loader
+assert ".onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification))" not in root
+assert "case .background:" in app and "model.flushPersistence()" in app
+assert "applicationDidEnterBackground()" in app and "applicationWillEnterForeground()" in app
+assert "isCustomSampleBufferPiPStarting" in manager
+assert "prepareCustomSampleBufferPiPSessionIfNeeded()" in manager
+assert "SampleBuffer PiP content source prebuilt; manual start remains user-triggered" in manager
+assert "SAMPLE_BUFFER_PIP_DISPLAY_FAILURE keepingCustomEngine=true" in manager
+assert "private var writeQueue = DispatchQueue" in store or "private let writeQueue = DispatchQueue" in store
+assert "func flush()" in store
+assert "public private(set) var diagnostics: [String]" in app_model
+assert "@Published public private(set) var diagnostics" not in app_model
+assert "diagnosticsFlushTask" in app_model and "danmakuGateTimingRing" in app_model
+assert "DANMAKU_GATE_EVALUATE" in app_model and "storage.flush()" in app_model
+assert "requestID == requestID" in app_model or "self.rankingRequestID == requestID" in app_model
+assert "self.newReleasesRequestID == requestID" in app_model
+assert "playbackRate: Double = 1.0" in schedule
+assert "validRate / Double(refreshRate)" in schedule
+assert "PlaybackBufferingWatchdogPolicy" in schedule
+assert "WATCHDOG_BUFFERING_TIMEOUT" in engine and "bufferingWatchdogTimeout" in engine
+assert "private func drainLatestSeekRequests()" in engine
+assert "pendingSeekRequest" in engine and "maximumQueuedFrames: oldVideo.maximumQueuedFrames" in engine
+assert "infoFlags.contains(.frameDropped)" in decoder and "VT_FRAME_DROPPED" in decoder
+assert "decoderLifecycleQueue.async" in pipeline and "await task?.value" in pipeline
+assert "withTaskCancellationHandler" in window_cache
+assert "flight.token == token" in window_cache and "flight.task.cancel()" in window_cache
+assert "private var automaticAudioFlushHandler" in renderer
+assert "audioSerializationQueue.sync { automaticAudioFlushHandler }" in renderer
+assert "box.end - box.payloadStart >= 8" in demuxer
+assert "mediaEdit.segmentDuration == 0" in demuxer and "mediaEnd = nil" in demuxer
+assert "moov exceeds the 64 MiB parser budget" in cenc
+assert "sample count exceeds 500,000" in cenc
+assert "invalid or truncated stsc entries" in cenc
+assert "subsample range exceeds sample boundary" in cenc
+assert "searchGeneration" in search and "footerVisible" in search
+assert "PaginationFooter(" in search and ".onChange(of: loading)" in search
+assert "LazyVStack(alignment: .leading, spacing: 16)" not in search
+assert mine.count("LazyHStack(alignment: .top, spacing: 10)") >= 2
+assert "streamQualityScore(definition:" in quality
+assert "beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}" in workflow
+print("W1-W6 prewarm, lifecycle, PiP, cancellation, watchdog, CENC, diagnostics, search-pagination and CI regression gates passed.")
+PY
