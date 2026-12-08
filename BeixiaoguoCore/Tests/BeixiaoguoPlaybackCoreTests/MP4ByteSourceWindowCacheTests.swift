@@ -57,7 +57,8 @@ final class MP4ByteSourceWindowCacheTests: XCTestCase {
             if await source.readCount() > 0 { break }
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertEqual(await source.readCount(), 1)
+        let startedReads = await source.readCount()
+        XCTAssertEqual(startedReads, 1)
         cancelledRead.cancel()
         do {
             _ = try await cancelledRead.value
@@ -68,7 +69,8 @@ final class MP4ByteSourceWindowCacheTests: XCTestCase {
 
         let retrySource = try await cache.read(offset: 10, length: 30)
         XCTAssertEqual(retrySource, Data(repeating: 0x6c, count: 30))
-        XCTAssertEqual(await source.readCount(), 2)
+        let totalReads = await source.readCount()
+        XCTAssertEqual(totalReads, 2)
     }
 
     func testNearbySampleReadsShareOneAlignedRangeRequest() async throws {
