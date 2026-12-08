@@ -5,7 +5,7 @@ import UIKit
 enum PlayerOrientationPolicy {
     static func rotate(toLandscape: Bool, rotationLocked: Bool) {
         let targetMask: UIInterfaceOrientationMask = toLandscape ? .landscape : .portrait
-        let targetOrientation: UIInterfaceOrientation = toLandscape ? .landscapeRight : .portrait
+        let targetOrientation = preferredOrientation(landscape: toLandscape) ?? (toLandscape ? .landscapeRight : .portrait)
         BeixiaoguoAppDelegate.orientationMask = rotationLocked ? targetMask : .allButUpsideDown
         requestOrientation(mask: targetMask, preferred: targetOrientation)
     }
@@ -14,7 +14,7 @@ enum PlayerOrientationPolicy {
         let currentMask: UIInterfaceOrientationMask = landscape ? .landscape : .portrait
         BeixiaoguoAppDelegate.orientationMask = locked ? currentMask : .allButUpsideDown
         if locked {
-            requestOrientation(mask: currentMask, preferred: landscape ? .landscapeRight : .portrait)
+            requestOrientation(mask: currentMask, preferred: preferredOrientation(landscape: landscape) ?? (landscape ? .landscapeRight : .portrait))
         } else {
             requestOrientation(mask: .allButUpsideDown, preferred: nil)
         }
@@ -25,21 +25,50 @@ enum PlayerOrientationPolicy {
         requestOrientation(mask: .allButUpsideDown, preferred: nil)
     }
 
+    private static func preferredOrientation(landscape: Bool) -> UIInterfaceOrientation? {
+        guard let orientation = activeScene()?.interfaceOrientation else { return nil }
+        if landscape, orientation == .landscapeLeft || orientation == .landscapeRight {
+            return orientation
+        }
+        if !landscape, orientation == .portrait || orientation == .portraitUpsideDown {
+            return orientation
+        }
+        return nil
+    }
+
+    private static func activeScene() -> UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: {
+            $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow)
+        }) ?? scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    }
+
+    private static func topViewController(from root: UIViewController?) -> UIViewController? {
+        if let presented = root?.presentedViewController {
+            return topViewController(from: presented)
+        }
+        if let navigation = root as? UINavigationController {
+            return topViewController(from: navigation.visibleViewController)
+        }
+        if let tabs = root as? UITabBarController {
+            return topViewController(from: tabs.selectedViewController)
+        }
+        return root
+    }
+
     private static func requestOrientation(
         mask: UIInterfaceOrientationMask,
         preferred: UIInterfaceOrientation?
     ) {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first else {
-                if let preferred { applyLegacyOrientation(preferred) }
-                return
-            }
+        guard let scene = activeScene() else {
+            if let preferred { applyLegacyOrientation(preferred) }
+            return
+        }
+        let topController = scene.windows.first(where: \.isKeyWindow)?.rootViewController
+        let presenter = topViewController(from: topController)
 
         if #available(iOS 16.0, *) {
-            scene.windows.first(where: { $0.isKeyWindow })?
-                .rootViewController?
-                .setNeedsUpdateOfSupportedInterfaceOrientations()
+            presenter?.setNeedsUpdateOfSupportedInterfaceOrientations()
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         } else if let preferred {
             applyLegacyOrientation(preferred)
