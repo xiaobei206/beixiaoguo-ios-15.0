@@ -83,7 +83,7 @@ struct PlayerScreen: View {
     @State private var updateAvailable = false
     @AppStorage("beixiaoguo.player.diagnostics") private var diagnosticsVisible = false
 
-    private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0]
+    private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
     private let moreMenuRowHeight: CGFloat = 44
     private let moreMenuChoiceRowHeight: CGFloat = 41
     private let moreMenuHeaderHeight: CGFloat = 48

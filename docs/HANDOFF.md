@@ -1,3 +1,13 @@
+## 2026-12-08 · v1.0.59 新增 2.5× 播放倍速（Build 59）
+
+- 基线：iOS 15.0 客户端 main bce47de2faaff827545f704f6890030f705b5d9d（v1.0.58）。
+- 在 Beixiaoguo/Views/PlayerScreen.swift 的共享倍速数组中，在 2× 与 3× 之间加入 2.5×；横屏顶栏菜单、竖屏倍速胶囊与“更多 → 倍速”都从该数组生成。
+- 已核对现有速度通路：PlayerManager.selectSpeed(_:) 接受正的有限 Float；AVPlayerEngine 与 CustomMP4Engine 均校验 0.5×–5.0×，因此 2.5× 可直接走现有播放时钟/速率逻辑，不新增特殊分支。
+- 同步修改 scripts/check-ios15.sh 的固定数组门禁；版本元数据提升至 Marketing Version 1.0.59 / Build 59，最低 iOS 15.0 不变。
+- 本提交触发正式 publish-release 流程；当前状态：源码提交后 CI、构建产物、tag、Release 与资产远端核验均待本轮 Actions 完成后回填。真实设备安装与 2.5× 长播验收仍待用户 iPhone 实测。
+
+---
+
 ## 2026-12-08 · v1.0.56 发布推进：同步 openhongguo v1.0.8
 
 - 发布目的：为 iOS 15.0+ 客户端升级自有 openhongguo Swift Package，从精确版本 1.0.7 更新到 1.0.8。SDK v1.0.8 包含 HEVC VPS/DPB 感知的 level 归一化修复。

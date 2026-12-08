@@ -158,8 +158,8 @@ if grep -Fq 'colors: [Color.black.opacity(0.72), Color.black.opacity(0.30), .cle
   exit 1
 fi
 # Preserve the v1.0.9 player capabilities while adjusting only its layout.
-grep -Fq 'private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0]' Beixiaoguo/Views/PlayerScreen.swift || {
-  echo "Custom player speed controls must keep the 3x/4x/5x options."
+grep -Fq 'private let playbackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]' Beixiaoguo/Views/PlayerScreen.swift || {
+  echo "Custom player speed controls must keep the 2.5x/3x/4x/5x options."
   exit 1
 }
 grep -Fq 'toggleDualLock(isLandscape: isLandscape)' Beixiaoguo/Views/PlayerScreen.swift || {
