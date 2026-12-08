@@ -1,6 +1,22 @@
 import Combine
 import Foundation
 import Openhongguo
+#if canImport(UIKit)
+import UIKit
+#endif
+
+#if canImport(UIKit)
+private final class PersistenceBackgroundTaskLease {
+    var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    func finish() {
+        guard identifier != .invalid else { return }
+        let current = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(current)
+    }
+}
+#endif
 
 @MainActor
 public final class AppModel: ObservableObject {
@@ -693,11 +709,25 @@ public final class AppModel: ObservableObject {
     }
 
     /// Persists the latest diagnostic snapshot and drains the serial library queue.
+    /// On iOS, hold a background-task lease until the serial writer drains, while
+    /// keeping file I/O and the queue barrier off MainActor.
     public func flushPersistence() {
         diagnosticsFlushTask?.cancel()
         diagnosticsFlushTask = nil
         storage.save(diagnostics, name: "diagnostics.json")
+#if canImport(UIKit)
+        let lease = PersistenceBackgroundTaskLease()
+        lease.identifier = UIApplication.shared.beginBackgroundTask(
+            withName: "BeixiaoguoPersistenceFlush"
+        ) {
+            DispatchQueue.main.async { lease.finish() }
+        }
+        storage.flush {
+            DispatchQueue.main.async { lease.finish() }
+        }
+#else
         storage.flush()
+#endif
     }
 
     private func recordProgress(_ progress: ProgressSnapshot) {
