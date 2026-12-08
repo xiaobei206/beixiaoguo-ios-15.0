@@ -1,6 +1,9 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum VideoToolboxMP4PipelineError: Error, Equatable, LocalizedError {
     case missingVideoTrack
@@ -136,6 +139,7 @@ public final class PlaybackVideoOutputPump {
     public func displayTick(
         mediaTime: CMTime,
         safeBefore: CMTime,
+        playbackRate: Double = 1.0,
         allowFirstFrameOutsideVSync: Bool = false
     ) throws -> PlaybackVideoOutputTick {
         lock.lock()
@@ -172,7 +176,11 @@ public final class PlaybackVideoOutputPump {
             )
         }
 
-        let scheduledSelection = scheduler.select(from: ready, mediaClock: mediaTime)
+        let scheduledSelection = scheduler.select(
+            from: ready,
+            mediaClock: mediaTime,
+            playbackRate: playbackRate
+        )
         let selection: PlaybackDisplaySelection<DecodedVideoFrame>
         if scheduledSelection.selected == nil,
            allowFirstFrameOutsideVSync,
@@ -499,9 +507,15 @@ public final class VideoToolboxMP4PlaybackPipeline {
         framePermitGate = gate
         let outputGate = PlaybackFramePermitGate(limit: effectiveQueueCapacity)
         outputFrameSlotGate = outputGate
+        let displayRefreshRate: Int32
+#if canImport(UIKit)
+        displayRefreshRate = Int32(UIScreen.main.maximumFramesPerSecond)
+#else
+        displayRefreshRate = 60
+#endif
         outputPump = PlaybackVideoOutputPump(
             capacity: effectiveQueueCapacity,
-            refreshRate: 60,
+            refreshRate: displayRefreshRate,
             enqueue: { [weak renderer] frame in
                 guard let renderer else { return false }
                 return try renderer.enqueueDecodedFrame(frame)
@@ -739,6 +753,7 @@ public final class VideoToolboxMP4PlaybackPipeline {
         let tick = try outputPump.displayTick(
             mediaTime: playbackClock.mediaClock.currentTime,
             safeBefore: watermark,
+            playbackRate: Double(requestedRate),
             allowFirstFrameOutsideVSync: !clockStartState.hasEnqueuedFirstFrame
         )
         if tick.enqueuedFrame, !clockStartState.hasEnqueuedFirstFrame,
