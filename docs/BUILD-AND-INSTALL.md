@@ -1,10 +1,12 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.56（Build 56 · iOS 15.0+；同步 openhongguo v1.0.8）
+## 当前版本：v1.0.57（Build 57 · iOS 15.0+；基于 W1–W6 播放稳定性与生命周期加固）
 
-本版将 SwiftPM 精确锁定的 `openhongguo` SDK 升至 v1.0.8，包含 HEVC VPS/DPB 感知的 level 归一化修复；对 1080p 等参考帧需求较高的视频流，避免选择低于 VPS DPB 需求的 level。自研 Sample Buffer 弹幕 Renderer 的有效画幅、异步身份保护和生命周期诊断继续保留。
+本版合入 W1–W6 稳定性改进：当前分集优先预热、前后台与音频中断恢复、内存压力下缓存回收、Sample Buffer PiP 生命周期、后台持久化 flush、刷新率感知的播放调度、latest-wins Seek、可取消的字节缓存读取、MP4/CENC 输入边界校验、缓冲 watchdog、电视投屏取消清理，以及列表/搜索分页请求的取消和竞态保护。
 
-本版本不修改 `BeixiaoguoPlaybackCore` 的解码器、VideoToolbox/AAC 管线、共享播放时钟、seek、pause/resume 或倍速状态机。CI 必须重新执行 Swift 静态兼容性门禁、SwiftPM 单测、真实匿名 SDK smoke test、Simulator Release、Device Archive、IPA 元数据与 SHA-256 校验。iPhone 11 / iOS 15.7 的真实弹幕显示、HEVC 分集、连续切集、暂停/倍速/拖动同步仍需安装本版实测，不以 CI 代替。
+SwiftPM 仍精确锁定 `openhongguo v1.0.8`。版本号升至 Marketing Version 1.0.57 / Build 57，最低部署目标保持 iOS 15.0。CI 将重新执行 iOS 15 静态兼容性门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、IPA 元数据与 SHA-256 校验。
+
+本版 IPA 仍由 CI 生成未签名 SideStore 包。CI 通过不等于实机验收通过；安装、后台/音频恢复、PiP、连续切集、Seek、倍速、HEVC 解码及弹幕可见性/同步仍需在目标 iPhone 上实测。
 
 ## v1.0.56 正式 Release 核验
 
@@ -56,7 +58,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.56.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.57.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 
