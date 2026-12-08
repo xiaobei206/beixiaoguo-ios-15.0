@@ -234,12 +234,29 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var watchdogStallBaselineHostTime: TimeInterval?
     private var watchdogStallBaselineMediaTime: Double?
     private var watchdogResumeGraceUntil: TimeInterval = 0
+    private var watchdogBufferingStartTime: TimeInterval?
+    private var configuredBufferingTimeout: TimeInterval = 18.0
     private var watchdogLastClockProgress = "unknown"
     private var diagnosticSessionID = 0
     private var diagnosticEpisodeID = "UNKNOWN"
 
     /// Diagnostic events are delivered off the media callback path.
     public var onDiagnostic: ((String) -> Void)?
+
+    /// Continuous source-data wait timeout, independent from the 3-second clock stall guard.
+    public var bufferingWatchdogTimeout: TimeInterval {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return configuredBufferingTimeout
+        }
+        set {
+            guard newValue.isFinite, newValue >= 5, newValue <= 120 else { return }
+            lock.lock()
+            configuredBufferingTimeout = newValue
+            lock.unlock()
+        }
+    }
 
     /// Host should keep AVPlayer active and restore it from the current episode
     /// and position when this callback fires.
@@ -756,10 +773,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             return
         }
         let previousPhase = watchdogPhase
+        let bufferingTimeout = configuredBufferingTimeout
         let previousTick = watchdogLastTickHostTime ?? now
         let delta = max(0, min(1, now - previousTick))
         watchdogLastTickHostTime = now
         let eof = endOfStreamGate.didEmit
+        if !buffering || userPaused || seeking || eof {
+            watchdogBufferingStartTime = nil
+        }
 
         // Startup succeeds only after the UI reports the composite presentation
         // commit and AAC has primed. A later Range wait is a separate buffer state.
@@ -772,27 +793,47 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         if userPaused {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .suspendedUserPause
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
             if previousPhase != .suspendedUserPause { event = "WATCHDOG_SUSPENDED_USER_PAUSE" }
         } else if seeking {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .suspendedSeek
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
             if previousPhase != .suspendedSeek { event = "WATCHDOG_SUSPENDED_SEEK" }
         } else if eof {
+            watchdogBufferingStartTime = nil
             watchdogPhase = .endOfFile
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
         } else if requestedRate <= 0 {
+            watchdogBufferingStartTime = nil
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
         } else if buffering {
             watchdogPhase = .suspendedBuffering
             watchdogStallBaselineHostTime = nil
             watchdogStallBaselineMediaTime = nil
-            if previousPhase != .suspendedBuffering && event == nil {
+            if watchdogBufferingStartTime == nil { watchdogBufferingStartTime = now }
+            let bufferingElapsed = max(0, now - (watchdogBufferingStartTime ?? now))
+            if PlaybackBufferingWatchdogPolicy.shouldFailBuffering(
+                elapsed: bufferingElapsed,
+                timeout: bufferingTimeout,
+                userPaused: userPaused,
+                seeking: seeking,
+                requestedRate: requestedRate,
+                playbackExpected: true,
+                endOfFile: eof
+            ) {
+                failure = CustomMP4EngineError.playbackClockStalled(
+                    "Buffering watchdog timed out after \(String(format: "%.1f", bufferingElapsed))s (limit=\(bufferingTimeout)s)"
+                )
+                failureGeneration = controlGeneration
+                event = "WATCHDOG_BUFFERING_TIMEOUT"
+            } else if previousPhase != .suspendedBuffering && event == nil {
                 event = "WATCHDOG_SUSPENDED_BUFFERING"
             }
         } else if !watchdogStartupValidated {
