@@ -585,6 +585,9 @@ private enum BoxReader {
 
     private static func expandCompositionOffsets(_ box: MP4Box?, sampleCount: Int, bytes b: [UInt8]) throws -> [Int64] {
         guard let box else { return Array(repeating: 0, count: sampleCount) }
+        guard box.end >= box.payloadStart, box.end - box.payloadStart >= 8 else {
+            throw MP4DemuxerError.boxOutOfBounds(type: "ctts")
+        }
         let version = b[box.payloadStart]
         let entries = try readRunTable(box, type: "ctts", bytes: b, signedValues: version == 1)
         var values: [Int64] = []
@@ -622,7 +625,7 @@ private enum BoxReader {
     private static func parseChunkOffsets(_ box: MP4Box, bytes b: [UInt8]) throws -> [Int64] {
         let p = box.payloadStart
         guard p + 8 <= box.end else { throw MP4DemuxerError.boxOutOfBounds(type: box.type) }
-        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported \\(box.type) version") }
+        guard b[p] == 0 else { throw MP4DemuxerError.invalidSampleTable("unsupported \(box.type) version") }
         let count = Int(UInt32(bigEndianBytes: b, at: p + 4))
         guard count <= 500_000 else { throw MP4DemuxerError.invalidSampleTable("too many chunk offsets") }
         let width = box.type == "co64" ? 8 : 4
@@ -794,19 +797,25 @@ private enum BoxReader {
                   mediaEdit.segmentDuration <= UInt64(Int64.max) else {
                 throw MP4DemuxerError.unsupportedEditList
             }
-            let durationInMediaScale = CMTimeConvertScale(
-                CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
-                timescale: mediaTimescale,
-                method: .roundTowardPositiveInfinity
-            )
-            guard durationInMediaScale.isNumeric,
-                  mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
-                throw MP4DemuxerError.unsupportedEditList
-            }
-
             emptyDurationMovieUnits = Int64(empty)
             mediaStart = mediaEdit.mediaTime
-            mediaEnd = mediaEdit.mediaTime + durationInMediaScale.value
+            if mediaEdit.segmentDuration == 0 {
+                // ISO-BMFF defines a zero-duration media edit as extending
+                // through the remaining media presentation.
+                mediaEnd = nil
+            } else {
+                let durationInMediaScale = CMTimeConvertScale(
+                    CMTime(value: Int64(mediaEdit.segmentDuration), timescale: movieTimescale),
+                    timescale: mediaTimescale,
+                    method: .roundTowardPositiveInfinity
+                )
+                guard durationInMediaScale.isNumeric,
+                      durationInMediaScale.value >= 0,
+                      mediaEdit.mediaTime <= Int64.max - durationInMediaScale.value else {
+                    throw MP4DemuxerError.unsupportedEditList
+                }
+                mediaEnd = mediaEdit.mediaTime + durationInMediaScale.value
+            }
         }
 
         func map(mediaPTS: Int64) throws -> (time: CMTime, isInRange: Bool) {
