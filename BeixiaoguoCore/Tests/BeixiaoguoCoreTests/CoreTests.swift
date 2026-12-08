@@ -39,6 +39,65 @@ final class CoreTests: XCTestCase {
         let high = Openhongguo.Stream(definition: "1080p", url: "https://cdn.example/high.mp4")
         XCTAssertEqual(selectPreferredStream([low, high], preferredDefinition: "480p")?.definition, "480p")
     }
+
+    func testStreamQualityScoreNormalizesDefinitionLabelsAndPrioritizesActualDimensions() {
+        let score4K = streamQualityScore(definition: "4K", width: 0, height: 0)
+        let score2K = streamQualityScore(definition: "2K", width: 0, height: 0)
+        let score1080 = streamQualityScore(definition: "1080p", width: 0, height: 0)
+        let score480 = streamQualityScore(definition: "480p", width: 0, height: 0)
+        XCTAssertGreaterThan(score4K, score2K)
+        XCTAssertGreaterThan(score2K, score1080)
+        XCTAssertGreaterThan(score1080, score480)
+
+        let actual720 = streamQualityScore(definition: "4K", width: 1280, height: 720)
+        XCTAssertEqual(actual720, 921_600)
+        XCTAssertLessThan(actual720, score1080)
+    }
+
+    func testPrewarmRestartHonoursBackgroundPiPAndUpcomingEvictionOrder() {
+        let foreground = PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: false, pictureInPictureActive: false,
+            pictureInPictureStarting: false, playbackIsActive: true,
+            hasCurrentEpisode: true, prewarmEnabled: true, hasRunningTask: false
+        )
+        XCTAssertTrue(foreground)
+        XCTAssertFalse(PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: true, pictureInPictureActive: false,
+            pictureInPictureStarting: false, playbackIsActive: true,
+            hasCurrentEpisode: true, prewarmEnabled: true, hasRunningTask: false
+        ))
+        XCTAssertTrue(PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: true, pictureInPictureActive: true,
+            pictureInPictureStarting: false, playbackIsActive: true,
+            hasCurrentEpisode: true, prewarmEnabled: true, hasRunningTask: false
+        ))
+        XCTAssertTrue(PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: true, pictureInPictureActive: false,
+            pictureInPictureStarting: true, playbackIsActive: true,
+            hasCurrentEpisode: true, prewarmEnabled: true, hasRunningTask: false
+        ))
+        XCTAssertFalse(PlaybackPrewarmPolicy.shouldRestart(
+            sceneIsBackgrounded: false, pictureInPictureActive: false,
+            pictureInPictureStarting: false, playbackIsActive: true,
+            hasCurrentEpisode: true, prewarmEnabled: true, hasRunningTask: true
+        ))
+        XCTAssertEqual(PlaybackPrewarmPolicy.upcomingEvictionOrder(3..<6), [5, 4, 3])
+    }
+
+    func testPlaybackDiagnosticSnapshotIncludesPrewarmAndMemoryWarningTelemetry() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            let snapshot = manager.playbackDiagnosticSnapshot().joined(separator: "\\n")
+            XCTAssertTrue(snapshot.contains("prewarmStatus="))
+            XCTAssertTrue(snapshot.contains("prewarmEnabled="))
+            XCTAssertTrue(snapshot.contains("effectiveRamBudgetMiB="))
+            XCTAssertTrue(snapshot.contains("prewarmedBytes="))
+            XCTAssertTrue(snapshot.contains("retainedEpisodes="))
+            XCTAssertTrue(snapshot.contains("prewarmEpisodes="))
+            manager.handleMemoryWarning()
+            XCTAssertTrue(manager.playbackTelemetryReport.contains("MEMORY_WARNING"))
+        }
+    }
 }
 
 final class DanmakuSchedulePolicyTests: XCTestCase {
@@ -340,6 +399,23 @@ final class PlaybackLabWindowConfigTests: XCTestCase {
     }
 }
 
+private final class LockedStringSamples: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    func append(_ value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(value)
+    }
+
+    func snapshot() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}
+
 private final class LockedInt64Samples: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Int64] = []
@@ -362,6 +438,8 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         enum Mode: Equatable {
             case normal206
             case failFirstWith500Then206
+            case failSecondRequestWith500
+            case delayFirstResponse
             case always200
         }
 
@@ -446,10 +524,17 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
             let currentRequest = requestCount
             lock.unlock()
 
-            if mode == .failFirstWith500Then206 && currentRequest == 1 {
+            if (mode == .failFirstWith500Then206 && currentRequest == 1) ||
+               (mode == .failSecondRequestWith500 && currentRequest == 2) {
                 let res = Data("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
                 connection.send(content: res, completion: .contentProcessed { _ in connection.cancel() })
                 return
+            }
+
+            if mode == .delayFirstResponse && currentRequest == 1 {
+                // Hold the prepare probe long enough for invalidate() to cancel
+                // StreamLoader.prepareTask while a byte-count waiter is pending.
+                Thread.sleep(forTimeInterval: 0.5)
             }
 
             if mode == .always200 {
@@ -499,6 +584,8 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         )
         defer { loader.invalidate() }
 
+        let rangeEvents = LockedStringSamples()
+        loader.setPlaybackRangeDiagnostics(enabled: true, onEvent: { rangeEvents.append($0) })
         let sourceSize = try await loader.byteCount()
         XCTAssertEqual(sourceSize, Int64(total))
 
@@ -516,6 +603,47 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         let cachedPrefixBytes = await loader.preloaded()
         XCTAssertEqual(cachedPrefixBytes, 64 * 1024)
         XCTAssertGreaterThanOrEqual(server.totalRequests, 2)
+        try await Task.sleep(nanoseconds: 1_150_000_000)
+        XCTAssertTrue(rangeEvents.snapshot().contains { $0.contains("STREAM_RANGE") })
+    }
+
+    func testPreloadRetriesChunkOnBackupMirrorAfterPrimaryRangeFailure() async throws {
+        let total = 200_000
+        let data = Data((0..<total).map { UInt8($0 & 0xff) })
+        let primary = LocalRangeServer(payload: data, mode: .failSecondRequestWith500)
+        let backup = LocalRangeServer(payload: data)
+        let primaryURL = try primary.start()
+        let backupURL = try backup.start()
+        defer { primary.stop(); backup.stop() }
+
+        let loader = StreamLoader(sources: [primaryURL, backupURL], key: nil)
+        defer { loader.invalidate() }
+        let result: Result<StreamCacheProgress, Error> = await withCheckedContinuation { continuation in
+            loader.preload(128 * 1024, completion: { continuation.resume(returning: $0) })
+        }
+        let progress = try result.get()
+        XCTAssertGreaterThanOrEqual(progress.cachedBytes, 128 * 1024)
+        XCTAssertGreaterThanOrEqual(primary.totalRequests, 2)
+        XCTAssertGreaterThan(backup.totalRequests, 0)
+    }
+
+    func testInvalidateCancelsInFlightPrepareTaskAndResolvesByteCountWaiter() async throws {
+        let data = Data(repeating: 0x38, count: 256 * 1024)
+        let server = LocalRangeServer(payload: data, mode: .delayFirstResponse)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let loader = StreamLoader(sources: [url], key: nil)
+        let pendingSize = Task { try await loader.byteCount() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        loader.invalidate()
+        do {
+            _ = try await pendingSize.value
+            XCTFail("invalidate() must cancel prepareTask and resolve waiting byteCount callers")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertGreaterThanOrEqual(server.totalRequests, 1)
     }
 
     func testChunkedRangePreloadGrowsProgressAndReleasesCleanly() async throws {
