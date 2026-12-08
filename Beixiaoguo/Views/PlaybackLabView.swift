@@ -126,7 +126,7 @@ struct PlaybackLabView: View {
 
                 HStack(spacing: 12) {
                     Button {
-                        draft = PlaybackLabConfig.preset(.balanced)
+                        selectPreset(.balanced)
                         model.applyPlaybackLab(draft)
                     } label: {
                         Text("恢复默认").font(.subheadline.weight(.semibold)).foregroundColor(gold)
@@ -208,10 +208,16 @@ struct PlaybackLabView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold.opacity(0.24), lineWidth: 1))
     }
 
+    private func selectPreset(_ preset: PlaybackLabPreset) {
+        let selectedEnginePolicy = draft.enginePolicy
+        draft = PlaybackLabConfig.preset(preset)
+        draft.enginePolicy = selectedEnginePolicy
+    }
+
     private func presetCard(_ preset: PlaybackLabPreset) -> some View {
         let config = PlaybackLabConfig.preset(preset)
         let selected = draft.profile == preset
-        return Button { draft = config } label: {
+        return Button { selectPreset(preset) } label: {
             VStack(spacing: 7) {
                 Image(systemName: preset == .balanced ? "scale.3d" : (preset == .optimized ? "bolt.fill" : "speedometer"))
                     .font(.title3).foregroundColor(selected ? .black : gold)
