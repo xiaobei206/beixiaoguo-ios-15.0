@@ -44,6 +44,9 @@ public struct Layout: Sendable {
     /// `moov`. `fetch` reads auxiliary data that saio places outside moov;
     /// it may be nil when the file keeps its IVs in senc boxes.
     public static func parse(moovOffset: Int64, moov: [UInt8], key: [UInt8], fetch: Fetch?) async throws -> Layout {
+        guard moovOffset >= 0, Int64(moov.count) <= Int64.max - moovOffset else {
+            throw CENCError("cenc: moov byte range overflows")
+        }
         guard moov.count >= 8, moov.count <= 64 * 1024 * 1024 else {
             throw CENCError("cenc: moov size is outside the 64 MiB parser budget")
         }
@@ -87,22 +90,33 @@ public struct Layout: Sendable {
         while i < samples.count && samples[i].offset < end {
             let s = samples[i]
             i += 1
+            let sampleEnd = s.offset.addingReportingOverflow(Int64(s.size))
+            guard !sampleEnd.overflow, s.offset >= 0 else { continue }
             guard let subs = s.subsamples else {
-                let a = max(offset, s.offset), b = min(end, s.offset + Int64(s.size))
-                xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: a - s.offset)
+                let a = max(offset, s.offset), b = min(end, sampleEnd.partialValue)
+                if a < b {
+                    xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: a - s.offset)
+                }
                 continue
             }
-            // Subsamples: the encrypted parts make one CTR stream.
+            // Clip all subsample spans to the sample boundary before touching bytes.
+            let sampleEnd = s.offset.addingReportingOverflow(Int64(s.size))
+            guard !sampleEnd.overflow, s.offset >= 0 else { continue }
             var pos = s.offset, stream: Int64 = 0
             for sub in subs {
-                pos += Int64(sub.clear)
-                let encEnd = pos + Int64(sub.encrypted)
-                let a = max(offset, pos), b = min(end, encEnd)
+                guard pos < sampleEnd.partialValue else { break }
+                let clearEnd = pos.addingReportingOverflow(Int64(sub.clear))
+                guard !clearEnd.overflow else { break }
+                pos = min(clearEnd.partialValue, sampleEnd.partialValue)
+                let encEnd = pos.addingReportingOverflow(Int64(sub.encrypted))
+                guard !encEnd.overflow else { break }
+                let boundedEncEnd = min(encEnd.partialValue, sampleEnd.partialValue)
+                let a = max(offset, pos), b = min(end, boundedEncEnd)
                 if a < b {
                     xor(base + Int(a - offset), count: Int(b - a), iv: s.iv, at: stream + (a - pos))
                 }
-                stream += Int64(sub.encrypted)
-                pos = encEnd
+                stream += max(0, boundedEncEnd - pos)
+                pos = boundedEncEnd
             }
         }
     }
