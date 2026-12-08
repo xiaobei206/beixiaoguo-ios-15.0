@@ -3484,7 +3484,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let usesAVPlayer: Bool
     let hasEnqueuedFirstFrame: () -> Bool
     let onPresentationStateChange: (Bool, CGRect, Bool) -> Void
-    let onDisplayTick: () -> Bool
+    let onDisplayTick: (Int32) -> Bool
     let onDisplayFailure: (String) -> Void
     let onReadyForDisplay: (Bool) -> Void
     let onVideoRectChange: (CGRect) -> Void
