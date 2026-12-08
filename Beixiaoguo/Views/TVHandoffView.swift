@@ -10,6 +10,8 @@ struct TVHandoffView: View {
     @State private var resultAccepted = false
     @State private var scanning = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var sendTask: Task<Void, Never>?
+    @State private var autoDismissTask: Task<Void, Never>?
 
     let onDismiss: () -> Void
 
@@ -17,7 +19,7 @@ struct TVHandoffView: View {
         GeometryReader { geometry in
             ZStack {
                 Color.black.opacity(0.62).ignoresSafeArea()
-                    .onTapGesture { if sendingID == nil { onDismiss() } }
+                    .onTapGesture { onDismiss() }
 
                 card
                     .frame(maxWidth: 360)
@@ -31,6 +33,8 @@ struct TVHandoffView: View {
         .onAppear { search() }
         .onDisappear {
             searchTask?.cancel()
+            sendTask?.cancel()
+            autoDismissTask?.cancel()
             manager.stopDiscovery()
         }
         .onChange(of: manager.devices.map(\.id)) { ids in
@@ -71,7 +75,6 @@ struct TVHandoffView: View {
                         .frame(width: 32, height: 32)
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
-                .disabled(sendingID != nil)
                 .accessibilityLabel("关闭")
             }
 
@@ -145,7 +148,6 @@ struct TVHandoffView: View {
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .disabled(sendingID != nil)
             }
             .padding(.top, 2)
         }
@@ -157,7 +159,10 @@ struct TVHandoffView: View {
     }
 
     private func deviceRow(_ device: TVDevice) -> some View {
-        Button { Task { await send(to: device) } } label: {
+        Button {
+            sendTask?.cancel()
+            sendTask = Task { @MainActor in await send(to: device) }
+        } label: {
             HStack(spacing: 12) {
                 Image(systemName: "tv")
                     .font(.system(size: 18, weight: .medium))
@@ -229,8 +234,10 @@ struct TVHandoffView: View {
             resultMessage = result.message
             if result.accepted {
                 manager.stopDiscovery()
-                Task { @MainActor in
+                autoDismissTask?.cancel()
+                autoDismissTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    guard !Task.isCancelled else { return }
                     onDismiss()
                 }
             }
