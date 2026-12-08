@@ -63,7 +63,7 @@ struct SearchView: View {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("猜你想搜").font(.headline)
                                     FlowChips(items: hot.guesses.prefix(15).map(\.title)) { text in
-                                        query = text; Task { await runSearch(reset: true) }
+                                        query = text; startSearch(reset: true)
                                     }
                                 }
                             }
@@ -143,8 +143,12 @@ struct SearchView: View {
             }
         }
         .onDisappear {
+            searchGeneration = UUID()
             searchTask?.cancel()
+            searchTask = nil
             suggestionDebounceTask?.cancel()
+            loading = false
+            footerVisible = false
         }
     }
 
@@ -179,16 +183,22 @@ struct SearchView: View {
             return
         }
         if reset { cursor = ""; hasMore = false }
+        let requestedCursor = cursor
         do {
-            let page = try await model.searchPage(keyword, cursor: cursor)
+            let page = try await model.searchPage(keyword, cursor: requestedCursor)
             guard !Task.isCancelled, searchGeneration == generation else { return }
-            if reset { results = page.items }
-            else {
+            var addedCount = page.items.count
+            if reset {
+                results = page.items
+            } else {
                 var known = Set(results.map(\.id))
-                results.append(contentsOf: page.items.filter { known.insert($0.id).inserted })
+                let additions = page.items.filter { known.insert($0.id).inserted }
+                addedCount = additions.count
+                results.append(contentsOf: additions)
             }
             cursor = page.cursor
-            hasMore = page.hasMore && !page.cursor.isEmpty
+            let cursorAdvanced = !page.cursor.isEmpty && page.cursor != requestedCursor
+            hasMore = page.hasMore && !page.cursor.isEmpty && (reset || cursorAdvanced || addedCount > 0)
             errorMessage = nil
         } catch {
             guard !Task.isCancelled, searchGeneration == generation else { return }
