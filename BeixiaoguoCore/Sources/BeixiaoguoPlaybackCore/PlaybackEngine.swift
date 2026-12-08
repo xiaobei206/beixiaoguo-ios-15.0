@@ -216,6 +216,14 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     private var stopped = false
     private var userPaused = false
     private var seeking = false
+    private struct PendingSeek {
+        let time: CMTime
+        let generation: Int
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+    private var latestSeekGeneration = 0
+    private var pendingSeekRequest: PendingSeek?
+    private var seekWorkerRunning = false
     private var audioRecoveryGeneration = 0
     private var controlGeneration = 0
     private var requestedRate: Float = 1.0
@@ -457,16 +465,79 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     }
 
     public func seek(to time: CMTime) async -> Bool {
-        guard time.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
+        guard time.isNumeric else { return false }
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            guard started, !stopped else {
+                lock.unlock()
+                continuation.resume(returning: false)
+                return
+            }
+            latestSeekGeneration += 1
+            let request = PendingSeek(
+                time: time,
+                generation: latestSeekGeneration,
+                continuation: continuation
+            )
+            let superseded = pendingSeekRequest
+            pendingSeekRequest = request
+            let shouldStartWorker = !seekWorkerRunning
+            if shouldStartWorker { seekWorkerRunning = true }
+            lock.unlock()
+
+            // A request not yet in flight is replaced immediately; its caller
+            // receives false rather than accidentally assuming that stale time won.
+            superseded?.continuation.resume(returning: false)
+            if shouldStartWorker {
+                Task { [weak self] in await self?.drainLatestSeekRequests() }
+            }
+        }
+    }
+
+    private func drainLatestSeekRequests() async {
+        while true {
+            lock.lock()
+            guard let request = pendingSeekRequest else {
+                seekWorkerRunning = false
+                lock.unlock()
+                return
+            }
+            pendingSeekRequest = nil
+            lock.unlock()
+
+            let succeeded = await performSeek(to: request.time, generation: request.generation)
+            lock.lock()
+            let isLatest = !stopped && latestSeekGeneration == request.generation && pendingSeekRequest == nil
+            lock.unlock()
+            request.continuation.resume(returning: succeeded && isLatest)
+        }
+    }
+
+    private func performSeek(to requestedTime: CMTime, generation: Int) async -> Bool {
+        guard requestedTime.isNumeric, let videoTrack = demuxer.videoTrack else { return false }
         let seekPlan: MP4SeekPlan
         do {
-            seekPlan = try videoTrack.seekPlan(to: time)
+            seekPlan = try videoTrack.seekPlan(to: requestedTime)
         } catch {
-            return false
+            // Permit at most one track-timescale tick of positive rounding drift
+            // past the presentation end. Larger requests remain invalid.
+            let end = videoTrack.presentationEndTime
+            let scale = videoTrack.mediaTimescale
+            guard end.isNumeric, scale > 0,
+                  CMTimeCompare(requestedTime, end) > 0 else { return false }
+            let oneTrackTick = CMTime(value: 1, timescale: scale)
+            let permittedEnd = CMTimeAdd(end, oneTrackTick)
+            guard permittedEnd.isNumeric,
+                  CMTimeCompare(requestedTime, permittedEnd) <= 0 else { return false }
+            do {
+                seekPlan = try videoTrack.seekPlan(to: end)
+            } catch {
+                return false
+            }
         }
 
         lock.lock()
-        guard started, !stopped, !seeking else {
+        guard started, !stopped, !seeking, latestSeekGeneration == generation else {
             lock.unlock()
             return false
         }
@@ -501,7 +572,9 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         await oldVideo.stopAndWait()
-        await oldAudio?.stopAndFlush(from: time)
+        guard isLatestSeekRequest(generation) else { return false }
+        await oldAudio?.stopAndFlush(from: seekPlan.targetPresentationTime)
+        guard isLatestSeekRequest(generation) else { return false }
 
         do {
             let nextVideo = try VideoToolboxMP4PlaybackPipeline(
@@ -531,7 +604,7 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             nextAudio?.onFailure = { [weak self] error in self?.handleFailure(error) }
 
             lock.lock()
-            guard !stopped else {
+            guard !stopped, seeking, latestSeekGeneration == generation else {
                 lock.unlock()
                 nextVideo.stop()
                 nextAudio?.stop()
@@ -546,11 +619,17 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
             try nextVideo.start(rate: rate, initiallyPaused: true)
             try nextAudio?.start(rate: rate)
             startPlaybackClockIfReady(nextVideo)
-            return true
+            return isLatestSeekRequest(generation)
         } catch {
             handleFailure(error)
             return false
         }
+    }
+
+    private func isLatestSeekRequest(_ generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopped && latestSeekGeneration == generation
     }
 
     private func scheduleAutomaticAudioRecovery(at requestedTime: CMTime) {
