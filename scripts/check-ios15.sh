@@ -1262,6 +1262,9 @@ renderer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/SampleBufferRende
 demuxer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
 cenc = Path("BeixiaoguoCore/Sources/CENC/CENC.swift").read_text()
 search = Path("Beixiaoguo/Views/SearchView.swift").read_text()
+discover = Path("Beixiaoguo/Views/DiscoverView.swift").read_text()
+ranking = Path("Beixiaoguo/Views/RankingView.swift").read_text()
+new_releases = Path("Beixiaoguo/Views/NewReleasesView.swift").read_text()
 mine = Path("Beixiaoguo/Views/MineView.swift").read_text()
 quality = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/Support.swift").read_text()
 workflow = Path(".github/workflows/ios.yml").read_text()
@@ -1314,7 +1317,16 @@ assert "invalid or truncated stsc entries" in cenc
 assert "subsample range exceeds sample boundary" in cenc
 assert "searchGeneration" in search and "footerVisible" in search
 assert "PaginationFooter(" in search and ".onChange(of: loading)" in search
+assert "errorMessage == nil" in search
 assert "LazyVStack(alignment: .leading, spacing: 16)" not in search
+for name, view, loading_name in [
+    ("discover", discover, "model.isLoadingHome"),
+    ("ranking", ranking, "model.isLoadingRanking"),
+    ("new releases", new_releases, "model.isLoadingNewReleases"),
+]:
+    assert "return index == max(total - 4, 0)" in view, f"{name} prefetch threshold changed"
+    assert "footerVisible" in view and ".onAppear {" in view and ".onChange(of: " + loading_name + ")" in view, f"{name} footer does not retry when loading state changes"
+    assert "triggerNextPageIfNeeded" in view, f"{name} missing footer visibility latch"
 assert mine.count("LazyHStack(alignment: .top, spacing: 10)") >= 2
 assert "streamQualityScore(definition:" in quality
 assert "beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}" in workflow
