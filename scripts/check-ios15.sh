@@ -187,12 +187,14 @@ grep -Fq 'PlaybackSpeedFormatter.decimalValue(player.speed)' Beixiaoguo/Views/Pl
   exit 1
 }
 python3 - <<'PY'
+import re
 from pathlib import Path
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
 formatter = manager[manager.index("public enum PlaybackSpeedFormatter"):manager.index("/// Direction sampled while a temporary/locked 2x hold is active.")]
-assert 'String(format: "%.2f"' in formatter
+# Match the Swift call independent of line wrapping; formatting must not break the iOS 15 gate.
+assert re.search(r'String\s*\(\s*format:\s*"%.2f"', formatter)
 assert 'while value.last == "0"' in formatter
 assert "PlaybackSpeedFormatter.text(rate)" in screen
 assert 'Text("目标/实际倍速：\\(player.speed)×' not in screen
