@@ -184,6 +184,13 @@ struct PlayerScreen: View {
         .onAppear {
             controlsVisible = true
             lastNonNilEpisodeID = player.currentEpisode?.id
+            let playerManager = player
+            pictureInPicture.onActiveStateChanged = { [weak playerManager] active in
+                Task { @MainActor [weak playerManager] in
+                    playerManager?.setAVPlayerPictureInPictureActive(active)
+                }
+            }
+            playerManager.setAVPlayerPictureInPictureActive(pictureInPicture.isActive)
             player.reportDanmakuOverlayGateDiagnostic(
                 "reason=player-screen-appeared,videoRect=\(Int(playerVideoRect.width))x\(Int(playerVideoRect.height))," +
                 "episode=\(player.currentEpisode?.number ?? 0),enabled=\(player.showDanmaku)"
@@ -207,7 +214,7 @@ struct PlayerScreen: View {
             holdStartedLocked = false
             holdSwipeDirection = .none
             seekThumbnail.cancel()
-            if !pictureInPicture.isActive {
+            if !pictureInPicture.isActive && !player.isCustomSampleBufferPiPActive {
                 sleepTimerTask?.cancel()
             }
             PlayerOrientationPolicy.reset()
@@ -228,6 +235,9 @@ struct PlayerScreen: View {
         .onChange(of: pictureInPicture.failureMessage) { message in
             if let message { flashMessage(message) }
         }
+        .onChange(of: pictureInPicture.isActive) { active in
+            player.setAVPlayerPictureInPictureActive(active)
+        }
         .onChange(of: dualLocked) { locked in
             if locked {
                 controlsVisible = true
@@ -245,7 +255,10 @@ struct PlayerScreen: View {
             evaluateDanmakuOverlayGate(trigger: loading ? "loading-started" : "loading-finished")
         }
         .onChange(of: player.firstFrameCommitted) { committed in
-            if committed { clearCommittedIncomingFrameIfReady() }
+            if committed {
+                isVideoFrameReady = true
+                clearCommittedIncomingFrameIfReady()
+            }
             evaluateDanmakuOverlayGate(trigger: "first-frame-committed-\(committed)")
         }
         .onChange(of: player.videoPresentationAttached) { attached in
@@ -543,6 +556,7 @@ struct PlayerScreen: View {
                 episodeID: presentationEpisodeID,
                 engineID: presentationEngineID,
                 usesAVPlayer: usesAVPlayerPresentation,
+                isLoading: player.isLoading,
                 hasEnqueuedFirstFrame: { player.activePlaybackHasEnqueuedFirstFrame },
                 onPresentationStateChange: { attached, bounds, layoutCommitted in
                     guard player.isCurrentPlaybackPresentation(
@@ -3143,6 +3157,7 @@ private struct ClockBatteryPill: View {
 private final class PictureInPictureManager: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
     @Published private(set) var isActive = false
     @Published private(set) var failureMessage: String?
+    var onActiveStateChanged: ((Bool) -> Void)?
     private weak var attachedLayer: AVPlayerLayer?
     private var controller: AVPictureInPictureController?
 
@@ -3177,10 +3192,12 @@ private final class PictureInPictureManager: NSObject, ObservableObject, AVPictu
 
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         isActive = true
+        onActiveStateChanged?(true)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         isActive = false
+        onActiveStateChanged?(false)
     }
 
     func pictureInPictureController(
@@ -3188,7 +3205,12 @@ private final class PictureInPictureManager: NSObject, ObservableObject, AVPictu
         failedToStartPictureInPictureWithError error: Error
     ) {
         isActive = false
+        onActiveStateChanged?(false)
         failureMessage = "无法启动画中画：\(error.localizedDescription)"
+    }
+
+    deinit {
+        controller?.delegate = nil
     }
 }
 
@@ -3210,6 +3232,8 @@ private final class PlayerLayerView: UIView {
     var onDisplayFailure: ((String) -> Void)?
     var onPresentationStateChange: ((Bool, CGRect, Bool) -> Void)?
     private var usesAVPlayer = true
+    private var isLoading = false
+    private var didReportAVPlayerReadyForDisplay = false
 
     private var readyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
@@ -3350,6 +3374,7 @@ private final class PlayerLayerView: UIView {
         episodeID: String,
         engineID: String,
         usesAVPlayer: Bool,
+        isLoading: Bool,
         hasEnqueuedFirstFrame: @escaping () -> Bool,
         onPresentationStateChange: @escaping (Bool, CGRect, Bool) -> Void,
         onDisplayTick: @escaping (Int32) -> Bool,
@@ -3359,6 +3384,7 @@ private final class PlayerLayerView: UIView {
         self.onDisplayFailure = onDisplayFailure
         self.onPresentationStateChange = onPresentationStateChange
         self.usesAVPlayer = usesAVPlayer
+        self.isLoading = isLoading
         self.hasEnqueuedFirstFrameProvider = hasEnqueuedFirstFrame
         sampleBufferPresentationSize = presentationSize
 
@@ -3377,6 +3403,7 @@ private final class PlayerLayerView: UIView {
             lastReportedAttached = nil
             lastReportedBoundsValid = nil
             lastReportedLayoutCommitted = nil
+            didReportAVPlayerReadyForDisplay = false
         }
 
         if attachedSampleBufferLayer !== sampleBufferLayer {
@@ -3397,6 +3424,20 @@ private final class PlayerLayerView: UIView {
         reportPresentationStateIfChanged(force: identityChanged)
         reportVideoRect()
         evaluateSampleBufferFirstFrameCommit()
+
+        // AVPlayerLayer can remain ready across replaceCurrentItem(with: item),
+        // without producing a fresh KVO .new event. Recheck once the new episode
+        // is no longer loading and its current item is ready.
+        if usesAVPlayer,
+           attachedSampleBufferLayer == nil,
+           !isLoading,
+           !didReportAVPlayerReadyForDisplay,
+           playerLayer.isReadyForDisplay,
+           playerLayer.player?.currentItem?.status == .readyToPlay {
+            didReportAVPlayerReadyForDisplay = true
+            emitReadyForDisplay(true)
+            reportVideoRect()
+        }
     }
 
     private func updateAttachedSampleBufferLayerFrameIfNeeded() {
@@ -3512,12 +3553,14 @@ private final class PlayerLayerView: UIView {
                 guard let self,
                       self.usesAVPlayer,
                       self.attachedSampleBufferLayer == nil,
+                      (!ready || !self.isLoading),
                       self.matchesPresentationIdentity(
                           sessionID: observedSessionID,
                           presentationGeneration: observedPresentationGeneration,
                           episodeID: observedEpisodeID,
                           engineID: observedEngineID
                       ) else { return }
+                self.didReportAVPlayerReadyForDisplay = ready
                 self.emitReadyForDisplay(ready)
                 self.reportVideoRect()
             }
@@ -3572,6 +3615,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let episodeID: String
     let engineID: String
     let usesAVPlayer: Bool
+    let isLoading: Bool
     let hasEnqueuedFirstFrame: () -> Bool
     let onPresentationStateChange: (Bool, CGRect, Bool) -> Void
     let onDisplayTick: (Int32) -> Bool
@@ -3594,6 +3638,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
+            isLoading: isLoading,
             hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
             onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
@@ -3622,6 +3667,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
+            isLoading: isLoading,
             hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
             onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
@@ -3640,6 +3686,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: "",
             engineID: "",
             usesAVPlayer: false,
+            isLoading: true,
             hasEnqueuedFirstFrame: { false },
             onPresentationStateChange: { _, _, _ in },
             onDisplayTick: { _ in false },

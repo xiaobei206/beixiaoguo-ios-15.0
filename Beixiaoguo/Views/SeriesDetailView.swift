@@ -12,6 +12,7 @@ struct SeriesDetailView: View {
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var isLaunchingPlayback = false
+    @State private var showFollowUpLimitAlert = false
     private let episodeColumns = [GridItem(.adaptive(minimum: 62), spacing: 9)]
 
     private var savedRecord: WatchRecord? {
@@ -198,6 +199,13 @@ struct SeriesDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: seriesID) { await loadDetail() }
         .refreshable { await loadDetail() }
+        .alert(isPresented: $showFollowUpLimitAlert) {
+            Alert(
+                title: Text("追更预约已满"),
+                message: Text("本机最多保存 200 部短剧，请先取消一部再添加。"),
+                dismissButton: .default(Text("知道了"))
+            )
+        }
     }
 
     private func hero(_ series: Series) -> some View {
@@ -239,25 +247,51 @@ struct SeriesDetailView: View {
                     .font(.subheadline)
                     .foregroundColor(.secondary)
 
-                Button {
-                    model.toggleFavorite(LibraryItem(
-                        seriesID: series.id,
-                        title: series.title,
-                        coverURL: series.coverUrl,
-                        subtitle: series.rightText
-                    ))
-                } label: {
-                    Label(
-                        model.isFavorite(series.id) ? "已收藏" : "收藏",
-                        systemImage: model.isFavorite(series.id) ? "star.fill" : "star"
-                    )
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(model.isFavorite(series.id) ? .orange : .primary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.secondary.opacity(0.10), in: Capsule())
+                HStack(spacing: 7) {
+                    Button {
+                        model.toggleFavorite(LibraryItem(
+                            seriesID: series.id,
+                            title: series.title,
+                            coverURL: series.coverUrl,
+                            subtitle: series.rightText
+                        ))
+                    } label: {
+                        Label(
+                            model.isFavorite(series.id) ? "已收藏" : "收藏",
+                            systemImage: model.isFavorite(series.id) ? "star.fill" : "star"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .foregroundColor(model.isFavorite(series.id) ? .orange : .primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.secondary.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if model.isFollowing(series.id) {
+                            model.removeFollowUp(seriesID: series.id)
+                        } else if !model.addFollowUp(for: series, album: album) {
+                            showFollowUpLimitAlert = true
+                        }
+                    } label: {
+                        Label(
+                            model.isFollowing(series.id) ? "已预约" : "追更预约",
+                            systemImage: model.isFollowing(series.id) ? "bell.fill" : "bell.badge"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .foregroundColor(model.isFollowing(series.id) ? Color(red: 0.20, green: 0.53, blue: 0.29) : .primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.secondary.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.isFollowing(series.id) ? "取消追更预约" : "追更预约")
                 }
-                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
         }

@@ -463,6 +463,7 @@ from pathlib import Path
 
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 lab = Path("Beixiaoguo/Views/PlaybackLabView.swift").read_text()
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 start = manager.index("private func schedulePrewarm()")
 end = manager.index("private static func mib(", start)
 prewarm = manager[start:end]
@@ -471,7 +472,16 @@ activationEnd = manager.index("private func waitUntilReadyToPlay(", activationSt
 activation = manager[activationStart:activationEnd]
 assert "PlaybackEngineRouter.route(" in activation, "PlaybackEngineRouter must make the actual activation decision, not only populate diagnostics."
 assert "route.engine == .beixiaoguoPlaybackCore" in activation, "Custom engine must only activate when the router selects it."
-assert "source: loader," in activation, "Custom engine must consume the active RAM-backed StreamLoader."
+assert "let windowedSource = MP4ByteSourceWindowCache(source: loader)" in activation, "Custom engine must consume the active RAM-backed StreamLoader through the bounded window cache."
+demux_open = activation.index("let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)")
+generation_check = activation.index("guard requestGeneration == generation", demux_open)
+engine_construct = activation.index("engine = try CustomMP4Engine(", demux_open)
+assert demux_open < generation_check < engine_construct, "A stale episode must be rejected after demuxing and before binding the shared PiP clock/renderer."
+layer_guard = activation.index("if !preservingPiPLayer")
+start_play = activation.index("try engine.start(")
+assert layer_guard < start_play, "An active PiP display layer must not be cleared after engine startup begins."
+layer_guard_body = activation[layer_guard:start_play]
+assert "sampleBufferDisplayLayer = nil" in layer_guard_body and "sampleBufferPresentationSize = nil" in layer_guard_body, "Only non-PiP transitions may publish a nil display layer."
 pitchStart = manager.index("public func setAudioPitchExperimentMode(")
 pitchEnd = manager.index("private func applyAudioPitchExperiment(", pitchStart)
 pitchSetter = manager[pitchStart:pitchEnd]
@@ -632,9 +642,11 @@ grep -Fq 'customEngineEligible: customMP4Engine != nil' BeixiaoguoCore/Sources/B
   echo "PlayerManager must route only after a live CustomMP4Engine instance is registered."
   exit 1
 }
-grep -Fq 'CustomMP4Engine.open(' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
-grep -Fq 'source: loader,' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
-  echo "PlayerManager must construct the custom engine from the current RAM-backed StreamLoader."
+grep -Fq 'let windowedSource = MP4ByteSourceWindowCache(source: loader)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'playbackClock: reusedPiPContext?.clock' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'videoRenderer: reusedPiPContext?.videoRenderer' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "PlayerManager must separate async demuxing from constructing an engine with a reused PiP clock/renderer."
   exit 1
 }
 grep -Fq 'sampleBufferDisplayLayer: player.sampleBufferDisplayLayer' Beixiaoguo/Views/PlayerScreen.swift || {
@@ -894,6 +906,9 @@ assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAV
 assert "ios15_custom_core_preflight" not in load, "Do not ship the disproven speculative iOS 15 preflight."
 assert "waitUntilReadyToPlay(" not in load, "Automatic custom-first startup must not preflight AVPlayer."
 assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
+sample_layer_host = screen[screen.index("private final class PlayerLayerView"):screen.index("private struct PlayerLayerSurface")]
+assert "playerLayer.player?.currentItem?.status == .readyToPlay" in sample_layer_host, "AVPlayer readiness must be rechecked against the replacement item's status."
+assert "(!ready || !self.isLoading)" in sample_layer_host, "An outgoing AVPlayer frame must not satisfy the incoming episode's loading gate."
 assert "await engine.stopAndWait()" in manager[manager.index("public func fallbackToAVPlayer("):manager.index("/// Explicit speed-menu selection")], "Runtime fallback must await old-engine teardown."
 assert "self.generation == observedGeneration" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "AVPlayer callbacks must be session-isolated."
 assert "self.fallbackAVPlayerItem === item" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "Item callbacks must be identity-isolated."
@@ -1467,9 +1482,27 @@ for name in (
     "testPlaybackDiagnosticSnapshotIncludesPrewarmAndMemoryWarningTelemetry",
     "testPreloadRetriesChunkOnBackupMirrorAfterPrimaryRangeFailure",
     "testInvalidateCancelsInFlightPrepareTaskAndResolvesByteCountWaiter",
+    "testFollowUpSeasonTitlesNormalizeAndRejectDifferentShows",
+    "testFollowUpSnapshotRoundTripsSubscriptionsAndNoticeDeduplication",
 ):
     assert f"func {name}" in core_tests, f"Missing CoreTests regression: {name}"
 assert "STREAM_RANGE" in core_tests
+follow_ups = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/FollowUps.swift").read_text()
+follow_up_model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+follow_up_detail = Path("Beixiaoguo/Views/SeriesDetailView.swift").read_text()
+follow_up_mine = Path("Beixiaoguo/Views/MineView.swift").read_text()
+follow_up_root = Path("Beixiaoguo/RootView.swift").read_text()
+assert "func scanFollowUps(force: Bool = false)" in follow_up_model
+assert "scanFollowUpReleaseCalendar(client: client)" in follow_up_model
+assert 'name: "follow-ups.json"' in follow_up_model
+assert "followUpSeasonNumber" in follow_ups and "followUpSameSeriesTitle" in follow_ups
+assert "model.isFollowing(series.id)" in follow_up_detail and "model.addFollowUp(for: series, album: album)" in follow_up_detail
+assert 'followUpHeader(count: model.followUps.count)' in follow_up_mine
+assert "!player.isPresented" in follow_up_model and "activeFollowUpNotice == nil" in follow_up_model
+assert "model.presentPendingFollowUpNoticeIfNeeded()" in follow_up_root
+assert "15 * 60 * 1_000_000_000" in follow_up_root
+assert ".alert(item: Binding<FollowUpNotice?>(" in follow_up_root
+assert "UNUserNotificationCenter" not in follow_up_root, "Follow-up alerts must remain in-app only."
 assert "func testDroppedVTFrameRetiresPendingSampleAndReleasesBothPermitGates" in pipeline_tests
 assert "func testStopAndWaitWaitsUntilTheRetainedTeardownTaskFinishes" in pipeline_tests
 assert "func testCustomMP4SeekOutcomeDistinguishesSupersededFromEngineFailure" in seek_tests

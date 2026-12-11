@@ -75,6 +75,56 @@ struct MineView: View {
             }
 
             Section {
+                if model.followUps.isEmpty {
+                    Text("还没有追更预约")
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(model.followUps) { item in
+                        NavigationLink(destination: SeriesDetailView(seriesID: item.seriesID)) {
+                            HStack(spacing: 11) {
+                                CoverImage(url: item.coverURL)
+                                    .frame(width: 48, height: 66)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(2)
+                                    let seasonText = item.seasons.count > 1
+                                        ? "已知 \(item.seasons.count) 季 · 持续追更"
+                                        : (item.seasons.first.map { "第 \($0.number) 季 · \($0.episodeCount) 集" } ?? "持续追踪后续上新")
+                                    Text(seasonText)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                model.removeFollowUp(seriesID: item.seriesID)
+                            } label: {
+                                Label("取消预约", systemImage: "bell.slash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                model.removeFollowUp(seriesID: item.seriesID)
+                            } label: {
+                                Label("取消追更预约", systemImage: "bell.slash")
+                            }
+                        }
+                    }
+                }
+            } header: {
+                followUpHeader(count: model.followUps.count)
+            }
+
+            Section {
                 if model.history.isEmpty {
                     Text("播放过的内容会显示在这里")
                         .foregroundColor(.secondary)
@@ -168,6 +218,18 @@ struct MineView: View {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 10, weight: .medium))
                 Text("向左滑动")
+                    .font(.caption2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func followUpHeader(count: Int) -> some View {
+        HStack(spacing: 5) {
+            Text("追更预约")
+            Spacer()
+            if count > 0 {
+                Text("\(count) 部")
                     .font(.caption2)
             }
         }
