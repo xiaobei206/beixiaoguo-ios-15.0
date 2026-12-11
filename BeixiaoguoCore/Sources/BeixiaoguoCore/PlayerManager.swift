@@ -932,7 +932,7 @@ public final class PlayerManager: ObservableObject {
     public func setAVPlayerPictureInPictureActive(_ active: Bool) {
         guard isAVPlayerPiPActive != active else { return }
         isAVPlayerPiPActive = active
-        onDiagnostic?("AVPLAYER_PIP_STATE active=(active)")
+        onDiagnostic?("AVPLAYER_PIP_STATE active=\(active)")
         if active {
             restartPrewarmIfNeeded()
         }
