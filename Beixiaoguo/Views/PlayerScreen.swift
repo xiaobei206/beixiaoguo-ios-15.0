@@ -556,6 +556,7 @@ struct PlayerScreen: View {
                 episodeID: presentationEpisodeID,
                 engineID: presentationEngineID,
                 usesAVPlayer: usesAVPlayerPresentation,
+                isLoading: player.isLoading,
                 hasEnqueuedFirstFrame: { player.activePlaybackHasEnqueuedFirstFrame },
                 onPresentationStateChange: { attached, bounds, layoutCommitted in
                     guard player.isCurrentPlaybackPresentation(
@@ -3231,6 +3232,8 @@ private final class PlayerLayerView: UIView {
     var onDisplayFailure: ((String) -> Void)?
     var onPresentationStateChange: ((Bool, CGRect, Bool) -> Void)?
     private var usesAVPlayer = true
+    private var isLoading = false
+    private var didReportAVPlayerReadyForDisplay = false
 
     private var readyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
@@ -3371,6 +3374,7 @@ private final class PlayerLayerView: UIView {
         episodeID: String,
         engineID: String,
         usesAVPlayer: Bool,
+        isLoading: Bool,
         hasEnqueuedFirstFrame: @escaping () -> Bool,
         onPresentationStateChange: @escaping (Bool, CGRect, Bool) -> Void,
         onDisplayTick: @escaping (Int32) -> Bool,
@@ -3380,6 +3384,7 @@ private final class PlayerLayerView: UIView {
         self.onDisplayFailure = onDisplayFailure
         self.onPresentationStateChange = onPresentationStateChange
         self.usesAVPlayer = usesAVPlayer
+        self.isLoading = isLoading
         self.hasEnqueuedFirstFrameProvider = hasEnqueuedFirstFrame
         sampleBufferPresentationSize = presentationSize
 
@@ -3398,6 +3403,7 @@ private final class PlayerLayerView: UIView {
             lastReportedAttached = nil
             lastReportedBoundsValid = nil
             lastReportedLayoutCommitted = nil
+            didReportAVPlayerReadyForDisplay = false
         }
 
         if attachedSampleBufferLayer !== sampleBufferLayer {
@@ -3418,6 +3424,20 @@ private final class PlayerLayerView: UIView {
         reportPresentationStateIfChanged(force: identityChanged)
         reportVideoRect()
         evaluateSampleBufferFirstFrameCommit()
+
+        // AVPlayerLayer can remain ready across replaceCurrentItem(with: item),
+        // without producing a fresh KVO .new event. Recheck once the new episode
+        // is no longer loading and its current item is ready.
+        if usesAVPlayer,
+           attachedSampleBufferLayer == nil,
+           !isLoading,
+           !didReportAVPlayerReadyForDisplay,
+           playerLayer.isReadyForDisplay,
+           playerLayer.player?.currentItem?.status == .readyToPlay {
+            didReportAVPlayerReadyForDisplay = true
+            emitReadyForDisplay(true)
+            reportVideoRect()
+        }
     }
 
     private func updateAttachedSampleBufferLayerFrameIfNeeded() {
@@ -3533,12 +3553,14 @@ private final class PlayerLayerView: UIView {
                 guard let self,
                       self.usesAVPlayer,
                       self.attachedSampleBufferLayer == nil,
+                      (!ready || !self.isLoading),
                       self.matchesPresentationIdentity(
                           sessionID: observedSessionID,
                           presentationGeneration: observedPresentationGeneration,
                           episodeID: observedEpisodeID,
                           engineID: observedEngineID
                       ) else { return }
+                self.didReportAVPlayerReadyForDisplay = ready
                 self.emitReadyForDisplay(ready)
                 self.reportVideoRect()
             }
@@ -3593,6 +3615,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let episodeID: String
     let engineID: String
     let usesAVPlayer: Bool
+    let isLoading: Bool
     let hasEnqueuedFirstFrame: () -> Bool
     let onPresentationStateChange: (Bool, CGRect, Bool) -> Void
     let onDisplayTick: (Int32) -> Bool
@@ -3615,6 +3638,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
+            isLoading: isLoading,
             hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
             onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
@@ -3661,6 +3685,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: "",
             engineID: "",
             usesAVPlayer: false,
+            isLoading: true,
             hasEnqueuedFirstFrame: { false },
             onPresentationStateChange: { _, _, _ in },
             onDisplayTick: { _ in false },
