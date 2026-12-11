@@ -1497,7 +1497,9 @@ assert "scanFollowUpReleaseCalendar(client: client)" in follow_up_model
 assert 'name: "follow-ups.json"' in follow_up_model
 assert "followUpSeasonNumber" in follow_ups and "followUpSameSeriesTitle" in follow_ups
 assert "model.isFollowing(series.id)" in follow_up_detail and "model.addFollowUp(for: series, album: album)" in follow_up_detail
-assert 'shelfHeader("追更预约", count: model.followUps.count)' in follow_up_mine
+assert 'followUpHeader(count: model.followUps.count)' in follow_up_mine
+assert "!player.isPresented" in follow_up_model and "activeFollowUpNotice == nil" in follow_up_model
+assert "model.presentPendingFollowUpNoticeIfNeeded()" in follow_up_root
 assert "15 * 60 * 1_000_000_000" in follow_up_root
 assert ".alert(item: Binding<FollowUpNotice?>(" in follow_up_root
 assert "UNUserNotificationCenter" not in follow_up_root, "Follow-up alerts must remain in-app only."
