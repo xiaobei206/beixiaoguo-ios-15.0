@@ -186,7 +186,9 @@ struct PlayerScreen: View {
             lastNonNilEpisodeID = player.currentEpisode?.id
             let playerManager = player
             pictureInPicture.onActiveStateChanged = { [weak playerManager] active in
-                playerManager?.setAVPlayerPictureInPictureActive(active)
+                Task { @MainActor [weak playerManager] in
+                    playerManager?.setAVPlayerPictureInPictureActive(active)
+                }
             }
             playerManager.setAVPlayerPictureInPictureActive(pictureInPicture.isActive)
             player.reportDanmakuOverlayGateDiagnostic(
