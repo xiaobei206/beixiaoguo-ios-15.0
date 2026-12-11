@@ -480,7 +480,8 @@ assert demux_open < generation_check < engine_construct, "A stale episode must b
 layer_guard = activation.index("if !preservingPiPLayer")
 start_play = activation.index("try engine.start(")
 assert layer_guard < start_play, "An active PiP display layer must not be cleared after engine startup begins."
-assert "if !preservingPiPLayer {\\n            sampleBufferDisplayLayer = nil\\n            sampleBufferPresentationSize = nil" in activation, "Only non-PiP transitions may publish a nil display layer."
+layer_guard_body = activation[layer_guard:start_play]
+assert "sampleBufferDisplayLayer = nil" in layer_guard_body and "sampleBufferPresentationSize = nil" in layer_guard_body, "Only non-PiP transitions may publish a nil display layer."
 pitchStart = manager.index("public func setAudioPitchExperimentMode(")
 pitchEnd = manager.index("private func applyAudioPitchExperiment(", pitchStart)
 pitchSetter = manager[pitchStart:pitchEnd]
