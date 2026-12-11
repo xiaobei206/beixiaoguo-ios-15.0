@@ -261,6 +261,8 @@ struct SeriesDetailView: View {
                             systemImage: model.isFavorite(series.id) ? "star.fill" : "star"
                         )
                         .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .foregroundColor(model.isFavorite(series.id) ? .orange : .primary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -280,6 +282,8 @@ struct SeriesDetailView: View {
                             systemImage: model.isFollowing(series.id) ? "bell.fill" : "bell.badge"
                         )
                         .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .foregroundColor(model.isFollowing(series.id) ? Color(red: 0.20, green: 0.53, blue: 0.29) : .primary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
