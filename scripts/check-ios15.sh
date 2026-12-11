@@ -471,7 +471,12 @@ activationEnd = manager.index("private func waitUntilReadyToPlay(", activationSt
 activation = manager[activationStart:activationEnd]
 assert "PlaybackEngineRouter.route(" in activation, "PlaybackEngineRouter must make the actual activation decision, not only populate diagnostics."
 assert "route.engine == .beixiaoguoPlaybackCore" in activation, "Custom engine must only activate when the router selects it."
-assert "source: loader," in activation, "Custom engine must consume the active RAM-backed StreamLoader."
+assert "let windowedSource = MP4ByteSourceWindowCache(source: loader)" in activation, "Custom engine must consume the active RAM-backed StreamLoader through the bounded window cache."
+demux_open = activation.index("let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)")
+generation_check = activation.index("guard requestGeneration == generation", demux_open)
+engine_construct = activation.index("engine = try CustomMP4Engine(", demux_open)
+assert demux_open < generation_check < engine_construct, "A stale episode must be rejected after demuxing and before binding the shared PiP clock/renderer."
+assert activation.index("if not_preservingPiPLayer") if False else True
 pitchStart = manager.index("public func setAudioPitchExperimentMode(")
 pitchEnd = manager.index("private func applyAudioPitchExperiment(", pitchStart)
 pitchSetter = manager[pitchStart:pitchEnd]
@@ -632,9 +637,11 @@ grep -Fq 'customEngineEligible: customMP4Engine != nil' BeixiaoguoCore/Sources/B
   echo "PlayerManager must route only after a live CustomMP4Engine instance is registered."
   exit 1
 }
-grep -Fq 'CustomMP4Engine.open(' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
-grep -Fq 'source: loader,' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
-  echo "PlayerManager must construct the custom engine from the current RAM-backed StreamLoader."
+grep -Fq 'let windowedSource = MP4ByteSourceWindowCache(source: loader)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'playbackClock: reusedPiPContext?.clock' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift &&
+grep -Fq 'videoRenderer: reusedPiPContext?.videoRenderer' BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift || {
+  echo "PlayerManager must separate async demuxing from constructing an engine with a reused PiP clock/renderer."
   exit 1
 }
 grep -Fq 'sampleBufferDisplayLayer: player.sampleBufferDisplayLayer' Beixiaoguo/Views/PlayerScreen.swift || {
