@@ -681,6 +681,7 @@ public final class AppModel: ObservableObject {
             let checkedAt = Date()
             let deepSearchDue = current.lastDeepSearchAt == .distantPast ||
                 checkedAt.timeIntervalSince(current.lastDeepSearchAt) >= 6 * 60 * 60
+            var deepSearchSucceeded = false
             var observed: [FollowUpSeason] = []
 
             if let album = try? await client.seasons(current.seriesID), !album.seasons.isEmpty {
@@ -707,10 +708,12 @@ public final class AppModel: ObservableObject {
 
             if deepSearchDue, !Task.isCancelled {
                 let root = followUpRootTitle(current.title)
-                if !root.isEmpty,
-                   let page = try? await client.search(root, options: SearchOptions(
-                        cursor: nil, pageSize: 20, tab: "剧集"
-                   )) {
+                if root.isEmpty {
+                    deepSearchSucceeded = true
+                } else if let page = try? await client.search(root, options: SearchOptions(
+                    cursor: nil, pageSize: 20, tab: "剧集"
+                )) {
+                    deepSearchSucceeded = true
                     for summary in page.items {
                         guard let number = followUpSeasonNumber(summary.title),
                               number > 0,
@@ -728,9 +731,26 @@ public final class AppModel: ObservableObject {
 
             if observed.isEmpty {
                 current.lastCheckedAt = checkedAt
-                if deepSearchDue { current.lastDeepSearchAt = checkedAt }
+                if deepSearchSucceeded { current.lastDeepSearchAt = checkedAt }
                 replaceFollowUp(current)
                 continue
+            }
+
+            // Merge entries returned by seasons() and search() before comparing with the last snapshot.
+            var aggregatedObserved: [String: FollowUpSeason] = [:]
+            var observedOrder: [String] = []
+            for candidate in observed where !candidate.seriesID.isEmpty {
+                if let existing = aggregatedObserved[candidate.seriesID] {
+                    aggregatedObserved[candidate.seriesID] = FollowUpSeason(
+                        seriesID: candidate.seriesID,
+                        title: existing.title.isEmpty ? candidate.title : existing.title,
+                        number: max(existing.number, candidate.number),
+                        episodeCount: max(existing.episodeCount, candidate.episodeCount)
+                    )
+                } else {
+                    aggregatedObserved[candidate.seriesID] = candidate
+                    observedOrder.append(candidate.seriesID)
+                }
             }
 
             var previous: [String: FollowUpSeason] = [:]
@@ -738,8 +758,8 @@ public final class AppModel: ObservableObject {
                 previous[season.seriesID] = season
             }
             var merged = previous
-            var visited = Set<String>()
-            for candidate in observed where !candidate.seriesID.isEmpty && visited.insert(candidate.seriesID).inserted {
+            for seriesID in observedOrder {
+                guard let candidate = aggregatedObserved[seriesID] else { continue }
                 let old = previous[candidate.seriesID]
                 if !current.initialized {
                     if let old {
@@ -809,18 +829,19 @@ public final class AppModel: ObservableObject {
             }
             current.initialized = true
             current.lastCheckedAt = checkedAt
-            if deepSearchDue { current.lastDeepSearchAt = checkedAt }
+            if deepSearchSucceeded { current.lastDeepSearchAt = checkedAt }
             replaceFollowUp(current)
         }
 
         guard followUpForegroundActive, !Task.isCancelled else { return }
         let announcementAge = followUpLastAnnouncementScanAt.map { Date().timeIntervalSince($0) } ?? .greatestFiniteMagnitude
         let hasNewSubscription = followUpLastAnnouncementScanAt.map { last in
-            followUps.contains { $0.addedAt > last }
+            followUps.contains { $0.initialized && $0.addedAt > last }
         } ?? true
-        if followUpLastAnnouncementScanAt == nil ||
-           announcementAge >= 6 * 60 * 60 ||
-           (hasNewSubscription && announcementAge >= 10 * 60) {
+        if followUps.contains(where: \.initialized),
+           (followUpLastAnnouncementScanAt == nil ||
+            announcementAge >= 6 * 60 * 60 ||
+            (hasNewSubscription && announcementAge >= 10 * 60)) {
             discovered.append(contentsOf: await scanFollowUpReleaseCalendar(client: client))
         }
 
@@ -834,6 +855,7 @@ public final class AppModel: ObservableObject {
 
     private func scanFollowUpReleaseCalendar(client: OpenhongguoClient) async -> [FollowUpNotice] {
         guard followUpForegroundActive, !Task.isCancelled,
+              followUps.contains(where: \.initialized),
               let firstPage = try? await client.newReleases(NewReleaseQuery(date: nil, cursor: nil)) else {
             return []
         }
@@ -853,18 +875,18 @@ public final class AppModel: ObservableObject {
         }
 
         var found: [FollowUpNotice] = []
-        let followed = followUps
+        let followed = followUps.filter(\.initialized)
         for release in pages.flatMap(\.items).reduce(into: [NewRelease]()) { items, release in
             if !items.contains(where: { $0.seriesId == release.seriesId }) { items.append(release) }
         } {
             for item in followed {
                 let known = item.seasons.first { $0.seriesID == release.seriesId }
+                if let known, known.episodeCount > 0 { continue }
                 guard known != nil || followUpSameSeriesTitle(item.title, release.title) else { continue }
                 guard let number = followUpSeasonNumber(release.title) ?? known?.number,
                       known != nil || number > item.maxSeasonNumber else { continue }
                 let seasonLabel = "第 \(number) 季"
                 if release.online {
-                    if let known, known.episodeCount > 0 { continue }
                     found.append(FollowUpNotice(
                         key: "online:\(release.seriesId)",
                         rootSeriesID: item.seriesID,
@@ -903,9 +925,12 @@ public final class AppModel: ObservableObject {
     }
 
     private func queueFollowUpNotices(_ incoming: [FollowUpNotice]) {
+        let activeRootIDs = Set(followUps.map(\.seriesID))
         var seen = Set(followUpSeenNoticeKeys)
         let additions = incoming.reduce(into: [FollowUpNotice]()) { result, notice in
-            guard !notice.key.isEmpty, seen.insert(notice.key).inserted else { return }
+            guard !notice.key.isEmpty,
+                  activeRootIDs.contains(notice.rootSeriesID),
+                  seen.insert(notice.key).inserted else { return }
             result.append(notice)
             followUpSeenNoticeKeys.append(notice.key)
         }
@@ -916,8 +941,14 @@ public final class AppModel: ObservableObject {
         presentNextFollowUpNotice()
     }
 
+    public func presentPendingFollowUpNoticeIfNeeded() {
+        presentNextFollowUpNotice()
+    }
+
     private func presentNextFollowUpNotice() {
-        guard followUpForegroundActive, activeFollowUpNotice == nil else { return }
+        guard followUpForegroundActive,
+              !player.isPresented,
+              activeFollowUpNotice == nil else { return }
         activeFollowUpNotice = followUpNotices.first
     }
 
@@ -1051,7 +1082,7 @@ public final class AppModel: ObservableObject {
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
             "新剧：\(newReleases.count)，date=\(selectedNewDate)，hasMore=\(newReleasesHasMore)",
-            "收藏：\(favorites.count)，历史：\(history.count)",
+            "收藏：\(favorites.count)，追更：\(followUps.count)，历史：\(history.count)",
             "播放：\(player.currentTitle) \(player.currentEpisode.map { "第\($0.number)集" } ?? "未播放")",
             "播放位置：\(Int(player.position))s / \(Int(player.duration))s，弹幕=\(player.showDanmaku ? "开" : "关")",
             "播放状态：\(player.isPlaying ? "播放中" : "暂停/缓冲")，错误=\(player.errorMessage ?? "无")",
