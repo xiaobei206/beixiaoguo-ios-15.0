@@ -90,25 +90,40 @@ struct FollowUpSnapshot: Codable, Sendable {
 }
 
 private let followUpSeasonSuffix = try! NSRegularExpression(
-    pattern: "(?:第\\s*)?([0-9一二两三四五六七八九十百零〇]+)\\s*(?:季|部)\\s*$"
+    pattern: "(?:[（(]\\s*(?:第\\s*([0-9]+|[一二两三四五六七八九十百零〇]+)|([0-9]+))\\s*(?:季|部)\\s*[）)]|(?:第\\s*([0-9]+|[一二两三四五六七八九十百零〇]+)|([0-9]+))\\s*(?:季|部))\\s*$"
 )
 
-/// Finds numbered season suffixes such as “第三季” and “第 3 部”.
+private func followUpTrimOuterQuotes(_ title: String) -> String {
+    title.trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "《》〈〉「」『』【】"))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Finds season suffixes such as “第三季”, “（第二季）” and “持械入宋(2季)”.
+/// Chinese numerals must have 第 to avoid misreading titles such as “长安四季”.
 func followUpSeasonNumber(_ title: String) -> Int? {
-    let range = NSRange(title.startIndex..<title.endIndex, in: title)
-    guard let match = followUpSeasonSuffix.firstMatch(in: title, range: range),
-          let numberRange = Range(match.range(at: 1), in: title) else { return nil }
-    return followUpChineseNumber(String(title[numberRange]))
+    let clean = followUpTrimOuterQuotes(title)
+    let range = NSRange(clean.startIndex..<clean.endIndex, in: clean)
+    guard let match = followUpSeasonSuffix.firstMatch(in: clean, range: range) else { return nil }
+    for group in 1...4 {
+        let captured = match.range(at: group)
+        if captured.location != NSNotFound,
+           let numberRange = Range(captured, in: clean) {
+            return followUpChineseNumber(String(clean[numberRange]))
+        }
+    }
+    return nil
 }
 
 private func followUpChineseNumber(_ value: String) -> Int? {
-    if let number = Int(value) { return number }
+    if let number = Int(value) { return number > 0 ? number : nil }
     let digits: [Character: Int] = [
         "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
         "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
     ]
     if value.allSatisfy({ digits[$0] != nil }) {
-        return value.reduce(0) { $0 * 10 + (digits[$1] ?? 0) }
+        let result = value.reduce(0) { $0 * 10 + (digits[$1] ?? 0) }
+        return result > 0 ? result : nil
     }
     var total = 0
     var current = 0
@@ -125,19 +140,20 @@ private func followUpChineseNumber(_ value: String) -> Int? {
             return nil
         }
     }
-    return total + current
+    let result = total + current
+    return result > 0 ? result : nil
 }
 
 /// Removes a final season number while preserving the actual drama title.
 func followUpRootTitle(_ title: String) -> String {
-    let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        .trimmingCharacters(in: CharacterSet(charactersIn: "《》〈〉「」『』【】"))
+    let clean = followUpTrimOuterQuotes(title)
     let range = NSRange(clean.startIndex..<clean.endIndex, in: clean)
     guard let match = followUpSeasonSuffix.firstMatch(in: clean, range: range),
           let matchRange = Range(match.range, in: clean) else { return clean }
-    return String(clean[..<matchRange.lowerBound])
+    let candidate = String(clean[..<matchRange.lowerBound])
         .trimmingCharacters(in: CharacterSet(charactersIn: "：: -—_·|"))
         .trimmingCharacters(in: .whitespacesAndNewlines)
+    return candidate.isEmpty ? clean : candidate
 }
 
 /// Exact normalized title comparison, ignoring season suffixes and common punctuation.
