@@ -1306,6 +1306,13 @@ public final class PlayerManager: ObservableObject {
                             Task { @MainActor [weak self, weak failedEngine = failed.engine, weak session] in
                                 guard let self, let session,
                                       self.sampleBufferPiPSession === session else { return }
+                                if self.isLoading &&
+                                   (failedEngine == nil || self.customMP4Engine !== failedEngine) {
+                                    return
+                                }
+                                if let failedEngine, self.customMP4Engine !== failedEngine {
+                                    return
+                                }
                                 self.sampleBufferPiPDisplayPump.stop()
                                 if self.isCustomSampleBufferPiPActive || self.isCustomSampleBufferPiPStarting {
                                     self.onDiagnostic?("SAMPLE_BUFFER_PIP_DISPLAY_FAILURE keepingCustomEngine=true error=\(error.localizedDescription)")
@@ -2335,6 +2342,12 @@ public final class PlayerManager: ObservableObject {
             if preserveCustomPiP {
                 await stopCustomMP4EnginePreservingPiPAndWait()
                 guard requestGeneration == generation else { return }
+                // If the old renderer failed, it cannot be rebound to a new
+                // clock. End that PiP source rather than leave a frozen stale layer.
+                if retainedCustomPiPContext == nil {
+                    activeCustomEngineBox.set(nil)
+                    teardownCustomSampleBufferPiPSession(clearDisplayLayer: true)
+                }
             }
 
             let effectiveAutoplay: Bool
