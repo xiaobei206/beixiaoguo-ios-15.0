@@ -209,6 +209,15 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         return requestedRate
     }
 
+    /// True once the end-of-stream gate has accepted the final video/audio drain.
+    /// PiP uses this to report an ended item as paused without tying its callback
+    /// to an engine instance that may be replaced by the next episode.
+    public var isAtEndOfStream: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return endOfStreamGate.didEmit
+    }
+
     public var playbackStateDiagnosticDescription: String {
         lock.lock()
         let isStarted = started
@@ -287,21 +296,27 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
     public static func open(
         source: any MP4ByteSource,
         maximumQueuedFrames: Int = 12,
-        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
+        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain,
+        playbackClock: SampleBufferPlaybackClock? = nil,
+        videoRenderer: SampleBufferVideoRenderer? = nil
     ) async throws -> CustomMP4Engine {
         let windowedSource = MP4ByteSourceWindowCache(source: source)
         let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
         return try CustomMP4Engine(
             demuxer: demuxer,
             maximumQueuedFrames: maximumQueuedFrames,
-            audioPitchAlgorithm: audioPitchAlgorithm
+            audioPitchAlgorithm: audioPitchAlgorithm,
+            playbackClock: playbackClock,
+            videoRenderer: videoRenderer
         )
     }
 
     public init(
         demuxer: MP4SampleTableDemuxer,
         maximumQueuedFrames: Int = 12,
-        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain
+        audioPitchAlgorithm: AVAudioTimePitchAlgorithm = .timeDomain,
+        playbackClock existingPlaybackClock: SampleBufferPlaybackClock? = nil,
+        videoRenderer existingVideoRenderer: SampleBufferVideoRenderer? = nil
     ) throws {
         guard let videoTrack = demuxer.videoTrack else {
             throw CustomMP4EngineError.missingVideoTrack
@@ -311,13 +326,36 @@ public final class CustomMP4Engine: PlaybackSeekableEngine, DisplayTickPlaybackE
         }
 
         self.demuxer = demuxer
-        let clock = SampleBufferPlaybackClock(audioPitchAlgorithm: audioPitchAlgorithm)
+        let clock: SampleBufferPlaybackClock
+        if let existingPlaybackClock, !existingPlaybackClock.audioRendererIsFailed {
+            clock = existingPlaybackClock
+            if clock.audioPitchAlgorithm != audioPitchAlgorithm {
+                clock.pause()
+                clock.audioPitchAlgorithm = audioPitchAlgorithm
+            }
+        } else {
+            clock = SampleBufferPlaybackClock(audioPitchAlgorithm: audioPitchAlgorithm)
+        }
         playbackClock = clock
+
+        let reusableRenderer: SampleBufferVideoRenderer?
+        if let existingVideoRenderer,
+           existingVideoRenderer.synchronizer === clock.synchronizer,
+           !existingVideoRenderer.isFailed {
+            if existingVideoRenderer.requiresFlushToResumeDecoding {
+                existingVideoRenderer.flush()
+            }
+            reusableRenderer = existingVideoRenderer
+        } else {
+            reusableRenderer = nil
+        }
+
         let video = try VideoToolboxMP4PlaybackPipeline(
             demuxer: demuxer,
             videoTrack: videoTrack,
             maximumQueuedFrames: maximumQueuedFrames,
-            playbackClock: clock
+            playbackClock: clock,
+            videoRenderer: reusableRenderer
         )
         videoPipeline = video
 
