@@ -1161,10 +1161,9 @@ public final class PlayerManager: ObservableObject {
         let engineBox = activeCustomEngineBox
         let callbacks = SampleBufferPiPCallbacks(
             isPaused: {
-                guard let currentEngine = engineBox.snapshot().engine else { return true }
-                return currentEngine.isUserPaused ||
-                    currentEngine.isAtEndOfStream ||
-                    currentEngine.mediaClock.isPaused
+                // A nil engine is a brief between-episode loading window, not a user pause.
+                guard let currentEngine = engineBox.snapshot().engine else { return false }
+                return currentEngine.isUserPaused || currentEngine.isAtEndOfStream
             },
             timeRange: {
                 guard let currentEngine = engineBox.snapshot().engine else { return .invalid }
@@ -2475,7 +2474,9 @@ public final class PlayerManager: ObservableObject {
 #if os(iOS)
     private func activateAudioSessionForCustomPlayback() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .moviePlayback)
+        if session.category != .playback || session.mode != .moviePlayback {
+            try session.setCategory(.playback, mode: .moviePlayback)
+        }
         try session.setActive(true)
     }
 #endif
@@ -2541,9 +2542,15 @@ public final class PlayerManager: ObservableObject {
 #if os(iOS)
             try activateAudioSessionForCustomPlayback()
 #endif
+            // Keep the shared PiP clock/renderer out of the object graph until
+            // the asynchronous demuxer open has completed and this request is current.
+            let windowedSource = MP4ByteSourceWindowCache(source: loader)
+            let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
+            guard requestGeneration == generation,
+                  currentEpisode?.id == observedEpisodeID else { return false }
             let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
-            engine = try await CustomMP4Engine.open(
-                source: loader,
+            engine = try CustomMP4Engine(
+                demuxer: demuxer,
                 audioPitchAlgorithm: audioPitchAlgorithm,
                 playbackClock: reusedPiPContext?.clock,
                 videoRenderer: reusedPiPContext?.videoRenderer
@@ -2578,9 +2585,6 @@ public final class PlayerManager: ObservableObject {
                 self.recordPlaybackTelemetry(event)
             }
         }
-        // Don't expose an empty layer while start/seek is still rebuilding the timeline.
-        sampleBufferDisplayLayer = nil
-        sampleBufferPresentationSize = nil
         customEngineFallbackReason = nil
         customEngineFallbackDetail = nil
         engine.onFailure = { [weak self, weak engine] error in
@@ -2625,8 +2629,17 @@ public final class PlayerManager: ObservableObject {
             }
         }
 
+        // Only clear the outgoing layer when it is not the active system PiP source.
+        // Published nil would detach an active AVSampleBufferDisplayLayer from AVKit.
+        if !preservingPiPLayer {
+            sampleBufferDisplayLayer = nil
+            sampleBufferPresentationSize = nil
+        }
+
         do {
-            try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !shouldAutoplay)
+            let finalAutoplay = shouldAutoplay &&
+                (!sceneIsBackgrounded || isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting)
+            try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !finalAutoplay)
             if resumeAt > 0 {
                 let seeked = await engine.seek(
                     to: CMTime(seconds: resumeAt, preferredTimescale: 600)
@@ -2634,7 +2647,7 @@ public final class PlayerManager: ObservableObject {
                 guard seeked else {
                     throw AppError("自研引擎无法重建到保存的播放位置")
                 }
-                if shouldAutoplay { try engine.resume() }
+                if finalAutoplay { try engine.resume() }
             }
             guard requestGeneration == generation,
                   currentEpisode?.id == observedEpisodeID,
@@ -2645,11 +2658,7 @@ public final class PlayerManager: ObservableObject {
                 return false
             }
             // Only attach the renderer after engine.start and any saved-position seek succeed.
-            // Keep the exact layer alive when it is already the active PiP content source.
-            if !preservingPiPLayer {
-                sampleBufferDisplayLayer = nil
-                sampleBufferPresentationSize = nil
-            }
+            // When preserving PiP this is the same shared display layer already owned by AVKit.
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
             retainedCustomPiPContext = nil
@@ -2683,11 +2692,11 @@ public final class PlayerManager: ObservableObject {
                 "hardwareCodecSupported=\(engine.hardwareCodecSupported) runtimeHardwareAccelerated=\(engine.hardwareAccelerationEnabled.map { String($0) } ?? "UNKNOWN")"
             )
             avPlayer.pause()
-            isPlaying = shouldAutoplay
+            isPlaying = finalAutoplay
             recordPlaybackTelemetry(
                 "CUSTOM_ENGINE_ACTIVE sessionID=\(requestGeneration) episodeID=\(observedEpisodeID ?? "UNKNOWN") " +
                 "engineID=\(String(describing: ObjectIdentifier(engine))) codec=\(engine.videoCodecIdentifier) " +
-                "audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(shouldAutoplay) " +
+                "audio=\(engine.audioCodecIdentifier ?? "none") resumeAt=\(resumeAt) autoplay=\(finalAutoplay) " +
                 "state=\(engine.playbackStateDiagnosticDescription)"
             )
             updateHighRateDiagnosticTimer(for: speed)
