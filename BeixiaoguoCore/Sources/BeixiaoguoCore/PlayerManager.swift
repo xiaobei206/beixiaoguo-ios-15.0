@@ -1099,44 +1099,89 @@ public final class PlayerManager: ObservableObject {
         _ = ensureCustomSampleBufferPiPSession(startImmediately: false)
     }
 
+    private func teardownCustomSampleBufferPiPSession(clearDisplayLayer: Bool) {
+        sampleBufferPiPDisplayPump.stop()
+        if let session = sampleBufferPiPSession {
+            session.onActiveStateChanged = nil
+            session.onAvailabilityChanged = nil
+            session.onFailure = nil
+            session.stop()
+        }
+        sampleBufferPiPSession = nil
+        sampleBufferPiPLayer = nil
+        retainedCustomPiPContext = nil
+        isCustomSampleBufferPiPActive = false
+        isCustomSampleBufferPiPStarting = false
+        if clearDisplayLayer {
+            sampleBufferDisplayLayer = nil
+            sampleBufferPresentationSize = nil
+        }
+    }
+
     private func ensureCustomSampleBufferPiPSession(startImmediately: Bool) -> Bool {
         guard let engine = customMP4Engine else { return false }
+        activeCustomEngineBox.set(
+            engine,
+            sessionID: generation,
+            episodeID: currentEpisode?.id ?? "UNKNOWN",
+            presentationGeneration: presentationGeneration,
+            engineID: activePlaybackEngineID
+        )
+
         if let existing = sampleBufferPiPSession {
-            if sampleBufferPiPEngine === engine {
+            if sampleBufferPiPLayer === engine.videoDisplayLayer {
+                existing.invalidatePlaybackState()
                 if existing.isPictureInPictureActive { return true }
                 guard startImmediately else { return true }
                 let accepted = existing.start()
                 isCustomSampleBufferPiPStarting = accepted
                 return accepted
             }
-            existing.stop()
-            sampleBufferPiPSession = nil
-            sampleBufferPiPEngine = nil
+            // An active content source cannot migrate to a different display layer.
+            // Refuse replacement rather than silently destroying the current PiP.
+            if existing.isPictureInPictureActive ||
+               isCustomSampleBufferPiPActive ||
+               isCustomSampleBufferPiPStarting {
+                onDiagnostic?("SampleBuffer PiP render layer changed while active; refusing a destructive session replacement")
+                return false
+            }
+            teardownCustomSampleBufferPiPSession(clearDisplayLayer: false)
         }
 
+        let engineBox = activeCustomEngineBox
         let callbacks = SampleBufferPiPCallbacks(
-            isPaused: { engine.mediaClock.isPaused },
+            isPaused: {
+                guard let currentEngine = engineBox.snapshot().engine else { return true }
+                return currentEngine.isUserPaused ||
+                    currentEngine.isAtEndOfStream ||
+                    currentEngine.mediaClock.isPaused
+            },
             timeRange: {
-                let duration = engine.duration
+                guard let currentEngine = engineBox.snapshot().engine else { return .invalid }
+                let duration = currentEngine.duration
                 return duration.isNumeric
                     ? CMTimeRange(start: .zero, duration: duration)
                     : .invalid
             },
             setPlaying: { [weak self] playing in
                 Task { @MainActor [weak self] in
-                    guard let self, self.customMP4Engine === engine else { return }
-                    if playing { self.resumePlayback() } else { self.pausePlayback() }
+                    guard let self, self.customMP4Engine != nil else { return }
+                    if playing {
+                        self.resumePlayback(source: "pip")
+                    } else {
+                        self.pausePlayback(source: "pip")
+                    }
                     self.sampleBufferPiPSession?.invalidatePlaybackState()
                 }
             },
             skip: { [weak self] interval, completion in
                 Task { @MainActor [weak self] in
-                    guard let self, self.customMP4Engine === engine else {
+                    guard let self, let currentEngine = self.customMP4Engine else {
                         completion()
                         return
                     }
-                    let current = engine.mediaClock.currentTime.seconds
-                    let duration = engine.duration.seconds
+                    let current = currentEngine.mediaClock.currentTime.seconds
+                    let duration = currentEngine.duration.seconds
                     let delta = interval.seconds
                     guard current.isFinite, delta.isFinite else {
                         completion()
@@ -1162,110 +1207,154 @@ public final class PlayerManager: ObservableObject {
             callbacks: callbacks
         ) else { return false }
 
-        // The PiP pump has its own timer, independent of the foreground display link.
-        // Throttle UI progress publishes, but never miss pause/resume transitions.
         var lastPiPPublishedPosition = -Double.infinity
         var lastPiPPausedState = engine.mediaClock.isPaused
+        var lastPiPEngineID = activePlaybackEngineID
+        var lastFirstFrameCommitCheck: TimeInterval = 0
+
         session.onAvailabilityChanged = { [weak self, weak session] possible in
             Task { @MainActor [weak self, weak session] in
                 guard let self, let session, self.sampleBufferPiPSession === session else { return }
                 self.onDiagnostic?("SAMPLE_BUFFER_PIP_AVAILABILITY possible=\(possible) active=\(session.isPictureInPictureActive) starting=\(self.isCustomSampleBufferPiPStarting)")
             }
         }
-        session.onActiveStateChanged = { [weak self, weak engine, weak session] active in
-            Task { @MainActor [weak self, weak engine, weak session] in
-                guard let self, let engine, let session,
+        session.onActiveStateChanged = { [weak self, weak session] active in
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session,
                       self.sampleBufferPiPSession === session else { return }
                 self.isCustomSampleBufferPiPStarting = false
                 if active {
-                    guard self.customMP4Engine === engine else {
+                    guard self.sampleBufferPiPLayer != nil else {
                         session.stop()
                         return
                     }
                     self.isCustomSampleBufferPiPActive = true
                     self.sampleBufferPiPDisplayPump.start(
                         tick: {
-                            let wasPaused = engine.mediaClock.isPaused
-                            _ = try engine.displayTick(refreshRate: 60)
-                            let isPausedNow = engine.mediaClock.isPaused
-                            let seconds = engine.mediaClock.currentTime.seconds
-                            let resumed = wasPaused && !isPausedNow
-                            let shouldPublish = seconds.isFinite && (
+                            guard let tick = try engineBox.displayTick() else {
+                                // Keep the timer/session alive while the next engine opens.
+                                return
+                            }
+                            let seconds = tick.seconds
+                            let resumed = tick.wasPaused && !tick.isPaused
+                            let engineSwitched = lastPiPEngineID != tick.engineID
+
+                            // A background PiP pump can be the only component calling displayTick.
+                            // Commit the first frame here so startup watchdogs do not false-trigger.
+                            if tick.hasEnqueuedFirstFrame && !tick.hasCommittedFirstFrame {
+                                let now = ProcessInfo.processInfo.systemUptime
+                                if now - lastFirstFrameCommitCheck >= 0.05 {
+                                    lastFirstFrameCommitCheck = now
+                                    Task { @MainActor [weak self, weak currentEngine = tick.engine] in
+                                        guard let self, let currentEngine,
+                                              self.customMP4Engine === currentEngine,
+                                              self.generation == tick.sessionID,
+                                              self.currentEpisode?.id == tick.episodeID else { return }
+                                        let layer = currentEngine.videoDisplayLayer
+                                        guard layer.status == .rendering && layer.error == nil else { return }
+                                        self.commitPlaybackFirstFrame(
+                                            sessionID: tick.sessionID,
+                                            episodeID: tick.episodeID,
+                                            engineID: tick.engineID,
+                                            presentationGeneration: tick.presentationGeneration,
+                                            source: "SampleBufferPiPDisplayPump.enqueue"
+                                        )
+                                    }
+                                }
+                            }
+
+                            let shouldPublish = engineSwitched || (seconds.isFinite && (
                                 !lastPiPPublishedPosition.isFinite ||
                                 abs(seconds - lastPiPPublishedPosition) >= 0.25 ||
-                                lastPiPPausedState != isPausedNow ||
+                                lastPiPPausedState != tick.isPaused ||
                                 resumed
-                            )
-                            lastPiPPausedState = isPausedNow
+                            ))
+                            lastPiPPausedState = tick.isPaused
+                            lastPiPEngineID = tick.engineID
                             guard shouldPublish else { return }
-                            lastPiPPublishedPosition = seconds
-                            Task { @MainActor [weak self, weak engine] in
-                                guard let self, let engine,
-                                      self.customMP4Engine === engine else { return }
-                                let updatedPosition = max(0, seconds)
-                                self.position = updatedPosition
-                                self.isPlaying = !isPausedNow
-                                if updatedPosition - self.lastProgressWriteSecond >= 8 {
-                                    self.saveProgress(at: updatedPosition)
+                            if seconds.isFinite { lastPiPPublishedPosition = seconds }
+                            Task { @MainActor [weak self, weak currentEngine = tick.engine] in
+                                guard let self, let currentEngine,
+                                      self.customMP4Engine === currentEngine,
+                                      self.generation == tick.sessionID,
+                                      self.currentEpisode?.id == tick.episodeID else { return }
+                                if seconds.isFinite {
+                                    let updatedPosition = max(0, seconds)
+                                    self.position = max(0, updatedPosition)
+                                    if updatedPosition - self.lastProgressWriteSecond >= 8 {
+                                        self.saveProgress(at: updatedPosition)
+                                    }
                                 }
-                                if resumed {
+                                self.isPlaying = !tick.isPaused
+                                if resumed || engineSwitched {
                                     self.sampleBufferPiPSession?.invalidatePlaybackState()
                                 }
                             }
                         },
-                        onFailure: { [weak self, weak engine, weak session] error in
-                            Task { @MainActor [weak self, weak engine, weak session] in
-                                guard let self, let engine,
-                                      self.customMP4Engine === engine else { return }
+                        onFailure: { [weak self, engineBox, weak session] error in
+                            let failed = engineBox.snapshot()
+                            Task { @MainActor [weak self, weak failedEngine = failed.engine, weak session] in
+                                guard let self, let session,
+                                      self.sampleBufferPiPSession === session else { return }
                                 self.sampleBufferPiPDisplayPump.stop()
                                 if self.isCustomSampleBufferPiPActive || self.isCustomSampleBufferPiPStarting {
                                     self.onDiagnostic?("SAMPLE_BUFFER_PIP_DISPLAY_FAILURE keepingCustomEngine=true error=\(error.localizedDescription)")
-                                    session?.stop()
+                                    session.stop()
                                     self.isCustomSampleBufferPiPActive = false
                                     self.isCustomSampleBufferPiPStarting = false
-                                    if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                                    self.retainedCustomPiPContext = nil
+                                    if self.sceneIsBackgrounded, let failedEngine,
+                                       !failedEngine.mediaClock.isPaused {
                                         self.shouldResumeAfterBackground = true
-                                        engine.pause()
+                                        failedEngine.pause()
                                         self.isPlaying = false
                                     }
                                     return
                                 }
-                                await self.fallbackToAVPlayer(
-                                    reason: "SampleBuffer PiP display pump failed: \(error.localizedDescription)",
-                                    routeReason: .customEngineInitializationFailed
-                                )
+                                if let failedEngine, self.customMP4Engine === failedEngine {
+                                    await self.fallbackToAVPlayer(
+                                        reason: "SampleBuffer PiP display pump failed: \(error.localizedDescription)",
+                                        routeReason: .customEngineInitializationFailed
+                                    )
+                                }
                             }
                         }
                     )
                 } else {
                     self.sampleBufferPiPDisplayPump.stop()
                     self.isCustomSampleBufferPiPActive = false
-                    if self.sceneIsBackgrounded, self.customMP4Engine === engine,
-                       !engine.mediaClock.isPaused {
+                    self.isCustomSampleBufferPiPStarting = false
+                    if self.sceneIsBackgrounded, let currentEngine = self.customMP4Engine,
+                       !currentEngine.mediaClock.isPaused {
                         self.shouldResumeAfterBackground = true
-                        engine.pause()
+                        currentEngine.pause()
                         self.isPlaying = false
                     }
                     if self.customMP4Engine == nil {
+                        self.activeCustomEngineBox.set(nil)
+                        self.retainedCustomPiPContext = nil
                         self.sampleBufferPiPSession = nil
-                        self.sampleBufferPiPEngine = nil
+                        self.sampleBufferPiPLayer = nil
+                        self.sampleBufferDisplayLayer = nil
+                        self.sampleBufferPresentationSize = nil
                     }
                 }
                 self.sampleBufferPiPSession?.invalidatePlaybackState()
             }
         }
-        session.onFailure = { [weak self, weak engine, weak session] error in
-            Task { @MainActor [weak self, weak engine, weak session] in
-                guard let self, let engine, let session,
-                      self.customMP4Engine === engine,
+        session.onFailure = { [weak self, weak session] error in
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session,
                       self.sampleBufferPiPSession === session else { return }
                 self.sampleBufferPiPDisplayPump.stop()
                 self.isCustomSampleBufferPiPStarting = false
                 self.isCustomSampleBufferPiPActive = false
+                self.retainedCustomPiPContext = nil
                 self.onDiagnostic?("SampleBuffer PiP failed to start; keeping CustomMP4Engine active: \(error.localizedDescription)")
-                if self.sceneIsBackgrounded, !engine.mediaClock.isPaused {
+                if self.sceneIsBackgrounded, let currentEngine = self.customMP4Engine,
+                   !currentEngine.mediaClock.isPaused {
                     self.shouldResumeAfterBackground = true
-                    engine.pause()
+                    currentEngine.pause()
                     self.isPlaying = false
                 }
                 // Keep the session so a later availability change / manual tap can retry.
@@ -1273,7 +1362,7 @@ public final class PlayerManager: ObservableObject {
         }
 
         sampleBufferPiPSession = session
-        sampleBufferPiPEngine = engine
+        sampleBufferPiPLayer = engine.videoDisplayLayer
         guard startImmediately else {
             isCustomSampleBufferPiPStarting = false
             onDiagnostic?("SampleBuffer PiP content source prebuilt; manual start remains user-triggered")
