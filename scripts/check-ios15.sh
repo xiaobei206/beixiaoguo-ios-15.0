@@ -1482,9 +1482,25 @@ for name in (
     "testPlaybackDiagnosticSnapshotIncludesPrewarmAndMemoryWarningTelemetry",
     "testPreloadRetriesChunkOnBackupMirrorAfterPrimaryRangeFailure",
     "testInvalidateCancelsInFlightPrepareTaskAndResolvesByteCountWaiter",
+    "testFollowUpSeasonTitlesNormalizeAndRejectDifferentShows",
+    "testFollowUpSnapshotRoundTripsSubscriptionsAndNoticeDeduplication",
 ):
     assert f"func {name}" in core_tests, f"Missing CoreTests regression: {name}"
 assert "STREAM_RANGE" in core_tests
+follow_ups = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/FollowUps.swift").read_text()
+follow_up_model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+follow_up_detail = Path("Beixiaoguo/Views/SeriesDetailView.swift").read_text()
+follow_up_mine = Path("Beixiaoguo/Views/MineView.swift").read_text()
+follow_up_root = Path("Beixiaoguo/RootView.swift").read_text()
+assert "func scanFollowUps(force: Bool = false)" in follow_up_model
+assert "scanFollowUpReleaseCalendar(client: client)" in follow_up_model
+assert 'name: "follow-ups.json"' in follow_up_model
+assert "followUpSeasonNumber" in follow_ups and "followUpSameSeriesTitle" in follow_ups
+assert "model.isFollowing(series.id)" in follow_up_detail and "model.addFollowUp(for: series, album: album)" in follow_up_detail
+assert 'shelfHeader("追更预约", count: model.followUps.count)' in follow_up_mine
+assert "15 * 60 * 1_000_000_000" in follow_up_root
+assert ".alert(item: Binding<FollowUpNotice?>(" in follow_up_root
+assert "UNUserNotificationCenter" not in follow_up_root, "Follow-up alerts must remain in-app only."
 assert "func testDroppedVTFrameRetiresPendingSampleAndReleasesBothPermitGates" in pipeline_tests
 assert "func testStopAndWaitWaitsUntilTheRetainedTeardownTaskFinishes" in pipeline_tests
 assert "func testCustomMP4SeekOutcomeDistinguishesSupersededFromEngineFailure" in seek_tests
