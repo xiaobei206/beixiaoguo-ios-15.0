@@ -175,6 +175,7 @@ public final class SampleBufferPiPSession: NSObject, AVPictureInPictureControlle
 
     deinit {
         possibleObservation?.invalidate()
+        controller.delegate = nil
     }
 }
 
