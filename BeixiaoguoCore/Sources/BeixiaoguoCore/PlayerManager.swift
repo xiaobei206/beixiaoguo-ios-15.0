@@ -2356,19 +2356,13 @@ public final class PlayerManager: ObservableObject {
     }
 
     private func detachCustomMP4EngineForStop() -> CustomMP4Engine? {
-        sampleBufferPiPDisplayPump.stop()
-        sampleBufferPiPSession?.stop()
-        sampleBufferPiPSession = nil
-        sampleBufferPiPEngine = nil
-        isCustomSampleBufferPiPActive = false
-        isCustomSampleBufferPiPStarting = false
+        activeCustomEngineBox.set(nil)
+        teardownCustomSampleBufferPiPSession(clearDisplayLayer: true)
 
         let engine = customMP4Engine
         engine?.onFailure = nil
         engine?.onPlaybackEnded = nil
         customMP4Engine = nil
-        sampleBufferDisplayLayer = nil
-        sampleBufferPresentationSize = nil
         customMetricsWindowStart = nil
         customMetricsDecodedBaseline = 0
         customMetricsEnqueueCount = 0
@@ -2383,6 +2377,34 @@ public final class PlayerManager: ObservableObject {
 
     private func stopCustomMP4EngineAndWait() async {
         await detachCustomMP4EngineForStop()?.stopAndWait()
+    }
+
+    /// Stop the outgoing episode while retaining the exact display layer and
+    /// synchronizer owned by the active system PiP content source.
+    private func stopCustomMP4EnginePreservingPiPAndWait() async {
+        let engine = customMP4Engine
+        if let engine {
+            let clock = engine.playbackClock
+            let renderer = engine.videoPipeline.videoRenderer
+            if !clock.audioRendererIsFailed && !renderer.isFailed {
+                retainedCustomPiPContext = CustomPiPRenderContext(
+                    clock: clock,
+                    videoRenderer: renderer
+                )
+            } else {
+                retainedCustomPiPContext = nil
+            }
+            engine.onFailure = nil
+            engine.onPlaybackEnded = nil
+            customMP4Engine = nil
+        }
+        activeCustomEngineBox.set(nil)
+        customMetricsWindowStart = nil
+        customMetricsDecodedBaseline = 0
+        customMetricsEnqueueCount = 0
+        customVideoDecodeFPS = 0
+        customRendererEnqueueFPS = 0
+        await engine?.stopAndWait()
     }
 
 #if os(iOS)
