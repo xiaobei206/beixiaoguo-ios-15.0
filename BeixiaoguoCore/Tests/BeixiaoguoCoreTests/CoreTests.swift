@@ -747,4 +747,15 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         XCTAssertEqual(migrated.enginePolicy, .automatic)
     }
 
+    func testAVPlayerPiPStateUpdatesAndResetsOnDismiss() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            XCTAssertFalse(manager.isAVPlayerPiPActive)
+            manager.setAVPlayerPictureInPictureActive(true)
+            XCTAssertTrue(manager.isAVPlayerPiPActive)
+            manager.dismiss()
+            XCTAssertFalse(manager.isAVPlayerPiPActive)
+        }
+    }
+
 }
