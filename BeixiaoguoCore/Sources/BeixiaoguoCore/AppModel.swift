@@ -45,6 +45,10 @@ public final class AppModel: ObservableObject {
 
     @Published public private(set) var hotSearch: HotSearch?
     @Published public private(set) var suggestions: [String] = []
+    @Published public private(set) var followUps: [FollowUp]
+    @Published public private(set) var followUpNotices: [FollowUpNotice]
+    @Published public private(set) var activeFollowUpNotice: FollowUpNotice?
+    @Published public private(set) var isScanningFollowUps = false
     @Published public private(set) var favorites: [LibraryItem]
     @Published public private(set) var history: [WatchRecord]
     @Published public private(set) var resumingHistoryID: String?
@@ -79,10 +83,20 @@ public final class AppModel: ObservableObject {
     private var newReleasesRequestID: UUID?
     private var hotSearchRequestTask: Task<Void, Never>?
     private var hotSearchRequestID: UUID?
+    private var followUpSeenNoticeKeys: [String] = []
+    private var followUpLastAnnouncementScanAt: Date?
+    private var followUpLastScanStartedAt = Date.distantPast
+    private var followUpScanRunning = false
+    private var followUpForegroundActive = false
 
     public init() {
         let store = LocalLibraryStore()
         storage = store
+        let followUpSnapshot = store.load(FollowUpSnapshot.self, name: "follow-ups.json") ?? FollowUpSnapshot()
+        followUps = followUpSnapshot.items
+        followUpNotices = followUpSnapshot.notices
+        followUpSeenNoticeKeys = Array(followUpSnapshot.seenNoticeKeys.suffix(500))
+        followUpLastAnnouncementScanAt = followUpSnapshot.lastAnnouncementScanAt
         favorites = store.load([LibraryItem].self, name: "favorites.json") ?? []
         history = store.load([WatchRecord].self, name: "history.json") ?? []
         diagnostics = store.load([String].self, name: "diagnostics.json") ?? []
