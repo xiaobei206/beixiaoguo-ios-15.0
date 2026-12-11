@@ -130,7 +130,8 @@ private func followUpChineseNumber(_ value: String) -> Int? {
 
 /// Removes a final season number while preserving the actual drama title.
 func followUpRootTitle(_ title: String) -> String {
-    let clean = title.trimmingCharacters(in: CharacterSet(charactersIn: "《》〈〉「」『』【】\\\"' "))
+    let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "《》〈〉「」『』【】"))
     let range = NSRange(clean.startIndex..<clean.endIndex, in: clean)
     guard let match = followUpSeasonSuffix.firstMatch(in: clean, range: range),
           let matchRange = Range(match.range, in: clean) else { return clean }
@@ -143,7 +144,7 @@ func followUpRootTitle(_ title: String) -> String {
 func followUpSameSeriesTitle(_ first: String, _ second: String) -> Bool {
     func normalize(_ value: String) -> String {
         followUpRootTitle(value).lowercased().filter {
-            !$0.isWhitespace && !"《》〈〉「」『』【】()（）:：-_—·|\\\"'".contains($0)
+            !$0.isWhitespace && !"《》〈〉「」『』【】()（）:：-_—·|".contains($0)
         }
     }
     let lhs = normalize(first)
