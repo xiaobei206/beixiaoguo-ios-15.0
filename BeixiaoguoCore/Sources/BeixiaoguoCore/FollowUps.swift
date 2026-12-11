@@ -90,7 +90,7 @@ struct FollowUpSnapshot: Codable, Sendable {
 }
 
 private let followUpSeasonSuffix = try! NSRegularExpression(
-    pattern: "(?:第\\\\s*)?([0-9一二两三四五六七八九十百零〇]+)\\\\s*(?:季|部)\\\\s*$"
+    pattern: "(?:第\\s*)?([0-9一二两三四五六七八九十百零〇]+)\\s*(?:季|部)\\s*$"
 )
 
 /// Finds numbered season suffixes such as “第三季” and “第 3 部”.
