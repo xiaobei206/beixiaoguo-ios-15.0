@@ -3667,6 +3667,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             episodeID: episodeID,
             engineID: engineID,
             usesAVPlayer: usesAVPlayer,
+            isLoading: isLoading,
             hasEnqueuedFirstFrame: hasEnqueuedFirstFrame,
             onPresentationStateChange: onPresentationStateChange,
             onDisplayTick: onDisplayTick,
