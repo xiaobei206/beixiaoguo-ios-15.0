@@ -2103,6 +2103,18 @@ public final class PlayerManager: ObservableObject {
             return
         }
 
+        let preserveCustomPiP =
+            (isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting) &&
+            sampleBufferPiPSession != nil
+        let preserveAVPlayerPiP = isAVPlayerPiPActive && !preserveCustomPiP
+#if canImport(UIKit)
+        let backgroundLease: EpisodeTransitionBackgroundTaskLease? =
+            (sceneIsBackgrounded || preserveCustomPiP || preserveAVPlayerPiP)
+            ? EpisodeTransitionBackgroundTaskLease(name: "BeixiaoguoEpisodeTransition")
+            : nil
+        defer { backgroundLease?.finish() }
+#endif
+
         generation += 1
         let requestGeneration = generation
         resetPlaybackPresentationState(
@@ -2127,8 +2139,10 @@ public final class PlayerManager: ObservableObject {
         // AVPlayer and then fetch the same Range data again for the custom core.
         endVideoFrameCapture()
         clearObservers()
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        if !preserveAVPlayerPiP {
+            avPlayer.pause()
+            avPlayer.replaceCurrentItem(with: nil)
+        }
         fallbackAVPlayerItem = nil
         currentVideoOutput = nil
         currentVideoOutputItem = nil
@@ -2138,7 +2152,12 @@ public final class PlayerManager: ObservableObject {
         activeLoader?.cancelPreload()
         isPlaying = false
 
-        await stopCustomMP4EngineAndWait()
+        if preserveCustomPiP {
+            // Keep the PiP session and its display layer while the next stream is resolved.
+            customMP4Engine?.pause()
+        } else {
+            await stopCustomMP4EngineAndWait()
+        }
         guard requestGeneration == generation else { return }
 
         let outgoingIndex = currentIndex
@@ -2302,26 +2321,48 @@ public final class PlayerManager: ObservableObject {
             duration = 0
             lastProgressWriteSecond = -Double.infinity
 
+            if preserveCustomPiP {
+                await stopCustomMP4EnginePreservingPiPAndWait()
+                guard requestGeneration == generation else { return }
+            }
+
+            let effectiveAutoplay: Bool
+            if sceneIsBackgrounded &&
+               !isCustomSampleBufferPiPActive &&
+               !isCustomSampleBufferPiPStarting &&
+               !isAVPlayerPiPActive {
+                effectiveAutoplay = false
+                if shouldAutoplay { shouldResumeAfterBackground = true }
+            } else {
+                effectiveAutoplay = shouldAutoplay
+            }
+
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
                 using: newLoader,
                 resumeAt: resumeAt,
                 generation: requestGeneration,
-                shouldAutoplay: shouldAutoplay
+                shouldAutoplay: effectiveAutoplay
             )
             guard requestGeneration == generation else { return }
 
             if customEngineActivated {
-                if !shouldAutoplay {
+                if !effectiveAutoplay {
                     customMP4Engine?.pause()
                     avPlayer.pause()
                     isPlaying = false
                 }
             } else {
+                if retainedCustomPiPContext != nil ||
+                   isCustomSampleBufferPiPActive ||
+                   isCustomSampleBufferPiPStarting {
+                    activeCustomEngineBox.set(nil)
+                    teardownCustomSampleBufferPiPSession(clearDisplayLayer: true)
+                }
                 let fallbackActivated = try await activateAVPlayerFallbackItem(
                     item,
                     generation: requestGeneration,
                     resumeAt: resumeAt,
-                    shouldResume: shouldAutoplay,
+                    shouldResume: effectiveAutoplay,
                     resumePath: "resume_new_item"
                 )
                 guard requestGeneration == generation else { return }
@@ -2334,6 +2375,12 @@ public final class PlayerManager: ObservableObject {
             schedulePrewarm()
         } catch {
             guard requestGeneration == generation else { return }
+            // If the outgoing engine was already torn down for a layer-preserving
+            // transition but the new item failed, release the now-unusable PiP source.
+            if retainedCustomPiPContext != nil && customMP4Engine == nil {
+                activeCustomEngineBox.set(nil)
+                teardownCustomSampleBufferPiPSession(clearDisplayLayer: true)
+            }
             errorMessage = error.localizedDescription
             isPlaying = false
             onDiagnostic?("播放失败：\(error.localizedDescription)")
