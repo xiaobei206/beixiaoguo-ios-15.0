@@ -563,6 +563,389 @@ public final class AppModel: ObservableObject {
         return try await client.seasons(id)
     }
 
+    // MARK: - 本地追更预约
+
+    public func isFollowing(_ seriesID: String) -> Bool {
+        followUps.contains { item in
+            item.seriesID == seriesID || item.seasons.contains { $0.seriesID == seriesID }
+        }
+    }
+
+    /// Adds a local follow-up for the whole drama, including known grey seasons.
+    /// Returns false when it is already tracked or the local list has reached its cap.
+    @discardableResult
+    public func addFollowUp(for series: Series, album: Album?) -> Bool {
+        guard !isFollowing(series.id), followUps.count < 200 else {
+            appendDiagnostic("追更预约未添加：已存在或本地上限 200 部")
+            return false
+        }
+
+        var known = (album?.seasons ?? []).map { season in
+            FollowUpSeason(
+                seriesID: season.seriesId,
+                title: season.title,
+                number: season.index > 0 ? season.index : (followUpSeasonNumber(season.title) ?? 1),
+                episodeCount: season.episodeCount
+            )
+        }
+        if !known.contains(where: { $0.seriesID == series.id }) {
+            known.append(FollowUpSeason(
+                seriesID: series.id,
+                title: series.title,
+                number: series.seasonIndex > 0
+                    ? series.seasonIndex
+                    : (followUpSeasonNumber(series.title) ?? 1),
+                episodeCount: series.episodeCount
+            ))
+        }
+        known = Dictionary(known.map { ($0.seriesID, $0) }, uniquingKeysWith: { first, _ in first })
+            .values
+            .sorted { $0.number == $1.number ? $0.seriesID < $1.seriesID : $0.number < $1.number }
+
+        let item = FollowUp(
+            seriesID: series.id,
+            title: series.title,
+            coverURL: series.coverUrl,
+            seasons: known,
+            initialized: false
+        )
+        followUps.insert(item, at: 0)
+        persistFollowUpSnapshot()
+        appendDiagnostic("新增追更预约：\(series.title)，当前已预约 \(followUps.count) 部")
+        if followUpForegroundActive {
+            Task { @MainActor [weak self] in await self?.scanFollowUps(force: true) }
+        }
+        return true
+    }
+
+    public func removeFollowUp(seriesID: String) {
+        guard let item = followUps.first(where: {
+            $0.seriesID == seriesID || $0.seasons.contains { $0.seriesID == seriesID }
+        }) else { return }
+        followUps.removeAll { $0.seriesID == item.seriesID }
+        followUpNotices.removeAll { $0.rootSeriesID == item.seriesID }
+        if activeFollowUpNotice?.rootSeriesID == item.seriesID {
+            activeFollowUpNotice = nil
+        }
+        persistFollowUpSnapshot()
+        appendDiagnostic("取消追更预约：\(item.title)")
+        presentNextFollowUpNotice()
+    }
+
+    /// Scanning and alerts are enabled only while the app is in the foreground.
+    public func setFollowUpForegroundActive(_ active: Bool) {
+        followUpForegroundActive = active
+        if active {
+            presentNextFollowUpNotice()
+        } else {
+            // Keep undismissed notices queued so they can be shown on the next foreground.
+            activeFollowUpNotice = nil
+        }
+    }
+
+    public func dismissActiveFollowUpNotice() {
+        guard let active = activeFollowUpNotice else { return }
+        activeFollowUpNotice = nil
+        followUpNotices.removeAll { $0.key == active.key }
+        persistFollowUpSnapshot()
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.presentNextFollowUpNotice()
+        }
+    }
+
+    /// The app calls this immediately on foreground and then roughly every 15 minutes.
+    /// Season lists are checked in small batches; title search and release-calendar
+    /// queries are deliberately less frequent to avoid hammering the anonymous API.
+    public func scanFollowUps(force: Bool = false) async {
+        guard followUpForegroundActive,
+              !followUpScanRunning,
+              !followUps.isEmpty,
+              let client else { return }
+
+        let startedAt = Date()
+        if !force && startedAt.timeIntervalSince(followUpLastScanStartedAt) < 120 { return }
+        followUpLastScanStartedAt = startedAt
+        followUpScanRunning = true
+        isScanningFollowUps = true
+        var discovered: [FollowUpNotice] = []
+        defer {
+            isScanningFollowUps = false
+            followUpScanRunning = false
+        }
+
+        let batch = followUps.sorted { $0.lastCheckedAt < $1.lastCheckedAt }.prefix(5)
+        for stored in batch {
+            guard followUpForegroundActive, !Task.isCancelled else { return }
+            guard var current = followUps.first(where: { $0.seriesID == stored.seriesID }) else { continue }
+            let checkedAt = Date()
+            let deepSearchDue = current.lastDeepSearchAt == .distantPast ||
+                checkedAt.timeIntervalSince(current.lastDeepSearchAt) >= 6 * 60 * 60
+            var observed: [FollowUpSeason] = []
+
+            if let album = try? await client.seasons(current.seriesID), !album.seasons.isEmpty {
+                observed.append(contentsOf: album.seasons.map { season in
+                    FollowUpSeason(
+                        seriesID: season.seriesId,
+                        title: season.title,
+                        number: season.index > 0 ? season.index : (followUpSeasonNumber(season.title) ?? 1),
+                        episodeCount: season.episodeCount
+                    )
+                })
+            }
+            if observed.isEmpty, !Task.isCancelled,
+               let series = try? await client.getSeries(current.seriesID) {
+                observed.append(FollowUpSeason(
+                    seriesID: series.id,
+                    title: series.title,
+                    number: series.seasonIndex > 0
+                        ? series.seasonIndex
+                        : (followUpSeasonNumber(series.title) ?? 1),
+                    episodeCount: series.episodeCount
+                ))
+            }
+
+            if deepSearchDue, !Task.isCancelled {
+                let root = followUpRootTitle(current.title)
+                if !root.isEmpty,
+                   let page = try? await client.search(root, options: SearchOptions(
+                        cursor: nil, pageSize: 20, tab: "剧集"
+                   )) {
+                    for summary in page.items {
+                        guard let number = followUpSeasonNumber(summary.title),
+                              number > 0,
+                              followUpSameSeriesTitle(current.title, summary.title) else { continue }
+                        observed.append(FollowUpSeason(
+                            seriesID: summary.id,
+                            title: summary.title,
+                            number: number,
+                            episodeCount: summary.episodeCount
+                        ))
+                    }
+                }
+            }
+            guard followUpForegroundActive, !Task.isCancelled else { return }
+
+            if observed.isEmpty {
+                current.lastCheckedAt = checkedAt
+                if deepSearchDue { current.lastDeepSearchAt = checkedAt }
+                replaceFollowUp(current)
+                continue
+            }
+
+            var previous: [String: FollowUpSeason] = [:]
+            for season in current.seasons where previous[season.seriesID] == nil {
+                previous[season.seriesID] = season
+            }
+            var merged = previous
+            var visited = Set<String>()
+            for candidate in observed where !candidate.seriesID.isEmpty && visited.insert(candidate.seriesID).inserted {
+                let old = previous[candidate.seriesID]
+                if !current.initialized {
+                    if let old {
+                        merged[candidate.seriesID] = FollowUpSeason(
+                            seriesID: candidate.seriesID,
+                            title: candidate.title.isEmpty ? old.title : candidate.title,
+                            number: candidate.number > 0 ? candidate.number : old.number,
+                            episodeCount: max(old.episodeCount, candidate.episodeCount)
+                        )
+                    } else {
+                        merged[candidate.seriesID] = candidate
+                    }
+                    continue
+                }
+
+                guard let old else {
+                    if candidate.number > current.maxSeasonNumber {
+                        let seasonLabel = "第 \(candidate.number) 季"
+                        let message = candidate.episodeCount > 0
+                            ? "\(seasonLabel)已上线，共 \(candidate.episodeCount) 集"
+                            : "发现\(seasonLabel)，目前还没有可播放集数"
+                        discovered.append(FollowUpNotice(
+                            key: candidate.episodeCount > 0
+                                ? "online:\(candidate.seriesID)"
+                                : "season:\(candidate.seriesID):appeared",
+                            rootSeriesID: current.seriesID,
+                            targetSeriesID: candidate.seriesID,
+                            title: candidate.title.isEmpty ? current.title : candidate.title,
+                            message: message,
+                            createdAt: checkedAt
+                        ))
+                    }
+                    merged[candidate.seriesID] = candidate
+                    continue
+                }
+
+                if candidate.episodeCount > old.episodeCount {
+                    let seasonLabel = "第 \(candidate.number) 季"
+                    let key: String
+                    let message: String
+                    if old.episodeCount <= 0 && candidate.episodeCount > 0 {
+                        key = "online:\(candidate.seriesID)"
+                        message = "\(seasonLabel)已上线，共 \(candidate.episodeCount) 集"
+                    } else {
+                        key = "episodes:\(candidate.seriesID):\(candidate.episodeCount)"
+                        message = "\(seasonLabel)新增剧集，目前共 \(candidate.episodeCount) 集"
+                    }
+                    discovered.append(FollowUpNotice(
+                        key: key,
+                        rootSeriesID: current.seriesID,
+                        targetSeriesID: candidate.seriesID,
+                        title: candidate.title.isEmpty ? old.title : candidate.title,
+                        message: message,
+                        createdAt: checkedAt
+                    ))
+                }
+                merged[candidate.seriesID] = FollowUpSeason(
+                    seriesID: candidate.seriesID,
+                    title: candidate.title.isEmpty ? old.title : candidate.title,
+                    number: candidate.number > 0 ? candidate.number : old.number,
+                    episodeCount: max(old.episodeCount, candidate.episodeCount)
+                )
+            }
+
+            current.seasons = merged.values.sorted {
+                $0.number == $1.number ? $0.seriesID < $1.seriesID : $0.number < $1.number
+            }
+            current.initialized = true
+            current.lastCheckedAt = checkedAt
+            if deepSearchDue { current.lastDeepSearchAt = checkedAt }
+            replaceFollowUp(current)
+        }
+
+        guard followUpForegroundActive, !Task.isCancelled else { return }
+        let announcementAge = followUpLastAnnouncementScanAt.map { Date().timeIntervalSince($0) } ?? .greatestFiniteMagnitude
+        let hasNewSubscription = followUpLastAnnouncementScanAt.map { last in
+            followUps.contains { $0.addedAt > last }
+        } ?? true
+        if followUpLastAnnouncementScanAt == nil ||
+           announcementAge >= 6 * 60 * 60 ||
+           (hasNewSubscription && announcementAge >= 10 * 60) {
+            discovered.append(contentsOf: await scanFollowUpReleaseCalendar(client: client))
+        }
+
+        let announcedTargets = Set(discovered.filter { $0.key.hasPrefix("preannounce:") }.map(\.targetSeriesID))
+        let deliver = discovered.filter {
+            !($0.key.hasSuffix(":appeared") && announcedTargets.contains($0.targetSeriesID))
+        }
+        queueFollowUpNotices(deliver)
+        appendDiagnostic("追更扫描完成：本轮检查 \(batch.count) 部，发现 \(deliver.count) 条新变化")
+    }
+
+    private func scanFollowUpReleaseCalendar(client: OpenhongguoClient) async -> [FollowUpNotice] {
+        guard followUpForegroundActive, !Task.isCancelled,
+              let firstPage = try? await client.newReleases(NewReleaseQuery(date: nil, cursor: nil)) else {
+            return []
+        }
+        var pages = [firstPage]
+        let today = followUpTodayKey()
+        var futureDates = Array(Set(firstPage.dates.filter { $0 > today })).sorted().prefix(7).map { $0 }
+        if futureDates.isEmpty {
+            futureDates = (1...7).compactMap { offset in
+                Calendar.current.date(byAdding: .day, value: offset, to: Date()).map { Self.followUpDateFormatter.string(from: $0) }
+            }
+        }
+        for date in futureDates {
+            guard followUpForegroundActive, !Task.isCancelled else { return [] }
+            if let page = try? await client.newReleases(NewReleaseQuery(date: date, cursor: nil)) {
+                pages.append(page)
+            }
+        }
+
+        var found: [FollowUpNotice] = []
+        let followed = followUps
+        for release in pages.flatMap(\.items).reduce(into: [NewRelease]()) { items, release in
+            if !items.contains(where: { $0.seriesId == release.seriesId }) { items.append(release) }
+        } {
+            for item in followed {
+                let known = item.seasons.first { $0.seriesID == release.seriesId }
+                guard known != nil || followUpSameSeriesTitle(item.title, release.title) else { continue }
+                guard let number = followUpSeasonNumber(release.title) ?? known?.number,
+                      known != nil || number > item.maxSeasonNumber else { continue }
+                let seasonLabel = "第 \(number) 季"
+                if release.online {
+                    if let known, known.episodeCount > 0 { continue }
+                    found.append(FollowUpNotice(
+                        key: "online:\(release.seriesId)",
+                        rootSeriesID: item.seriesID,
+                        targetSeriesID: release.seriesId,
+                        title: release.title.isEmpty ? item.title : release.title,
+                        message: "\(seasonLabel)已上线，可以开始观看",
+                        createdAt: Date()
+                    ))
+                } else if !release.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                            !release.heat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    var details: [String] = []
+                    let note = release.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let heat = release.heat.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !note.isEmpty { details.append(note) } else { details.append("官方已发布上线预告") }
+                    if !heat.isEmpty { details.append(heat) }
+                    found.append(FollowUpNotice(
+                        key: "preannounce:\(release.seriesId):\(note)",
+                        rootSeriesID: item.seriesID,
+                        targetSeriesID: release.seriesId,
+                        title: release.title.isEmpty ? item.title : release.title,
+                        message: "\(seasonLabel)：\(details.joined(separator: " · "))",
+                        createdAt: Date()
+                    ))
+                }
+            }
+        }
+        followUpLastAnnouncementScanAt = Date()
+        persistFollowUpSnapshot()
+        return found
+    }
+
+    private func replaceFollowUp(_ item: FollowUp) {
+        guard let index = followUps.firstIndex(where: { $0.seriesID == item.seriesID }) else { return }
+        followUps[index] = item
+        persistFollowUpSnapshot()
+    }
+
+    private func queueFollowUpNotices(_ incoming: [FollowUpNotice]) {
+        var seen = Set(followUpSeenNoticeKeys)
+        let additions = incoming.reduce(into: [FollowUpNotice]()) { result, notice in
+            guard !notice.key.isEmpty, seen.insert(notice.key).inserted else { return }
+            result.append(notice)
+            followUpSeenNoticeKeys.append(notice.key)
+        }
+        guard !additions.isEmpty else { return }
+        followUpSeenNoticeKeys = Array(followUpSeenNoticeKeys.suffix(500))
+        followUpNotices = Array((followUpNotices + additions).suffix(100))
+        persistFollowUpSnapshot()
+        presentNextFollowUpNotice()
+    }
+
+    private func presentNextFollowUpNotice() {
+        guard followUpForegroundActive, activeFollowUpNotice == nil else { return }
+        activeFollowUpNotice = followUpNotices.first
+    }
+
+    private func persistFollowUpSnapshot() {
+        storage.save(
+            FollowUpSnapshot(
+                items: followUps,
+                notices: followUpNotices,
+                seenNoticeKeys: followUpSeenNoticeKeys,
+                lastAnnouncementScanAt: followUpLastAnnouncementScanAt
+            ),
+            name: "follow-ups.json"
+        )
+    }
+
+    private func followUpTodayKey() -> String {
+        Self.followUpDateFormatter.string(from: Date())
+    }
+
+    private static let followUpDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyyMMdd"
+        return formatter
+    }()
+
     // MARK: - 本地收藏和历史
 
     public func toggleFavorite(_ item: LibraryItem) {
