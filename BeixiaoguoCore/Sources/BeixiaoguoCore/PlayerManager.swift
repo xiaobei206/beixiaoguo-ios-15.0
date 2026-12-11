@@ -7,6 +7,9 @@ import Darwin
 import Foundation
 import Openhongguo
 import BeixiaoguoPlaybackCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum PlayerDoubleSpeedState: Equatable {
     case off
@@ -112,6 +115,105 @@ enum PlaybackPrewarmPolicy {
     }
 }
 
+private struct CustomPiPRenderContext {
+    let clock: SampleBufferPlaybackClock
+    let videoRenderer: SampleBufferVideoRenderer
+}
+
+private struct CustomPiPTickSnapshot {
+    let engine: CustomMP4Engine
+    let sessionID: Int
+    let episodeID: String
+    let presentationGeneration: Int
+    let engineID: String
+    let wasPaused: Bool
+    let isPaused: Bool
+    let seconds: Double
+    let hasEnqueuedFirstFrame: Bool
+    let hasCommittedFirstFrame: Bool
+}
+
+/// Thread-safe indirection used by the long-lived PiP controller and its timer.
+private final class ActiveCustomEngineBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var engine: CustomMP4Engine?
+    private var sessionID = -1
+    private var episodeID = ""
+    private var presentationGeneration = -1
+    private var engineID = ""
+
+    func set(
+        _ engine: CustomMP4Engine?,
+        sessionID: Int = -1,
+        episodeID: String = "",
+        presentationGeneration: Int = -1,
+        engineID: String = ""
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.engine = engine
+        self.sessionID = sessionID
+        self.episodeID = episodeID
+        self.presentationGeneration = presentationGeneration
+        self.engineID = engineID
+    }
+
+    func snapshot() -> (
+        engine: CustomMP4Engine?,
+        sessionID: Int,
+        episodeID: String,
+        presentationGeneration: Int,
+        engineID: String
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (engine, sessionID, episodeID, presentationGeneration, engineID)
+    }
+
+    /// Serializes the timer's tick against clearing/replacing the current engine.
+    func displayTick() throws -> CustomPiPTickSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let engine else { return nil }
+        let wasPaused = engine.mediaClock.isPaused
+        _ = try engine.displayTick(refreshRate: 60)
+        return CustomPiPTickSnapshot(
+            engine: engine,
+            sessionID: sessionID,
+            episodeID: episodeID,
+            presentationGeneration: presentationGeneration,
+            engineID: engineID,
+            wasPaused: wasPaused,
+            isPaused: engine.mediaClock.isPaused,
+            seconds: engine.mediaClock.currentTime.seconds,
+            hasEnqueuedFirstFrame: engine.hasEnqueuedFirstFrame,
+            hasCommittedFirstFrame: engine.hasCommittedFirstFrame
+        )
+    }
+}
+
+#if canImport(UIKit)
+@MainActor
+private final class EpisodeTransitionBackgroundTaskLease {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.finish()
+            }
+        }
+    }
+
+    func finish() {
+        guard identifier != .invalid else { return }
+        let current = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(current)
+    }
+}
+#endif
+
 @MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
@@ -172,8 +274,11 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var presentationEngineID: String?
     @Published public private(set) var isCustomSampleBufferPiPActive = false
     @Published public private(set) var isCustomSampleBufferPiPStarting = false
+    @Published public private(set) var isAVPlayerPiPActive = false
     private var sampleBufferPiPSession: SampleBufferPiPSession?
-    private weak var sampleBufferPiPEngine: CustomMP4Engine?
+    private weak var sampleBufferPiPLayer: AVSampleBufferDisplayLayer?
+    private var retainedCustomPiPContext: CustomPiPRenderContext?
+    private let activeCustomEngineBox = ActiveCustomEngineBox()
     private let sampleBufferPiPDisplayPump = SampleBufferPiPDisplayPump()
     private var holdStartedFromLock = false
 
