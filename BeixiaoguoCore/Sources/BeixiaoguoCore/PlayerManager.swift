@@ -929,10 +929,20 @@ public final class PlayerManager: ObservableObject {
         await loadEpisode(at: index, resumeAt: safeResumeAt, saveCurrentProgress: false)
     }
 
+    public func setAVPlayerPictureInPictureActive(_ active: Bool) {
+        guard isAVPlayerPiPActive != active else { return }
+        isAVPlayerPiPActive = active
+        onDiagnostic?("AVPLAYER_PIP_STATE active=(active)")
+        if active {
+            restartPrewarmIfNeeded()
+        }
+    }
+
     public func nextEpisode() {
         guard currentIndex + 1 < episodeList.count else {
             saveProgress()
             completionMessage = "已经播放到最后一集"
+            sampleBufferPiPSession?.invalidatePlaybackState()
             return
         }
         Task { await loadEpisode(at: currentIndex + 1, resumeAt: 0) }
@@ -2030,6 +2040,7 @@ public final class PlayerManager: ObservableObject {
         clearDoubleSpeedStateForDismissal()
         generation += 1
         saveProgress()
+        isAVPlayerPiPActive = false
         let outgoingEngine = detachCustomMP4EngineForStop()
         let outgoingLoader = activeLoader
         let outgoingAsset = currentAsset
@@ -2723,7 +2734,9 @@ public final class PlayerManager: ObservableObject {
         )
 
         if avPlayer.currentItem !== item {
-            avPlayer.pause()
+            if !isAVPlayerPiPActive {
+                avPlayer.pause()
+            }
             clearObservers()
             prepareAVPlayerItemVideoOutput(item)
             avPlayer.replaceCurrentItem(with: item)
@@ -3245,7 +3258,7 @@ public final class PlayerManager: ObservableObject {
     private func restartPrewarmIfNeeded() {
         guard PlaybackPrewarmPolicy.shouldRestart(
             sceneIsBackgrounded: sceneIsBackgrounded,
-            pictureInPictureActive: isCustomSampleBufferPiPActive,
+            pictureInPictureActive: isCustomSampleBufferPiPActive || isAVPlayerPiPActive,
             pictureInPictureStarting: isCustomSampleBufferPiPStarting,
             playbackIsActive: playbackIsActivelyPlaying,
             hasCurrentEpisode: currentEpisode != nil,
