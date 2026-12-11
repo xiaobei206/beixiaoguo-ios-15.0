@@ -1599,15 +1599,9 @@ public final class PlayerManager: ObservableObject {
 
         engine.onFailure = nil
         engine.onPlaybackEnded = nil
-        sampleBufferPiPSession?.stop()
-        sampleBufferPiPSession = nil
-        sampleBufferPiPEngine = nil
-        isCustomSampleBufferPiPActive = false
-        isCustomSampleBufferPiPStarting = false
-        sampleBufferPiPDisplayPump.stop()
+        activeCustomEngineBox.set(nil)
+        teardownCustomSampleBufferPiPSession(clearDisplayLayer: true)
         customMP4Engine = nil
-        sampleBufferDisplayLayer = nil
-        sampleBufferPresentationSize = nil
         bindPlaybackPresentationIdentity(
             sessionID: requestGeneration,
             episodeID: observedEpisodeID ?? "UNKNOWN"
@@ -2433,12 +2427,18 @@ public final class PlayerManager: ObservableObject {
         let route = PlaybackEngineRouter.route(
             contentType: contentType,
             policy: labConfig.enginePolicy,
-            // StreamLoader decrypts and normalizes supported CENC progressive MP4 in memory.
-            // Let the real demuxer validate the clear byte stream; unsupported inputs fail closed.
-            customEngineEligible: loader != nil,
+            // Active AVPlayer PiP must retain its AVPlayerItem/playerLayer association.
+            customEngineEligible: loader != nil && !isAVPlayerPiPActive,
             failureReason: nil
         )
-        guard route.engine == .beixiaoguoPlaybackCore, let loader else {
+        guard !isAVPlayerPiPActive,
+              route.engine == .beixiaoguoPlaybackCore,
+              let loader else {
+            if isAVPlayerPiPActive {
+                customEngineFallbackReason = .customEngineUnavailable
+                customEngineFallbackDetail = "Active AVPlayer Picture-in-Picture stays on AVPlayer across episode switches"
+                return false
+            }
             let fallbackReason = route.fallbackReason ?? .customEngineUnavailable
             customEngineFallbackReason = fallbackReason
             switch fallbackReason {
@@ -2457,6 +2457,14 @@ public final class PlayerManager: ObservableObject {
         }
 
         let observedEpisodeID = currentEpisode?.id
+        let reusedPiPContext: CustomPiPRenderContext? =
+            (isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting)
+            ? retainedCustomPiPContext
+            : nil
+        let preservingPiPLayer = reusedPiPContext != nil &&
+            sampleBufferPiPSession != nil &&
+            sampleBufferDisplayLayer === reusedPiPContext?.videoRenderer.displayLayer
+
         let engine: CustomMP4Engine
         do {
 #if os(iOS)
@@ -2465,7 +2473,9 @@ public final class PlayerManager: ObservableObject {
             let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
             engine = try await CustomMP4Engine.open(
                 source: loader,
-                audioPitchAlgorithm: audioPitchAlgorithm
+                audioPitchAlgorithm: audioPitchAlgorithm,
+                playbackClock: reusedPiPContext?.clock,
+                videoRenderer: reusedPiPContext?.videoRenderer
             )
         } catch {
             guard requestGeneration == generation,
@@ -2564,8 +2574,21 @@ public final class PlayerManager: ObservableObject {
                 return false
             }
             // Only attach the renderer after engine.start and any saved-position seek succeed.
+            // Keep the exact layer alive when it is already the active PiP content source.
+            if !preservingPiPLayer {
+                sampleBufferDisplayLayer = nil
+                sampleBufferPresentationSize = nil
+            }
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
+            retainedCustomPiPContext = nil
+            activeCustomEngineBox.set(
+                engine,
+                sessionID: requestGeneration,
+                episodeID: observedEpisodeID ?? "UNKNOWN",
+                presentationGeneration: presentationGeneration,
+                engineID: activePlaybackEngineID
+            )
             prepareCustomSampleBufferPiPSessionIfNeeded()
             let itemDuration = engine.duration.seconds
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
