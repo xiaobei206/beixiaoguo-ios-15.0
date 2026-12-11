@@ -4,6 +4,7 @@ import BeixiaoguoCore
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var player: PlayerManager
     @State private var selectedTab = 0
 
@@ -52,6 +53,33 @@ struct RootView: View {
         .tint(Color(red: 0.25, green: 0.58, blue: 0.20))
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.player.handleMemoryWarning()
+        }
+        .task(id: scenePhase) {
+            let foreground = scenePhase == .active
+            model.setFollowUpForegroundActive(foreground)
+            guard foreground else { return }
+            await model.scanFollowUps()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+                } catch {
+                    break
+                }
+                guard !Task.isCancelled else { break }
+                await model.scanFollowUps()
+            }
+        }
+        .alert(item: Binding<FollowUpNotice?>(
+            get: { model.activeFollowUpNotice },
+            set: { value in
+                if value == nil { model.dismissActiveFollowUpNotice() }
+            }
+        )) { notice in
+            Alert(
+                title: Text(notice.title),
+                message: Text(notice.message),
+                dismissButton: .default(Text("知道了"))
+            )
         }
         // Present from the real app root, not from a 1×1 background UIKit view.
         .fullScreenCover(isPresented: playerPresentation) {
