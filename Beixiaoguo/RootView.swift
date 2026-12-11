@@ -88,5 +88,10 @@ struct RootView: View {
                 .environmentObject(model)
                 .interactiveDismissDisabled(true)
         }
+        .onChange(of: player.isPresented) { presented in
+            if !presented {
+                model.presentPendingFollowUpNoticeIfNeeded()
+            }
+        }
     }
 }
