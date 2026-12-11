@@ -463,6 +463,7 @@ from pathlib import Path
 
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
 lab = Path("Beixiaoguo/Views/PlaybackLabView.swift").read_text()
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
 start = manager.index("private func schedulePrewarm()")
 end = manager.index("private static func mib(", start)
 prewarm = manager[start:end]
@@ -476,7 +477,10 @@ demux_open = activation.index("let demuxer = try await MP4SampleTableDemuxer.ope
 generation_check = activation.index("guard requestGeneration == generation", demux_open)
 engine_construct = activation.index("engine = try CustomMP4Engine(", demux_open)
 assert demux_open < generation_check < engine_construct, "A stale episode must be rejected after demuxing and before binding the shared PiP clock/renderer."
-assert activation.index("if not_preservingPiPLayer") if False else True
+layer_guard = activation.index("if !preservingPiPLayer")
+start_play = activation.index("try engine.start(")
+assert layer_guard < start_play, "An active PiP display layer must not be cleared after engine startup begins."
+assert "if !preservingPiPLayer:\\n            sampleBufferDisplayLayer = nil\\n            sampleBufferPresentationSize = nil" in activation, "Only non-PiP transitions may publish a nil display layer."
 pitchStart = manager.index("public func setAudioPitchExperimentMode(")
 pitchEnd = manager.index("private func applyAudioPitchExperiment(", pitchStart)
 pitchSetter = manager[pitchStart:pitchEnd]
@@ -901,6 +905,9 @@ assert load.index("activateCustomMP4EngineIfEligible(") < load.index("activateAV
 assert "ios15_custom_core_preflight" not in load, "Do not ship the disproven speculative iOS 15 preflight."
 assert "waitUntilReadyToPlay(" not in load, "Automatic custom-first startup must not preflight AVPlayer."
 assert "await engine.stopAndWait()" in custom_activation, "Stale/failed custom pipelines must drain before fallback."
+sample_layer_host = screen[screen.index("private final class PlayerLayerView"):screen.index("private struct PlayerLayerSurface")]
+assert "playerLayer.player?.currentItem?.status == .readyToPlay" in sample_layer_host, "AVPlayer readiness must be rechecked against the replacement item's status."
+assert "(!ready || !self.isLoading)" in sample_layer_host, "An outgoing AVPlayer frame must not satisfy the incoming episode's loading gate."
 assert "await engine.stopAndWait()" in manager[manager.index("public func fallbackToAVPlayer("):manager.index("/// Explicit speed-menu selection")], "Runtime fallback must await old-engine teardown."
 assert "self.generation == observedGeneration" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "AVPlayer callbacks must be session-isolated."
 assert "self.fallbackAVPlayerItem === item" in manager[manager.index("private func installObservers(for item: AVPlayerItem)"):manager.index("private func saveProgress(at seconds: Double)")], "Item callbacks must be identity-isolated."
