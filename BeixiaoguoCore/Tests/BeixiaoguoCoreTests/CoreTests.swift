@@ -749,13 +749,23 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
 
     func testFollowUpSeasonTitlesNormalizeAndRejectDifferentShows() {
         XCTAssertEqual(followUpSeasonNumber("持械入宋：第三季"), 3)
+        XCTAssertEqual(followUpSeasonNumber("《持械入宋：第三季》"), 3)
+        XCTAssertEqual(followUpSeasonNumber("持械入宋（第二季）"), 2)
+        XCTAssertEqual(followUpSeasonNumber("持械入宋(2季)"), 2)
         XCTAssertEqual(followUpSeasonNumber("持械入宋 第 4 部"), 4)
         XCTAssertEqual(followUpSeasonNumber("持械入宋 第十二季"), 12)
         XCTAssertEqual(followUpRootTitle("持械入宋：第三季"), "持械入宋")
+        XCTAssertEqual(followUpRootTitle("《持械入宋：第三季》"), "持械入宋")
+        XCTAssertEqual(followUpRootTitle("持械入宋（第二季）"), "持械入宋")
         XCTAssertTrue(followUpSameSeriesTitle("持械入宋：第一季", "持械入宋 第三季"))
+        XCTAssertTrue(followUpSameSeriesTitle("《持械入宋：第一季》", "持械入宋（第三季）"))
         XCTAssertTrue(followUpSameSeriesTitle("浅浅归聿", "浅浅归聿第二季"))
         XCTAssertFalse(followUpSameSeriesTitle("浅浅归聿", "浅浅归来第二季"))
         XCTAssertNil(followUpSeasonNumber("浅浅归聿"))
+        XCTAssertNil(followUpSeasonNumber("长安四季"))
+        XCTAssertNil(followUpSeasonNumber("花开两季"))
+        XCTAssertNil(followUpSeasonNumber("大明六部"))
+        XCTAssertNil(followUpSeasonNumber("持械入宋 第零季"))
     }
 
     func testFollowUpSnapshotRoundTripsSubscriptionsAndNoticeDeduplication() throws {
