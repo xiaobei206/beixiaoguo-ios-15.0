@@ -747,6 +747,59 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         XCTAssertEqual(migrated.enginePolicy, .automatic)
     }
 
+    func testFollowUpSeasonTitlesNormalizeAndRejectDifferentShows() {
+        XCTAssertEqual(followUpSeasonNumber("持械入宋：第三季"), 3)
+        XCTAssertEqual(followUpSeasonNumber("持械入宋 第 4 部"), 4)
+        XCTAssertEqual(followUpSeasonNumber("持械入宋 第十二季"), 12)
+        XCTAssertEqual(followUpRootTitle("持械入宋：第三季"), "持械入宋")
+        XCTAssertTrue(followUpSameSeriesTitle("持械入宋：第一季", "持械入宋 第三季"))
+        XCTAssertTrue(followUpSameSeriesTitle("浅浅归聿", "浅浅归聿第二季"))
+        XCTAssertFalse(followUpSameSeriesTitle("浅浅归聿", "浅浅归来第二季"))
+        XCTAssertNil(followUpSeasonNumber("浅浅归聿"))
+    }
+
+    func testFollowUpSnapshotRoundTripsSubscriptionsAndNoticeDeduplication() throws {
+        let addedAt = Date(timeIntervalSince1970: 1_796_000_000)
+        let checkedAt = Date(timeIntervalSince1970: 1_796_000_600)
+        let item = FollowUp(
+            seriesID: "root-id",
+            title: "短剧名第一季",
+            coverURL: "https://example.invalid/cover.jpg",
+            seasons: [
+                FollowUpSeason(seriesID: "root-id", title: "短剧名第一季", number: 1, episodeCount: 12),
+                FollowUpSeason(seriesID: "next-id", title: "短剧名第二季", number: 2, episodeCount: 0)
+            ],
+            initialized: true,
+            addedAt: addedAt,
+            lastCheckedAt: checkedAt,
+            lastDeepSearchAt: checkedAt
+        )
+        let notice = FollowUpNotice(
+            key: "online:next-id",
+            rootSeriesID: "root-id",
+            targetSeriesID: "next-id",
+            title: "短剧名第二季",
+            message: "第二季已上线，共 8 集",
+            createdAt: checkedAt
+        )
+        let snapshot = FollowUpSnapshot(
+            items: [item],
+            notices: [notice],
+            seenNoticeKeys: ["online:next-id"],
+            lastAnnouncementScanAt: checkedAt
+        )
+
+        let data = try JSONEncoder().encode(snapshot)
+        let restored = try JSONDecoder().decode(FollowUpSnapshot.self, from: data)
+        XCTAssertEqual(restored.items.count, 1)
+        XCTAssertEqual(restored.items[0].seriesID, "root-id")
+        XCTAssertEqual(restored.items[0].seasons.map(\.seriesID), ["root-id", "next-id"])
+        XCTAssertEqual(restored.items[0].seasons[1].episodeCount, 0)
+        XCTAssertEqual(restored.notices.map(\.key), ["online:next-id"])
+        XCTAssertEqual(restored.seenNoticeKeys, ["online:next-id"])
+        XCTAssertEqual(restored.lastAnnouncementScanAt?.timeIntervalSince1970 ?? 0, checkedAt.timeIntervalSince1970, accuracy: 0.001)
+    }
+
     func testAVPlayerPiPStateUpdatesAndResetsOnDismiss() async {
         await MainActor.run {
             let manager = PlayerManager(client: nil)
