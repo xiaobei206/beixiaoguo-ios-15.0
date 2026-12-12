@@ -48,7 +48,7 @@ struct AboutView: View {
                     Divider().overlay(Color.primary.opacity(0.08))
                     infoRow("Minimum iOS", "iOS 15.0+")
                     Divider().overlay(Color.primary.opacity(0.08))
-                    infoRow("Content SDK", "openhongguo 1.0.8")
+                    infoRow("Content SDK", "openhongguo 1.1.0")
                 }
                 .padding(.horizontal, 16)
                 .background(

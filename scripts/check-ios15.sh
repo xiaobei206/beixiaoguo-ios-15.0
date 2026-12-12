@@ -19,9 +19,9 @@ EXPECTED_BUILD_VERSION="${RELEASE_VERSION##*.}"
 }
 grep -q 'IPHONEOS_DEPLOYMENT_TARGET: "15.0"' project.yml || { echo "missing explicit iOS 15.0 deployment target"; exit 1; }
 grep -q '.iOS(.v15)' BeixiaoguoCore/Package.swift || { echo "Core package must support iOS 15"; exit 1; }
-grep -q 'exact: "1.0.8"' BeixiaoguoCore/Package.swift || { echo "SDK must be pinned to exact 1.0.8"; exit 1; }
+grep -q 'exact: "1.1.0"' BeixiaoguoCore/Package.swift || { echo "SDK must be pinned to exact 1.1.0"; exit 1; }
 # xcodebuild -resolvePackageDependencies verifies the checksum declared by
-# Openhongguo v1.0.8's own binaryTarget manifest.
+# Openhongguo v1.1.0's own binaryTarget manifest.
 
 if grep -R -n -E '@Observable|@Bindable|NavigationStack|NavigationSplitView|LabeledContent|ContentUnavailableView|presentationDetents|toolbarBackground|toolbarColorScheme|scrollContentBackground|containerRelativeFrame|safeAreaPadding|fontWeight|^[[:space:]]*Tab\(' Beixiaoguo BeixiaoguoCore/Sources --include='*.swift'; then
   echo "Found an API that is unavailable on the iOS 15 baseline."
@@ -1469,7 +1469,7 @@ assert new_releases.count("DateFormatter()") == 3
 assert "if sendingID == nil { onDismiss() }" not in tv_handoff
 assert tv_handoff.count("Button { onDismiss() } label: {") >= 2
 assert "if loading && results.isEmpty" in search
-assert 'infoRow("Content SDK", "openhongguo 1.0.8")' in about
+assert 'infoRow("Content SDK", "openhongguo 1.1.0")' in about
 assert "children(of: edts, bytes: b)" in demuxer
 load_block_start = window_cache.index("private func loadBlock(")
 load_block_end = window_cache.index("\n    }", load_block_start) + 6
