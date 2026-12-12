@@ -1,3 +1,10 @@
+## v1.0.64 · 升级 openhongguo v1.1.0（Build 64 · iOS 15.0+）
+
+- SwiftPM 精确依赖升级到自有正式 SDK v1.1.0（源码 commit `a2f0299e02a2a7a83d2a70de2ba3cff377d3c9a9`），并由 SwiftPM 校验该版本 XCFramework checksum。
+- 保留 iOS 15.0 最低部署目标、现有 Sample Buffer / AVPlayer 播放路径、CENC、收藏、观看历史和播放进度。
+- CI 重新执行 iOS 15 静态门禁、Swift 单测、真实匿名 SDK smoke test、模拟器 Release、Device Archive、SideStore IPA 结构和 SHA-256 校验。
+- 自动化通过不替代 iPhone 11 / iOS 15.7 与 iPhone 13 Pro Max iOS 15.x 的实际播放、弹幕、PiP 和切集验收。
+
 ## v1.0.63 · 新增追更预约与画中画连续切集修复（Build 63 · iOS 15.0+）
 
 - 新增本地「追更预约」：详情页可提前关注短剧，不依赖红果官方是否开放预约；灰色/未开放分集的后续季也可持续追踪。

@@ -77,7 +77,7 @@ jobs:
           xcodebuild -project Beixiaoguo.xcodeproj -scheme Beixiaoguo -showBuildSettings -json \
             | python3 scripts/check-xcode-settings.py
 
-      - name: Resolve SDK v1.0.8 and verify SwiftPM checksum
+      - name: Resolve SDK v1.1.0 and verify SwiftPM checksum
         run: xcodebuild -resolvePackageDependencies -project Beixiaoguo.xcodeproj -scheme Beixiaoguo
 
       - name: Deterministic unit tests
