@@ -58,8 +58,8 @@ public final class TVHandoffManager: ObservableObject {
                     guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
                     switch state {
                     case .ready: self.isSearching = true
-                    case .waiting(let error): self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\\(error.localizedDescription)"
-                    case .failed(let error): self.errorMessage = "无法搜索接力设备：\\(error.localizedDescription)"
+                    case .waiting(let error): self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\(error.localizedDescription)"
+                    case .failed(let error): self.errorMessage = "无法搜索接力设备：\(error.localizedDescription)"
                     case .cancelled: break
                     default: break
                     }
@@ -74,7 +74,7 @@ public final class TVHandoffManager: ObservableObject {
                     let model = Self.txtValue(result, key: "model")
                     let code = Self.txtValue(result, key: "code")
                     let stableID = deviceID.isEmpty ? name : deviceID
-                    let detail = [manufacturer, model, code.isEmpty ? "" : "编号 \\(code)"]
+                    let detail = [manufacturer, model, code.isEmpty ? "" : "编号 \(code)"]
                         .filter { !$0.isEmpty }.joined(separator: " · ")
                     return TVDevice(id: deviceType + ":" + stableID, deviceID: stableID,
                                     displayName: label.isEmpty ? name : label, detail: detail,
@@ -89,7 +89,7 @@ public final class TVHandoffManager: ObservableObject {
                     self.isSearching = false
                 }
             }
-            browser.start(queue: DispatchQueue(label: "beixiaoguo.handoff.discovery.\\(deviceType)"))
+            browser.start(queue: DispatchQueue(label: "beixiaoguo.handoff.discovery.\(deviceType)"))
         }
     }
     public func stopDiscovery() {

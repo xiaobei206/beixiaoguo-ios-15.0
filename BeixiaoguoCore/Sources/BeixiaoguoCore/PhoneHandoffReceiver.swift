@@ -42,7 +42,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
             txt["code"] = shortCode
             txt["protocol"] = "1"
             newListener.service = NWListener.Service(
-                name: "Beixiaoguo-\\(shortCode)",
+                name: "Beixiaoguo-\(shortCode)",
                 type: "_kaixinguo-handoff._tcp",
                 domain: nil,
                 txtRecord: txt

@@ -572,17 +572,17 @@ public final class AppModel: ObservableObject {
             async let episodesRequest = fetchEpisodes(seriesID)
             let (series, episodes) = try await (seriesRequest, episodesRequest)
             guard let index = episodes.firstIndex(where: { $0.number == episode }) else {
-                return (false, "本机片库中找不到第 \\(episode) 集")
+                return (false, "本机片库中找不到第 \(episode) 集")
             }
-            guard episodes[index].playable else { return (false, "第 \\(episode) 集当前不可播放") }
+            guard episodes[index].playable else { return (false, "第 \(episode) 集当前不可播放") }
             let album: Album? = (series.isMultiSeason || !series.relatedAlbumId.isEmpty)
                 ? (try? await fetchSeasons(seriesID)) : nil
             await player.play(series: series, episodes: episodes, at: index,
                               resumeAt: Double(positionMs) / 1000.0, album: album)
-            appendDiagnostic("收到接力任务：series=\\(seriesID)，episode=\\(episode)，positionMs=\\(positionMs)")
-            return (true, "已接收，正在加载第 \\(episode) 集")
+            appendDiagnostic("收到接力任务：series=\(seriesID)，episode=\(episode)，positionMs=\(positionMs)")
+            return (true, "已接收，正在加载第 \(episode) 集")
         } catch {
-            appendDiagnostic("接力任务加载失败：series=\\(seriesID)，episode=\\(episode)，error=\\(error.localizedDescription)")
+            appendDiagnostic("接力任务加载失败：series=\(seriesID)，episode=\(episode)，error=\(error.localizedDescription)")
             return (false, error.localizedDescription)
         }
     }
