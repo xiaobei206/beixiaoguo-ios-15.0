@@ -15,10 +15,10 @@ on:
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: beixiaoguo-ios15-fast-${{ github.workflow }}-${{ github.ref }}
+  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
