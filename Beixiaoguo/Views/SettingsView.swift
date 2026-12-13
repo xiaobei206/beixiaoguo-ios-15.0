@@ -5,6 +5,7 @@ import BeixiaoguoCore
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("beixiaoguo.appearance") private var appearance = "system"
+    @AppStorage("beixiaoguo.handoff.receiveEnabled") private var handoffReceiveEnabled = false
     @State private var copied = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var confirmReset = false
@@ -20,6 +21,11 @@ struct SettingsView: View {
                     Text("深色").tag("dark")
                 }
                 .pickerStyle(.segmented)
+            }
+            Section("设备接力") {
+                Toggle("接收接力播放", isOn: $handoffReceiveEnabled)
+                Text(handoffReceiveEnabled ? "应用在前台时，附近设备可以将剧集、集数和进度接力到本机。" : "关闭时不广播本机接力服务。媒体地址和解密密钥不会通过接力协议传输。")
+                    .font(.footnote).foregroundColor(.secondary)
             }
             Section("播放") {
                 NavigationLink(destination: PlaybackLabView(player: model.player, playbackLab: model.playbackLab)) { Label("播放实验室", systemImage: "waveform.path.ecg") }

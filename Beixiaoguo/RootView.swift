@@ -6,6 +6,8 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var player: PlayerManager
+    @AppStorage("beixiaoguo.handoff.receiveEnabled") private var handoffReceiveEnabled = false
+    @StateObject private var handoffReceiver = PhoneHandoffReceiver()
     @State private var selectedTab = 0
 
     init(player: PlayerManager) {
@@ -51,6 +53,9 @@ struct RootView: View {
                 .tag(4)
         }
         .tint(Color(red: 0.25, green: 0.58, blue: 0.20))
+        .onAppear { syncHandoffReceiver() }
+        .onChange(of: scenePhase) { _ in syncHandoffReceiver() }
+        .onChange(of: handoffReceiveEnabled) { _ in syncHandoffReceiver() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.player.handleMemoryWarning()
         }
@@ -92,6 +97,21 @@ struct RootView: View {
             if !presented {
                 model.presentPendingFollowUpNoticeIfNeeded()
             }
+        }
+    }
+
+    private func syncHandoffReceiver() {
+        handoffReceiver.onPlay = { seriesID, episode, positionMs in
+            Task { @MainActor in
+                let (_, message) = await model.receiveHandoff(seriesID: seriesID, episode: episode, positionMs: positionMs)
+                if !message.isEmpty { model.lastError = message }
+            }
+        }
+        handoffReceiver.onError = { message in model.lastError = "接力服务启动失败：" + message }
+        if scenePhase == .active && handoffReceiveEnabled {
+            handoffReceiver.start()
+        } else {
+            handoffReceiver.stop()
         }
     }
 }

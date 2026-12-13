@@ -1,3 +1,9 @@
+## v1.0.65 · 手机与电视通用接力（Build 65 · iOS 15.0+）
+
+- 设备发现同时搜索 hongguoTV 电视和已开启接收的手机，发送端统一使用 protocol v1。
+- “设置与诊断”新增接收接力开关；开启时仅在 App 前台广播手机接力服务，收到任务后由本机 openhongguo 重新解析剧集和分集。
+- 接力只传剧集 ID、集数与播放进度，不传媒体 URL 或解密密钥。
+
 ## v1.0.64 · 升级 openhongguo v1.1.0（Build 64 · iOS 15.0+）
 
 - SwiftPM 精确依赖升级到自有正式 SDK v1.1.0（源码 commit `a2f0299e02a2a7a83d2a70de2ba3cff377d3c9a9`），并由 SwiftPM 校验该版本 XCFramework checksum。
