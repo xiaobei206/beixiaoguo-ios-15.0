@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}
+  group: beixiaoguo-ios15-fast-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -58,10 +58,15 @@ jobs:
           fi
 
       - name: Inspect toolchain
+        timeout-minutes: 12
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           xcodebuild -version
           swift --version
-          brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
           xcodegen --version
 
       - name: Generate icon and Xcode project
