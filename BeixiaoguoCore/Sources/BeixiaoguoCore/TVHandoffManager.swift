@@ -7,6 +7,7 @@ public struct TVDevice: Identifiable {
     public let deviceID: String
     public let displayName: String
     public let detail: String
+    public let deviceType: String
     fileprivate let endpoint: NWEndpoint
 }
 
@@ -38,7 +39,8 @@ public final class TVHandoffManager: ObservableObject {
     @Published public private(set) var devices: [TVDevice] = []
     @Published public private(set) var isSearching = false
     @Published public private(set) var errorMessage: String?
-    private var browser: NWBrowser?
+    private var browsers: [NWBrowser] = []
+    private var discoveryResults: [String: [TVDevice]] = [:]
 
     public init() {}
 
@@ -47,64 +49,60 @@ public final class TVHandoffManager: ObservableObject {
         devices = []
         errorMessage = nil
         isSearching = true
-        let browser = NWBrowser(for: .bonjour(type: "_hongguotv._tcp.", domain: nil), using: .tcp)
-        self.browser = browser
-
-        browser.stateUpdateHandler = { [weak self, weak browser] state in
-            Task { @MainActor in
-                guard let self, let browser, self.browser === browser else { return }
-                switch state {
-                case .ready:
-                    self.isSearching = true
-                case .waiting(let error):
-                    self.errorMessage = "局域网电视发现正在等待网络或本地网络权限：\(error.localizedDescription)"
-                    self.isSearching = false
-                case .failed(let error):
-                    self.errorMessage = "无法搜索电视：\(error.localizedDescription)"
-                    self.isSearching = false
-                case .cancelled:
-                    self.isSearching = false
-                default:
-                    break
+        let serviceTypes = [("_hongguotv._tcp.", "tv"), ("_kaixinguo-handoff._tcp.", "phone")]
+        for (serviceType, deviceType) in serviceTypes {
+            let browser = NWBrowser(for: .bonjour(type: serviceType, domain: nil), using: .tcp)
+            browsers.append(browser)
+            browser.stateUpdateHandler = { [weak self, weak browser] state in
+                Task { @MainActor in
+                    guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
+                    switch state {
+                    case .ready: self.isSearching = true
+                    case .waiting(let error): self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\\(error.localizedDescription)"
+                    case .failed(let error): self.errorMessage = "无法搜索接力设备：\\(error.localizedDescription)"
+                    case .cancelled: break
+                    default: break
+                    }
                 }
             }
-        }
-
-        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
-            let found = results.compactMap { result -> TVDevice? in
-                guard case let .service(name, _, _, _) = result.endpoint else { return nil }
-                let deviceID = Self.txtValue(result, key: "deviceid")
-                let label = Self.txtValue(result, key: "label")
-                let manufacturer = Self.txtValue(result, key: "manufacturer")
-                let model = Self.txtValue(result, key: "model")
-                let code = Self.txtValue(result, key: "code")
-                let stableID = deviceID.isEmpty ? name : deviceID
-                let detail = [manufacturer, model, code.isEmpty ? "" : "编号 \(code)"]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                return TVDevice(id: stableID, deviceID: stableID,
-                                displayName: label.isEmpty ? name : label,
-                                detail: detail, endpoint: result.endpoint)
-            }
-            Task { @MainActor in
-                guard let self, let browser, self.browser === browser else { return }
-                self.devices = found.sorted {
-                    $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+                let found = results.compactMap { result -> TVDevice? in
+                    guard case let .service(name, _, _, _) = result.endpoint else { return nil }
+                    let deviceID = Self.txtValue(result, key: "deviceid")
+                    let label = Self.txtValue(result, key: "label")
+                    let manufacturer = Self.txtValue(result, key: "manufacturer")
+                    let model = Self.txtValue(result, key: "model")
+                    let code = Self.txtValue(result, key: "code")
+                    let stableID = deviceID.isEmpty ? name : deviceID
+                    let detail = [manufacturer, model, code.isEmpty ? "" : "编号 \\(code)"]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                    return TVDevice(id: deviceType + ":" + stableID, deviceID: stableID,
+                                    displayName: label.isEmpty ? name : label, detail: detail,
+                                    deviceType: deviceType, endpoint: result.endpoint)
                 }
-                self.isSearching = false
+                Task { @MainActor in
+                    guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
+                    self.discoveryResults[deviceType] = found
+                    var byID: [String: TVDevice] = [:]
+                    for item in self.discoveryResults.values.flatMap({ $0 }) { byID[item.id] = item }
+                    self.devices = byID.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+                    self.isSearching = false
+                }
             }
+            browser.start(queue: DispatchQueue(label: "beixiaoguo.handoff.discovery.\\(deviceType)"))
         }
-        browser.start(queue: DispatchQueue(label: "beixiaoguo.tv.discovery"))
     }
-
     public func stopDiscovery() {
-        let oldBrowser = browser
-        browser = nil
-        oldBrowser?.stateUpdateHandler = nil
-        oldBrowser?.browseResultsChangedHandler = nil
-        oldBrowser?.cancel()
+        let oldBrowsers = browsers
+        browsers.removeAll()
+        discoveryResults.removeAll()
+        oldBrowsers.forEach { browser in
+            browser.stateUpdateHandler = nil
+            browser.browseResultsChangedHandler = nil
+            browser.cancel()
+        }
         isSearching = false
     }
-
     public func send(to device: TVDevice, seriesID: String, episode: Int, positionMs: Int64) async throws
         -> (accepted: Bool, message: String) {
         guard !seriesID.isEmpty, episode > 0 else {
