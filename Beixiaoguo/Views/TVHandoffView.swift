@@ -57,15 +57,15 @@ struct TVHandoffView: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 11) {
-                Image(systemName: "tv")
+                Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 42, height: 42)
                     .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("选择电视").font(.title3.bold()).foregroundColor(.primary)
-                    Text("附近的 hongguoTV").font(.caption).foregroundColor(.secondary)
+                    Text("选择接力设备").font(.title3.bold()).foregroundColor(.primary)
+                    Text("附近可接力的手机和电视").font(.caption).foregroundColor(.secondary)
                 }
                 Spacer(minLength: 6)
                 Button { onDismiss() } label: {
@@ -78,7 +78,7 @@ struct TVHandoffView: View {
                 .accessibilityLabel("关闭")
             }
 
-            Text("搜索正在运行的 hongguoTV。选择电视后将交接剧集和播放进度。")
+            Text("搜索开启接力服务的手机或电视，将剧集、集数和播放进度交接到目标设备。")
                 .font(.subheadline).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -97,18 +97,18 @@ struct TVHandoffView: View {
             if sendingID != nil {
                 HStack(spacing: 11) {
                     ProgressView().tint(.white)
-                    Text("正在交给电视播放…").font(.subheadline).foregroundColor(.secondary)
+                    Text("正在发起设备接力…").font(.subheadline).foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if scanning && manager.devices.isEmpty {
                 HStack(spacing: 11) {
                     ProgressView().tint(.white)
-                    Text("正在搜索局域网电视…").font(.subheadline).foregroundColor(.secondary)
+                    Text("正在搜索局域网接力设备…").font(.subheadline).foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             } else if manager.devices.isEmpty && resultMessage == nil {
-                Text("没有发现电视。请先在电视上打开 hongguoTV，再重新搜索。")
+                Text("没有发现接力设备。请在目标设备开启接力播放，并确保处于同一 Wi-Fi 网络。")
                     .font(.subheadline).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,7 +164,7 @@ struct TVHandoffView: View {
             sendTask = Task { @MainActor in await send(to: device) }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "tv")
+                Image(systemName: device.deviceType == "phone" ? "iphone" : "tv")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(.white.opacity(0.92))
                     .frame(width: 42, height: 42)
@@ -172,7 +172,7 @@ struct TVHandoffView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(device.displayName).font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary).lineLimit(1)
-                    Text(device.detail.isEmpty ? "附近的 hongguoTV" : device.detail)
+                    Text(device.detail.isEmpty ? (device.deviceType == "phone" ? "附近的手机" : "附近的电视") : device.detail)
                         .font(.caption).foregroundColor(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 6)
@@ -202,7 +202,7 @@ struct TVHandoffView: View {
             guard !Task.isCancelled else { return }
             if manager.devices.isEmpty && scanning {
                 scanning = false
-                resultMessage = "暂时没有发现电视。请确认 hongguoTV 已打开，并检查手机和电视是否连接同一个 Wi-Fi。"
+                resultMessage = "暂时没有发现接力设备。请确认目标设备已开启接力播放，并检查是否连接同一个 Wi-Fi。"
                 resultAccepted = false
             }
         }
@@ -212,7 +212,7 @@ struct TVHandoffView: View {
     private func send(to device: TVDevice) async {
         guard let seriesID = player.currentSeriesID, let episode = player.currentEpisode else {
             resultAccepted = false
-            resultMessage = "请先播放一集，再交给电视"
+            resultMessage = "请先播放一集，再发起设备接力"
             return
         }
 
