@@ -1,7 +1,6 @@
 import Foundation
 import Network
 import Combine
-import UIKit
 
 /// Foreground-only receiver for the shared protocol-v1 playback handoff.
 @MainActor
@@ -39,7 +38,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
             txt["deviceid"] = deviceID
             txt["label"] = "贝小果 iOS"
             txt["manufacturer"] = "Apple"
-            txt["model"] = UIDevice.current.model
+            txt["model"] = "iPhone/iPad"
             txt["code"] = shortCode
             txt["protocol"] = "1"
             newListener.service = NWListener.Service(
