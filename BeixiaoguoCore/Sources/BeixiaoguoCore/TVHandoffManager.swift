@@ -77,11 +77,11 @@ public final class TVHandoffManager: ObservableObject {
                     let isPhone = deviceType == "phone"
                     let displayName = HandoffDeviceIdentity.relayDisplayName(
                         label: label, manufacturer: manufacturer, model: model,
-                        isPhone: isPhone, serviceName: name,
+                        isPhone: isPhone, serviceName: name
                     )
                     let detail = HandoffDeviceIdentity.relayDetail(
                         displayName: displayName, manufacturer: manufacturer, model: model,
-                        shortCode: code, isPhone: isPhone,
+                        shortCode: code, isPhone: isPhone
                     )
                     return TVDevice(id: deviceType + ":" + stableID, deviceID: stableID,
                                     displayName: displayName, detail: detail,
