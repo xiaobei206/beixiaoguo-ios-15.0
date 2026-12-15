@@ -9,7 +9,7 @@ let package = Package(
         .library(name: "BeixiaoguoPlaybackCore", targets: ["BeixiaoguoPlaybackCore"])
     ],
     dependencies: [
-        .package(url: "https://github.com/xiaobei206/openhongguo.git", exact: "1.1.0")
+        .package(url: "https://github.com/xiaobei206/openhongguo.git", exact: "1.1.3")
     ],
     targets: [
         .target(name: "CENC"),
