@@ -1,3 +1,9 @@
+## v1.0.68 · OpenHongGuo v1.1.3 明文媒体 DRM 误判修复（Build 68）
+
+- SwiftPM 精确锁定自有正式 SDK v1.1.3，使用该版本 Release 的 OpenhongguoCore.xcframework，并由 SwiftPM 校验 checksum。
+- 修复明文 video_tab 视频因遗留字段 `gear_des_key` / `check_info` 被误识别为 DRM、继而因缺少内容密钥而无法进入播放器的问题；真正加密媒体的标记与 CENC 路径保持不变。
+- CI 验证 SDK 单元测试、在线匿名 SDK smoke test、iOS Simulator 构建、iOS Device Archive 与产物 SHA-256。CI 通过不替代真实 iPhone 的播放、切集、PiP 实机验收。
+
 ## v1.0.67 · 修复 iOS 接力设备发现与接收（Build 67 · iOS 15.0+）
 
 - 修复 Bonjour 接力服务名中错误转义的字符串插值，让 Android 能正确发现正在前台运行并开启接收的贝小果 iOS 设备。
