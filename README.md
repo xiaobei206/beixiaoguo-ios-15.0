@@ -1,3 +1,9 @@
+## v1.0.69 · 接力设备名称改为真实机型（Build 69）
+
+- 接力广播使用硬件标识映射具体 iPhone 型号，例如 iPhone 11、iPhone 13 Pro Max，不再统一显示“贝小果 iOS / iPhone/iPad”。
+- 设备发现兼容旧版 Android 手机广播，支持将常见 Redmi K 系列代号映射为市场名称；手机名称已是机型时，详情行只显示既有编号。
+- 保留 iOS 15.0 最低部署目标、设备 ID、编号生成方式、protocol v1 和原有播放行为；不增加自定义别名。
+
 ## v1.0.68 · OpenHongGuo v1.1.3 明文媒体 DRM 误判修复（Build 68）
 
 - SwiftPM 精确锁定自有正式 SDK v1.1.3，使用该版本 Release 的 OpenhongguoCore.xcframework，并由 SwiftPM 校验 checksum。

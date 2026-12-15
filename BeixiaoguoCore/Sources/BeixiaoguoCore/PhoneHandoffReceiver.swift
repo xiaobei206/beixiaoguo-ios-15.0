@@ -34,11 +34,12 @@ public final class PhoneHandoffReceiver: ObservableObject {
         guard listener == nil else { return }
         do {
             let newListener = try NWListener(using: .tcp)
+            let deviceModel = HandoffDeviceIdentity.currentModelName
             var txt = NWTXTRecord()
             txt["deviceid"] = deviceID
-            txt["label"] = "贝小果 iOS"
+            txt["label"] = deviceModel
             txt["manufacturer"] = "Apple"
-            txt["model"] = "iPhone/iPad"
+            txt["model"] = deviceModel
             txt["code"] = shortCode
             txt["protocol"] = "1"
             newListener.service = NWListener.Service(

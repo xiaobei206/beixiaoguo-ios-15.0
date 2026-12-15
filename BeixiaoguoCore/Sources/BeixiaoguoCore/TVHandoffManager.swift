@@ -74,10 +74,17 @@ public final class TVHandoffManager: ObservableObject {
                     let model = Self.txtValue(result, key: "model")
                     let code = Self.txtValue(result, key: "code")
                     let stableID = deviceID.isEmpty ? name : deviceID
-                    let detail = [manufacturer, model, code.isEmpty ? "" : "编号 \(code)"]
-                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                    let isPhone = deviceType == "phone"
+                    let displayName = HandoffDeviceIdentity.relayDisplayName(
+                        label: label, manufacturer: manufacturer, model: model,
+                        isPhone: isPhone, serviceName: name,
+                    )
+                    let detail = HandoffDeviceIdentity.relayDetail(
+                        displayName: displayName, manufacturer: manufacturer, model: model,
+                        shortCode: code, isPhone: isPhone,
+                    )
                     return TVDevice(id: deviceType + ":" + stableID, deviceID: stableID,
-                                    displayName: label.isEmpty ? name : label, detail: detail,
+                                    displayName: displayName, detail: detail,
                                     deviceType: deviceType, endpoint: result.endpoint)
                 }
                 Task { @MainActor in
