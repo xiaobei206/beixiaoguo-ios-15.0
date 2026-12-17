@@ -1,12 +1,12 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.71（Build 71 · iOS 15.0+；方案 B 无黑屏/控制栏修复与 RAM 预热保护）
+## 当前版本：v1.0.72（Build 72 · iOS 15.0+；切集取消保留 RAM 与固定工具链）
 
-本版修复方案 B 副核提升期间的黑屏遮罩与显示层重插、自动连播控制栏抑制、双核失败回退、切集准备与正文 RAM 预取的冲突，并补齐跨季分页和元数据、切清晰度/设备重置/睡眠定时/后台生命周期清理，以及播放实验室预设和接力超时文案。
+本版补齐方案 A/B 准备中被取消时对已缓存同季 loader 的保留，并将 CI 的 XcodeGen 安装改成上游固定版本预编译包及 SHA-256 校验，避免在 Intel macOS runner 上现场编译依赖。
 
-SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.71 / Build 71，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
+SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.72 / Build 72，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
 
-CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；重点检查方案 A/B 连续切集、自动控制栏、正文 RAM 缓存增长、跨季续播、声音/画面交接、PiP、前后台恢复和内存压力。
+CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；重点检查方案 A/B 连续切集、自动控制栏、RAM 缓存增长、跨季续播、声音/画面交接、PiP、前后台恢复和内存压力。
 
 ## v1.0.70 正式 Release 核验
 

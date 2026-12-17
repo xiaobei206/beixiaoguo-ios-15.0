@@ -4225,8 +4225,9 @@ private extension PlayerManager {
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
         transitionPrepareGeneration &+= 1
+        let prepareWasInFlight = transitionPrepareInFlight
         transitionPrepareInFlight = false
-        transitionPreparingTargetIndex = nil
+        if !prepareWasInFlight { transitionPreparingTargetIndex = nil }
         transitionNoNextEpisodeID = nil
         transitionRetryAfterUptime = 0
         standbySampleBufferDisplayLayer = nil
@@ -4572,9 +4573,41 @@ private extension PlayerManager {
         var candidateAsset: AVURLAsset?
         var candidateStandby: CustomMP4Engine?
         var candidatePrefetchIndex: Int?
+        var candidateEpisodeID: String?
         var candidateWasExistingPrefetch = false
         var candidateStreamKey: String?
         var candidatePlaybackResult: Openhongguo.PlaybackResult?
+        func restoreOrDiscardCandidateResources() {
+            transitionPreparingTargetIndex = nil
+            guard let index = candidatePrefetchIndex,
+                  self.currentSeries?.id == currentSeries.id,
+                  self.episodeList.indices.contains(index),
+                  self.episodeList[index].id == candidateEpisodeID else {
+                candidateAsset?.cancelLoading()
+                candidateLoader?.invalidate()
+                candidateAsset = nil
+                candidateLoader = nil
+                return
+            }
+            if let result = candidatePlaybackResult {
+                self.prefetchedResults[index] = result
+                self.prefetchedResultTimestamps[index] = Date()
+            }
+            if candidateWasExistingPrefetch,
+               self.prefetchLoaders[index] == nil,
+               let loader = candidateLoader {
+                self.prefetchLoaders[index] = loader
+                if let key = candidateStreamKey { self.prefetchedStreamURLs[index] = key }
+                if let asset = candidateAsset { self.prefetchedAssets[index] = asset }
+                candidateLoader = nil
+                candidateAsset = nil
+                return
+            }
+            candidateAsset?.cancelLoading()
+            candidateLoader?.invalidate()
+            candidateAsset = nil
+            candidateLoader = nil
+        }
         defer {
             if transitionPrepareGeneration == prepareGeneration {
                 transitionPrepareInFlight = false
@@ -4610,6 +4643,7 @@ private extension PlayerManager {
                 : "正在预排第 \(target.episodes[target.index].number) 集…"
 
             let episode = target.episodes[target.index]
+            candidateEpisodeID = episode.id
             let result: Openhongguo.PlaybackResult
             if !target.isCrossSeason, let cached = takeFreshPrefetchedResult(for: target.index) {
                 result = cached
@@ -4680,8 +4714,7 @@ private extension PlayerManager {
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
                   (self.currentEpisode?.id ?? "") == currentEpisodeID else {
-                candidateAsset?.cancelLoading()
-                candidateLoader?.invalidate()
+                restoreOrDiscardCandidateResources()
                 return
             }
 
@@ -4700,8 +4733,7 @@ private extension PlayerManager {
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
                   (self.currentEpisode?.id ?? "") == currentEpisodeID else {
-                candidateAsset?.cancelLoading()
-                candidateLoader?.invalidate()
+                restoreOrDiscardCandidateResources()
                 return
             }
 
@@ -4736,9 +4768,11 @@ private extension PlayerManager {
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
                   (self.currentEpisode?.id ?? "") == currentEpisodeID else {
-                if let candidateStandby { await candidateStandby.stopAndWait() }
-                candidateAsset?.cancelLoading()
-                candidateLoader?.invalidate()
+                if let candidateStandby {
+                    candidateStandby.onFailure = nil
+                    await candidateStandby.stopAndWait()
+                }
+                restoreOrDiscardCandidateResources()
                 return
             }
 
@@ -4805,45 +4839,9 @@ private extension PlayerManager {
                 standby.onFailure = nil
                 await standby.stopAndWait()
             }
+            restoreOrDiscardCandidateResources()
             guard generation == expectedGeneration,
-                  transitionPrepareGeneration == prepareGeneration else {
-                if candidateWasExistingPrefetch,
-                   let index = candidatePrefetchIndex,
-                   self.currentSeries?.id == currentSeries.id,
-                   episodeList.indices.contains(index),
-                   prefetchLoaders[index] == nil,
-                   let loader = candidateLoader {
-                    prefetchLoaders[index] = loader
-                    if let key = candidateStreamKey { prefetchedStreamURLs[index] = key }
-                    if let result = candidatePlaybackResult { prefetchedResults[index] = result }
-                    prefetchedResultTimestamps[index] = Date()
-                    if let asset = candidateAsset { prefetchedAssets[index] = asset }
-                } else {
-                    candidateAsset?.cancelLoading()
-                    candidateLoader?.invalidate()
-                }
-                return
-            }
-            if let index = candidatePrefetchIndex, episodeList.indices.contains(index),
-               let result = candidatePlaybackResult {
-                prefetchedResults[index] = result
-                prefetchedResultTimestamps[index] = Date()
-            }
-            if candidateWasExistingPrefetch,
-               let index = candidatePrefetchIndex,
-               episodeList.indices.contains(index),
-               prefetchLoaders[index] == nil,
-               let loader = candidateLoader {
-                prefetchLoaders[index] = loader
-                if let key = candidateStreamKey { prefetchedStreamURLs[index] = key }
-                if let asset = candidateAsset { prefetchedAssets[index] = asset }
-                candidateLoader = nil
-                candidateAsset = nil
-            } else {
-                candidateAsset?.cancelLoading()
-            }
-            candidateLoader?.invalidate()
-            transitionPreparingTargetIndex = nil
+                  transitionPrepareGeneration == prepareGeneration else { return }
             transitionRetryAfterUptime = ProcessInfo.processInfo.systemUptime + 1.5
             transitionStatus = "下集准备失败，稍后重试；届时回退常规切集"
             onDiagnostic?("切集预热失败，保留常规切集路径：\(error.localizedDescription)")

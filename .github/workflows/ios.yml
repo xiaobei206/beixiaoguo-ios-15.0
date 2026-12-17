@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}
+  group: beixiaoguo-ios15-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -58,14 +58,20 @@ jobs:
           fi
 
       - name: Inspect toolchain
-        timeout-minutes: 12
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
+        timeout-minutes: 5
         run: |
+          set -euo pipefail
           xcodebuild -version
           swift --version
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            TMP_DIR="$(mktemp -d)"
+            ARCHIVE="$TMP_DIR/xcodegen.zip"
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" --output "$ARCHIVE"
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $ARCHIVE" | shasum -a 256 -c -
+            unzip -q "$ARCHIVE" -d "$TMP_DIR"
+            mkdir -p "$HOME/.local"
+            "$TMP_DIR/xcodegen/install.sh" "$HOME/.local"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
           xcodegen --version
 
