@@ -71,6 +71,7 @@ jobs:
             unzip -q "$ARCHIVE" -d "$TMP_DIR"
             mkdir -p "$HOME/.local"
             "$TMP_DIR/xcodegen/install.sh" "$HOME/.local"
+            export PATH="$HOME/.local/bin:$PATH"
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
           xcodegen --version
