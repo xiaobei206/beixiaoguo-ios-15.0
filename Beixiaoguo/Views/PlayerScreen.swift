@@ -302,6 +302,12 @@ struct PlayerScreen: View {
             clearCommittedIncomingFrameIfReady()
             evaluateDanmakuOverlayGate(trigger: "episode-identity-changed")
         }
+        .onChange(of: player.sleepTimerDidFire) { didFire in
+            guard didFire else { return }
+            sleepChoice = .off
+            flashMessage("本集播放结束，已按定时设置暂停")
+            player.setStopAtEpisodeEnd(false)
+        }
         .onChange(of: player.playbackSessionGeneration) { _ in
             evaluateDanmakuOverlayGate(trigger: "playback-session-changed")
         }

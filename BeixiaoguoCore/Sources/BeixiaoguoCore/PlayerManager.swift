@@ -297,6 +297,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var duration: Double = 0
     @Published public private(set) var isPlaying = false
     @Published public private(set) var stopAtEpisodeEnd = false
+    @Published public private(set) var sleepTimerDidFire = false
     @Published public private(set) var danmaku: [Danmaku] = []
     @Published public private(set) var danmakuGeneration = 0
     @Published public private(set) var danmakuRevision = 0
@@ -1010,6 +1011,7 @@ public final class PlayerManager: ObservableObject {
     /// Stops at the authoritative end-of-stream callback rather than polling the last second of media time.
     public func setStopAtEpisodeEnd(_ enabled: Bool) {
         stopAtEpisodeEnd = enabled
+        if enabled { sleepTimerDidFire = false }
     }
 
     /// Anonymous identity changes invalidate prefetched SDK results and media objects, while preserving the active episode.
@@ -2332,7 +2334,7 @@ public final class PlayerManager: ObservableObject {
             releaseAllPrefetches(clearActive: false)
         }
         if saveCurrentProgress, currentEpisode != nil { saveProgress() }
-        onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episodeList[index].number)")
+        onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episode.number)")
 
         defer {
             if requestGeneration == generation { isLoading = false }
@@ -3227,6 +3229,7 @@ public final class PlayerManager: ObservableObject {
 
         if stopAtEpisodeEnd {
             stopAtEpisodeEnd = false
+            sleepTimerDidFire = true
             clearTransitionState(status: "播完本集定时已触发")
             pausePlayback()
             completionMessage = "本集播放结束，已按定时设置暂停"
