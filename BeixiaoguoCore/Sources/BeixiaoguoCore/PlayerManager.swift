@@ -756,6 +756,8 @@ public final class PlayerManager: ObservableObject {
     private var prewarmTaskID: UUID?
     private var prefetchLoaders: [Int: StreamLoader] = [:]
     private var prefetchedResults: [Int: PlaybackResult] = [:]
+    private var prefetchedResultTimestamps: [Int: Date] = [:]
+    private let prefetchedResultTTL: TimeInterval = 20 * 60
     private var prefetchedStreamURLs: [Int: String] = [:]
     private var prefetchedAssets: [Int: AVURLAsset] = [:]
     private var currentVideoOutput: AVPlayerItemVideoOutput?
@@ -795,6 +797,21 @@ public final class PlayerManager: ObservableObject {
     // continues to capture buffering/waiting while high-rate playback is stalled.
     private var highRateDiagnosticTimer: DispatchSourceTimer?
     private var highRateSampleTracker = PlaybackRateSampler()
+
+    deinit {
+        if let audioInterruptionObserver {
+            NotificationCenter.default.removeObserver(audioInterruptionObserver)
+        }
+        if let audioRouteChangeObserver {
+            NotificationCenter.default.removeObserver(audioRouteChangeObserver)
+        }
+        defaultRateObservation?.invalidate()
+        highRateDiagnosticTimer?.setEventHandler {}
+        highRateDiagnosticTimer?.cancel()
+        prewarmTask?.cancel()
+        transitionWatcherTask?.cancel()
+        danmakuTask?.cancel()
+    }
 
     init(client: OpenhongguoClient?) {
         self.client = client
@@ -2361,7 +2378,7 @@ public final class PlayerManager: ObservableObject {
                 newLoader = preparedCandidate.loader
                 newAsset = preparedCandidate.asset
             } else {
-                if let cached = prefetchedResults.removeValue(forKey: index) {
+                if let cached = takeFreshPrefetchedResult(for: index) {
                     result = cached
                 } else {
                     result = try await client.resolvePlayback(episode.id)
@@ -2435,6 +2452,7 @@ public final class PlayerManager: ObservableObject {
                 }
                 if let prevResult = outgoingResult {
                     prefetchedResults[outgoingIndex] = prevResult
+                    prefetchedResultTimestamps[outgoingIndex] = Date()
                 }
                 if let prevURL = outgoingStreamURL {
                     prefetchedStreamURLs[outgoingIndex] = canonicalMediaStreamKey(prevURL)
@@ -3698,12 +3716,13 @@ public final class PlayerManager: ObservableObject {
                         let episodeNumber = episode.number
                         do {
                             let result: PlaybackResult
-                            if let cached = self.prefetchedResults[nextIndex] {
+                            if let cached = self.freshPrefetchedResult(for: nextIndex) {
                                 result = cached
                             } else {
                                 result = try await client.resolvePlayback(episode.id)
                                 guard !Task.isCancelled, requestGeneration == self.generation, self.prewarmTaskID == runID else { break }
                                 self.prefetchedResults[nextIndex] = result
+                                self.prefetchedResultTimestamps[nextIndex] = Date()
                             }
 
                             guard let stream = selectPreferredStream(
@@ -4008,11 +4027,36 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+    private func freshPrefetchedResult(for index: Int) -> PlaybackResult? {
+        guard let result = prefetchedResults[index] else {
+            prefetchedResultTimestamps[index] = nil
+            return nil
+        }
+        let age = Date().timeIntervalSince(prefetchedResultTimestamps[index] ?? .distantPast)
+        guard age >= 0, age <= prefetchedResultTTL else {
+            prefetchedResults[index] = nil
+            prefetchedResultTimestamps[index] = nil
+            onDiagnostic?("第 \(episodeList.indices.contains(index) ? episodeList[index].number : index + 1) 集解析缓存已超过 20 分钟，重新获取播放地址")
+            return nil
+        }
+        return result
+    }
+
+    private func takeFreshPrefetchedResult(for index: Int) -> PlaybackResult? {
+        let result = freshPrefetchedResult(for: index)
+        if result != nil {
+            prefetchedResults[index] = nil
+            prefetchedResultTimestamps[index] = nil
+        }
+        return result
+    }
+
     private func removeStandby(at index: Int) {
         prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
         prefetchLoaders.removeValue(forKey: index)?.invalidate()
         prefetchedStreamURLs[index] = nil
         prefetchedResults[index] = nil
+        prefetchedResultTimestamps[index] = nil
     }
 
     private func pruneStandbyCachesForWindow() {
@@ -4084,6 +4128,7 @@ public final class PlayerManager: ObservableObject {
         for loader in prefetchLoaders.values { loader.invalidate() }
         prefetchLoaders.removeAll()
         prefetchedResults.removeAll()
+        prefetchedResultTimestamps.removeAll()
         prefetchedStreamURLs.removeAll()
         retainedEpisodes = []
         retainedCacheProgress = [:]
