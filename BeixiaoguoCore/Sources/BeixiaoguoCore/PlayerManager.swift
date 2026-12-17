@@ -773,6 +773,8 @@ public final class PlayerManager: ObservableObject {
     private var transitionWatcherTask: Task<Void, Never>?
     private var transitionPrepareInFlight = false
     private var transitionStartUptime: TimeInterval?
+    private var transitionNoNextEpisodeID: String?
+    private var transitionRetryAfterUptime: TimeInterval = 0
     private var lastProgressWriteSecond: Double = -Double.infinity
     private var playbackTelemetryEvents: [String] = []
     private let telemetryDateFormatter = ISO8601DateFormatter()
@@ -4112,6 +4114,8 @@ private extension PlayerManager {
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
         transitionPrepareInFlight = false
+        transitionNoNextEpisodeID = nil
+        transitionRetryAfterUptime = 0
         let prepared = preparedTransition
         preparedTransition = nil
         transitionStatus = status
@@ -4179,7 +4183,9 @@ private extension PlayerManager {
                 }
 
                 if !self.isLoading, self.playbackIsActivelyPlaying, self.preparedTransition == nil,
-                   !self.transitionPrepareInFlight {
+                   !self.transitionPrepareInFlight,
+                   self.transitionNoNextEpisodeID != watchedEpisodeID,
+                   ProcessInfo.processInfo.systemUptime >= self.transitionRetryAfterUptime {
                     let canUseDualRelay = config.transitionMode == .dualRelay &&
                         self.labConfig.enginePolicy == .automatic &&
                         self.customMP4Engine != nil &&
@@ -4195,6 +4201,20 @@ private extension PlayerManager {
                     if lead == 0 || remaining <= lead {
                         await self.prepareNextTransition(mode: effectiveMode, expectedGeneration: watchedGeneration)
                     }
+                }
+
+                let dualRelayStillSafe = config.transitionMode == .dualRelay &&
+                    self.labConfig.enginePolicy == .automatic &&
+                    self.customMP4Engine != nil &&
+                    self.currentStreamIsHLS == false &&
+                    !self.sceneIsBackgrounded &&
+                    !self.isCustomSampleBufferPiPActive &&
+                    !self.isCustomSampleBufferPiPStarting &&
+                    !self.isAVPlayerPiPActive
+                if let prepared = self.preparedTransition,
+                   prepared.mode == .dualRelay,
+                   !dualRelayStillSafe {
+                    self.clearTransitionState(status: "后台/PiP/内存保护：双核已释放，降级方案 A")
                 }
 
                 if let prepared = self.preparedTransition,
@@ -4232,6 +4252,8 @@ private extension PlayerManager {
                    config.relayPrerenderFirstFrame,
                    !prepared.standbyFirstFrameReady {
                     delay = 16_666_667
+                } else if self.transitionNoNextEpisodeID == watchedEpisodeID {
+                    delay = 1_000_000_000
                 } else if remaining <= 1.5 {
                     delay = 35_000_000
                 } else {
@@ -4360,8 +4382,9 @@ private extension PlayerManager {
         guard !transitionPrepareInFlight,
               preparedTransition == nil,
               generation == expectedGeneration,
-              currentEpisode != nil,
               let currentEpisodeID = currentEpisode?.id,
+              transitionNoNextEpisodeID != currentEpisodeID,
+              (force || ProcessInfo.processInfo.systemUptime >= transitionRetryAfterUptime),
               let currentSeries,
               let client else { return }
         transitionPrepareInFlight = true
@@ -4375,6 +4398,7 @@ private extension PlayerManager {
             guard generation == expectedGeneration,
                   self.currentEpisode?.id == currentEpisodeID else { return }
             guard let target else {
+                transitionNoNextEpisodeID = currentEpisodeID
                 transitionStatus = "已是最后一集"
                 return
             }
@@ -4536,7 +4560,8 @@ private extension PlayerManager {
             candidateAsset?.cancelLoading()
             candidateLoader?.invalidate()
             guard generation == expectedGeneration else { return }
-            transitionStatus = "下集准备失败，届时回退常规切集"
+            transitionRetryAfterUptime = ProcessInfo.processInfo.systemUptime + 1.5
+            transitionStatus = "下集准备失败，稍后重试；届时回退常规切集"
             onDiagnostic?("切集预热失败，保留常规切集路径：\(error.localizedDescription)")
         }
     }
