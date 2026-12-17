@@ -1,13 +1,12 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.58（Build 58 · iOS 15.0+；VT 丢帧 / latest-wins Seek / 跨剧 teardown 收尾）
+## 当前版本：v1.0.70（Build 70 · iOS 15.0+；A/B 自动切集预热与播放器生命周期加固）
 
-本版集中修复 VideoToolbox 丢帧样本与许可槽位泄漏、连续 Seek 误回退、失败路径未等待 decoder teardown、跨剧退场未串行化等播放器稳定性问题；同时收口 PiP 启动状态与 60Hz 驱动、预热/内存警告诊断、中文星期标签、投屏关闭、搜索分页 spinner、SDK 版本展示及 MP4/Range 取消处理。
+本版新增经典、队列预热和双引擎备播三种自动切集策略，并强化过期预热取消、跨季自动续播、MP4/CENC 输入边界、流加载取消、睡眠定时器及局域网接力的生命周期处理。方案 B 仅适用于受支持的渐进式 MP4 与安全前台场景；不满足条件时走常规播放路径。
 
-SwiftPM 仍精确锁定 `openhongguo v1.0.8`。版本号为 Marketing Version 1.0.58 / Build 58，最低部署目标保持 iOS 15.0。CI 将执行静态兼容性门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 元数据与 SHA-256 校验。
+SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.70 / Build 70，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
 
-CI 生成的 IPA 是未签名 SideStore 包。CI 通过不代表实机验收完成；请在目标 iPhone 上验证第一部退出后立即切第二部、连续切集、连续快进、PiP、前后台/音频恢复、HEVC 与弹幕表现。
-
+CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；请验证正常/自动切集、跨季、方案 A/B、声音交接、PiP、前后台恢复及内存压力。
 
 ## v1.0.56 正式 Release 核验
 
