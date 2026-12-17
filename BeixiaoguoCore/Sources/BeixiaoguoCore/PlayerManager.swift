@@ -751,6 +751,7 @@ public final class PlayerManager: ObservableObject {
     private var seekRequestID = 0
     private var pendingDismissTeardownTask: Task<Void, Never>?
     private var pendingDismissTeardownGeneration = 0
+    private var pendingStandbyCleanupTask: Task<Void, Never>?
     private var danmakuTask: Task<Void, Never>?
     private var danmakuRequestID = 0
     private var danmakuLoadStatus = "idle"
@@ -1042,10 +1043,11 @@ public final class PlayerManager: ObservableObject {
     /// Stops at the authoritative end-of-stream callback rather than polling the last second of media time.
     public func setStopAtEpisodeEnd(_ enabled: Bool) {
         stopAtEpisodeEnd = enabled
+        sleepTimerDidFire = false
         if enabled {
-            sleepTimerDidFire = false
             clearTransitionState(status: "播完本集定时已开启，已取消提前衔接", preserveLoaderToPrefetch: true)
         } else if currentEpisode != nil,
+                  playbackEndHandledGeneration != generation,
                   labConfig.transitionMode != .classic,
                   transitionWatcherTask == nil {
             startTransitionWatcher()
@@ -1180,7 +1182,12 @@ public final class PlayerManager: ObservableObject {
         return previewCIContext.createCGImage(scaled, from: scaled.extent.integral)
     }
 
+    public func consumeAutoNextChromeSuppression() {
+        lastTransitionWasAuto = false
+    }
+
     public func changeQuality(to definition: String) {
+        lastTransitionWasAuto = false
         guard currentDefinition != definition, currentSeries != nil else { return }
         preferredQuality = definition
         clearTransitionState(status: "切换清晰度，已重置下集预热", preserveLoaderToPrefetch: false)
@@ -2194,6 +2201,8 @@ public final class PlayerManager: ObservableObject {
     public func dismiss() {
         clearDoubleSpeedStateForDismissal()
         clearTransitionState(status: "播放器已关闭")
+        let standbyCleanup = pendingStandbyCleanupTask
+        pendingStandbyCleanupTask = nil
         generation += 1
         stopAtEpisodeEnd = false
         saveProgress()
@@ -2224,6 +2233,7 @@ public final class PlayerManager: ObservableObject {
         let teardownGeneration = pendingDismissTeardownGeneration
         pendingDismissTeardownTask = Task { @MainActor [weak self] in
             await previousTeardown?.value
+            await standbyCleanup?.value
             await outgoingEngine?.stopAndWait()
             outgoingAsset?.cancelLoading()
             outgoingLoader?.invalidate()
@@ -2262,9 +2272,14 @@ public final class PlayerManager: ObservableObject {
         at index: Int,
         resumeAt: Double,
         saveCurrentProgress: Bool = true,
-        shouldAutoplay: Bool = true
+        shouldAutoplay: Bool = true,
+        allowPreparedTransition: Bool = false
     ) async {
-        let preparedCandidate = preparedTransition.flatMap { candidate -> PreparedEpisodeTransition? in
+        if let cleanup = pendingStandbyCleanupTask {
+            await cleanup.value
+            pendingStandbyCleanupTask = nil
+        }
+        let preparedCandidate = allowPreparedTransition ? preparedTransition.flatMap { candidate -> PreparedEpisodeTransition? in
             guard candidate.sourceGeneration == generation,
                   candidate.sourceEpisodeID == (currentEpisode?.id ?? ""),
                   candidate.sourceSeriesID == (currentSeries?.id ?? ""),
@@ -2277,7 +2292,7 @@ public final class PlayerManager: ObservableObject {
                       episodeList[index].id == candidate.episode.id else { return nil }
             }
             return candidate
-        }
+        } : nil
         if preparedCandidate == nil {
             clearTransitionState(status: "准备资源已失效", preserveLoaderToPrefetch: true)
         } else {
@@ -2621,7 +2636,7 @@ public final class PlayerManager: ObservableObject {
                    oldEngine !== customMP4Engine {
                     let cleanupAsset = changesSeries ? outgoingAsset : nil
                     let cleanupLoader = changesSeries ? outgoingLoader : nil
-                    Task { @MainActor in
+                    pendingStandbyCleanupTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 80_000_000)
                         await oldEngine.stopAndWait()
                         cleanupAsset?.cancelLoading()
@@ -4225,9 +4240,8 @@ private extension PlayerManager {
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
         transitionPrepareGeneration &+= 1
-        let prepareWasInFlight = transitionPrepareInFlight
         transitionPrepareInFlight = false
-        if !prepareWasInFlight { transitionPreparingTargetIndex = nil }
+        transitionPreparingTargetIndex = nil
         transitionNoNextEpisodeID = nil
         transitionRetryAfterUptime = 0
         standbySampleBufferDisplayLayer = nil
@@ -4378,8 +4392,15 @@ private extension PlayerManager {
                             prepared.standbyFirstFrameReady = standby.hasEnqueuedFirstFrame &&
                                 (standby.audioPipeline?.isPrimed ?? true)
                         } catch {
+                            self.transitionRelayDisabledForEpisodeID = watchedEpisodeID
                             self.onDiagnostic?("双核副核预热失败，降级为方案 A：\(error.localizedDescription)")
-                            self.clearTransitionState(status: "副核预热失败，已降级方案 A")
+                            self.clearTransitionState(
+                                status: "副核预热失败，已降级方案 A",
+                                preserveLoaderToPrefetch: true
+                            )
+                            self.transitionRetryAfterUptime = ProcessInfo.processInfo.systemUptime + 2.0
+                            self.startTransitionWatcher()
+                            return
                         }
                     }
                     let ready = config.relayPrerenderFirstFrame
@@ -4396,7 +4417,9 @@ private extension PlayerManager {
                 }
 
                 let delay: UInt64
-                if let prepared = self.preparedTransition,
+                if !self.playbackIsActivelyPlaying {
+                    delay = 250_000_000
+                } else if let prepared = self.preparedTransition,
                    prepared.mode == .dualRelay,
                    config.relayPrerenderFirstFrame,
                    !prepared.standbyFirstFrameReady {
@@ -4435,7 +4458,7 @@ private extension PlayerManager {
                 self.advanceAutomatically()
                 return
             }
-            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
+            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0, allowPreparedTransition: true)
         }
     }
 
@@ -4457,7 +4480,7 @@ private extension PlayerManager {
                       self.lastTransitionWasAuto,
                       self.generation == sourceGeneration,
                       (self.currentEpisode?.id ?? "") == sourceEpisodeID else { return }
-                await self.loadEpisode(at: nextIndex, resumeAt: 0)
+                await self.loadEpisode(at: nextIndex, resumeAt: 0, allowPreparedTransition: true)
             }
             return
         }
@@ -4510,7 +4533,7 @@ private extension PlayerManager {
                 self.transitionStartUptime = nil
                 return
             }
-            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
+            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0, allowPreparedTransition: true)
         }
     }
 
@@ -4578,11 +4601,14 @@ private extension PlayerManager {
         var candidateStreamKey: String?
         var candidatePlaybackResult: Openhongguo.PlaybackResult?
         func restoreOrDiscardCandidateResources() {
-            transitionPreparingTargetIndex = nil
+            if transitionPrepareGeneration == prepareGeneration {
+                transitionPreparingTargetIndex = nil
+            }
             guard let index = candidatePrefetchIndex,
                   self.currentSeries?.id == currentSeries.id,
                   self.episodeList.indices.contains(index),
-                  self.episodeList[index].id == candidateEpisodeID else {
+                  self.episodeList[index].id == candidateEpisodeID,
+                  self.currentIndex != index else {
                 candidateAsset?.cancelLoading()
                 candidateLoader?.invalidate()
                 candidateAsset = nil
@@ -4653,7 +4679,10 @@ private extension PlayerManager {
             candidatePlaybackResult = result
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  (self.currentEpisode?.id ?? "") == currentEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else {
+                restoreOrDiscardCandidateResources()
+                return
+            }
             guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
                 throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
             }

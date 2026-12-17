@@ -5,7 +5,7 @@ import Combine
 /// Foreground-only receiver for the shared protocol-v1 playback handoff.
 @MainActor
 public final class PhoneHandoffReceiver: ObservableObject {
-    public var onPlay: ((String, Int, Int64) -> Void)?
+    public var onPlay: ((String, Int, Int64) async -> (Bool, String))?
     public var onError: ((String) -> Void)?
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "beixiaoguo.handoff.receiver")
@@ -145,13 +145,44 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             return
                         }
                         let duplicate = self.claimTransfer(request.transferID)
-                        finishAndReply(
-                            transferID: request.transferID,
-                            accepted: true,
-                            message: duplicate ? "接力请求已接收（重复请求未重复启动）" : "已接收，正在加载剧集"
-                        )
-                        if !duplicate {
-                            self.onPlay?(request.seriesID, request.episode, request.positionMs)
+                        if duplicate {
+                            finishAndReply(
+                                transferID: request.transferID,
+                                accepted: true,
+                                message: "接力请求已接收（重复请求未重复启动）"
+                            )
+                            return
+                        }
+                        guard let handler = self.onPlay else {
+                            finishAndReply(
+                                transferID: request.transferID,
+                                accepted: false,
+                                message: "本机接力接收端尚未就绪"
+                            )
+                            return
+                        }
+                        timeoutTask?.cancel()
+                        timeoutTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 25_000_000_000)
+                            guard let self, !Task.isCancelled, !finished else { return }
+                            finishAndReply(
+                                transferID: request.transferID,
+                                accepted: false,
+                                message: "本机加载接力剧集超时"
+                            )
+                        }
+                        Task { @MainActor [weak self] in
+                            let (accepted, message) = await handler(
+                                request.seriesID,
+                                request.episode,
+                                request.positionMs
+                            )
+                            guard let self, !finished else { return }
+                            finishAndReply(
+                                transferID: request.transferID,
+                                accepted: accepted,
+                                message: message
+                            )
                         }
                         return
                     }

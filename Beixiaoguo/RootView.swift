@@ -53,6 +53,36 @@ struct RootView: View {
                 .tag(4)
         }
         .tint(Color(red: 0.25, green: 0.58, blue: 0.20))
+        .overlay(alignment: .top) {
+            if let handoffError = model.lastError {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.white)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("接力未完成")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                        Text(handoffError)
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.92))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        model.lastError = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    .accessibilityLabel("关闭接力错误")
+                }
+                .padding(12)
+                .background(Color.red.opacity(0.94), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .zIndex(10)
+            }
+        }
         .onAppear { syncHandoffReceiver() }
         .onChange(of: scenePhase) { _ in syncHandoffReceiver() }
         .onChange(of: handoffReceiveEnabled) { _ in syncHandoffReceiver() }
@@ -102,10 +132,13 @@ struct RootView: View {
 
     private func syncHandoffReceiver() {
         handoffReceiver.onPlay = { seriesID, episode, positionMs in
-            Task { @MainActor in
-                let (accepted, message) = await model.receiveHandoff(seriesID: seriesID, episode: episode, positionMs: positionMs)
-                if !accepted { model.lastError = message }
-            }
+            let result = await model.receiveHandoff(
+                seriesID: seriesID,
+                episode: episode,
+                positionMs: positionMs
+            )
+            if !result.0 { model.lastError = result.1 }
+            return result
         }
         handoffReceiver.onError = { message in model.lastError = "接力服务启动失败：" + message }
         if scenePhase == .active && handoffReceiveEnabled {

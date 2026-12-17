@@ -50,6 +50,8 @@ struct PlayerScreen: View {
     @State private var lastSeekThumbnailRequest = 0.0
     @State private var dualLocked = false
     @State private var statusMessage: String?
+    @State private var statusMessageTask: Task<Void, Never>?
+    @State private var seekAutoHideTask: Task<Void, Never>?
     @State private var autoHideTask: Task<Void, Never>?
     @State private var transitionWaitTask: Task<Void, Never>?
     @State private var transitionWaitToken: UInt64 = 0
@@ -216,6 +218,10 @@ struct PlayerScreen: View {
             cancelTransitionWaitTask()
             episodeTransitionGeneration += 1
             autoHideTask?.cancel()
+            statusMessageTask?.cancel()
+            statusMessageTask = nil
+            seekAutoHideTask?.cancel()
+            seekAutoHideTask = nil
             holdSpeedTask?.cancel()
             player.endVideoFrameCapture()
             holdSpeedTask = nil
@@ -302,7 +308,12 @@ struct PlayerScreen: View {
                 cancelTransitionWaitTask()
                 episodeTransitionGeneration += 1
             }
-            let suppressAutoChrome = shouldSuppressAutoNextChrome
+            let isAutomaticEpisodeChange = player.lastTransitionWasAuto &&
+                lastNonNilEpisodeID != nil &&
+                newEpisodeID != nil &&
+                lastNonNilEpisodeID != newEpisodeID
+            let suppressAutoChrome = isAutomaticEpisodeChange &&
+                model.playbackLab.config.suppressControlsOnAutoNext
             if let newEpisodeID {
                 if let previousID = lastNonNilEpisodeID, previousID != newEpisodeID {
                     hideChromeAfterEpisodeChange = !suppressAutoChrome
@@ -321,6 +332,9 @@ struct PlayerScreen: View {
             } else {
                 controlsVisible = true
                 if player.isPlaying { scheduleAutoHide() }
+            }
+            if isAutomaticEpisodeChange {
+                player.consumeAutoNextChromeSuppression()
             }
             clearCommittedIncomingFrameIfReady()
             evaluateDanmakuOverlayGate(trigger: "episode-identity-changed")
@@ -2259,6 +2273,7 @@ struct PlayerScreen: View {
             gestureWasPlaying = player.isPlaying
             scheduleDoubleSpeedHold()
             if gestureMode == .revealOnly {
+                player.consumeAutoNextChromeSuppression()
                 controlsVisible = true
                 scheduleAutoHide()
                 return
@@ -2766,12 +2781,15 @@ struct PlayerScreen: View {
     }
 
     private func scheduleAutoHideAfterSeekResume() {
-        Task { @MainActor in
+        seekAutoHideTask?.cancel()
+        seekAutoHideTask = Task { @MainActor in
             var attempts = 0
-            while !player.isPlaying && attempts < 10 {
+            while !Task.isCancelled && !player.isPlaying && attempts < 10 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 attempts += 1
             }
+            guard !Task.isCancelled else { return }
+            seekAutoHideTask = nil
             scheduleAutoHide()
         }
     }
@@ -2855,14 +2873,17 @@ struct PlayerScreen: View {
     }
 
     private func flashMessage(_ message: String) {
+        statusMessageTask?.cancel()
         withAnimation(.easeInOut(duration: 0.16)) {
             statusMessage = message
             controlsVisible = true
         }
-        Task { @MainActor in
+        statusMessageTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             if statusMessage == message {
                 withAnimation(.easeInOut(duration: 0.16)) { statusMessage = nil }
+                statusMessageTask = nil
                 scheduleAutoHide()
             }
         }

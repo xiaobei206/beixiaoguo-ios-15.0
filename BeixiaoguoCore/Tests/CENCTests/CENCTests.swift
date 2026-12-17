@@ -25,6 +25,7 @@ import Testing
 enum Info {
     case senc // in a senc box inside stbl
     case sencSubsamples // in a senc box, with subsamples
+    case sencWithMalformedAux // senc is authoritative despite invalid aux metadata
     case saio // in mdat, which saiz sizes and saio places
 }
 
@@ -87,7 +88,7 @@ struct TestFile {
         let stco = fullBox("stco", u32(2) + u32(UInt32(chunkAt)) + u32(UInt32(second)))
         var protection: [UInt8] = []
         switch info {
-        case .senc, .sencSubsamples:
+        case .senc, .sencSubsamples, .sencWithMalformedAux:
             var body = u32(UInt32(n))
             for k in 0..<n {
                 body += ivs[k]
@@ -99,6 +100,10 @@ struct TestFile {
                 }
             }
             protection = fullBox(clear ? "free" : "senc", flags: info == .sencSubsamples ? 2 : 0, body)
+            if info == .sencWithMalformedAux {
+                protection += fullBox(clear ? "free" : "saiz", [8] + u32(UInt32(max(0, n - 1))))
+                protection += fullBox(clear ? "free" : "saio", u32(500_001))
+            }
         case .saio:
             protection = fullBox(clear ? "free" : "saiz", [8] + u32(UInt32(n)))
                 + fullBox(clear ? "free" : "saio", u32(1) + u32(UInt32(auxAt)))
@@ -115,7 +120,7 @@ struct TestFile {
     }
 }
 
-@Test(arguments: [Info.senc, .sencSubsamples, .saio])
+@Test(arguments: [Info.senc, .sencSubsamples, .sencWithMalformedAux, .saio])
 func decryptsWholeFile(info: Info) async throws {
     let s = TestFile(info: info)
     let layout = try await Layout.open(total: Int64(s.file.count), key: s.key, fetch: s.fetch)
@@ -127,7 +132,7 @@ func decryptsWholeFile(info: Info) async throws {
 
 /// Any range decrypts to the same bytes as the whole, as a player seeking
 /// through the stream needs.
-@Test(arguments: [Info.senc, .sencSubsamples, .saio])
+@Test(arguments: [Info.senc, .sencSubsamples, .sencWithMalformedAux, .saio])
 func decryptsInPieces(info: Info) async throws {
     let s = TestFile(info: info)
     let layout = try await Layout.open(total: Int64(s.file.count), key: s.key, fetch: s.fetch)
@@ -196,6 +201,27 @@ func decryptsInPieces(info: Info) async throws {
         return
     }
     malformed[typeOffset + 8] = 0
+    let fetch: Fetch = { offset, length in
+        Array(malformed[Int(offset)..<Int(offset + length)])
+    }
+    await #expect(throws: CENCError.self) {
+        try await Layout.open(total: Int64(malformed.count), key: source.key, fetch: fetch)
+    }
+}
+
+@Test func rejectsMismatchedSaizCountWithoutSenc() async throws {
+    let source = TestFile(info: .saio)
+    var malformed = source.file
+    let marker = Array("saiz".utf8)
+    guard let typeOffset = malformed.indices.first(where: { index in
+        index + marker.count <= malformed.count &&
+        Array(malformed[index..<(index + marker.count)]) == marker
+    }) else {
+        Issue.record("fixture is missing saiz")
+        return
+    }
+    let sampleCountOffset = typeOffset + 9
+    malformed.replaceSubrange(sampleCountOffset..<(sampleCountOffset + 4), with: u32(11))
     let fetch: Fetch = { offset, length in
         Array(malformed[Int(offset)..<Int(offset + length)])
     }

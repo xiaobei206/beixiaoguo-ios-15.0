@@ -827,3 +827,16 @@ public struct StandbyTransitionPolicy: Equatable {
         )
     }
 }
+
+
+/// Prevents a paused timeline from consuming more decoded frames after its first
+/// frame has been enqueued. A standby decoder is still allowed to enqueue frame one.
+public enum PlaybackFrameAdvancePolicy {
+    public static func shouldHoldAfterFirstFrame(
+        hasEnqueuedFirstFrame: Bool,
+        isUserPaused: Bool,
+        rate: Double
+    ) -> Bool {
+        hasEnqueuedFirstFrame && (isUserPaused || !rate.isFinite || rate <= 0)
+    }
+}

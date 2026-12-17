@@ -111,7 +111,11 @@ public final class TVHandoffManager: ObservableObject {
                     var byID: [String: TVDevice] = [:]
                     for item in self.discoveryResults.values.flatMap({ $0 }) { byID[item.id] = item }
                     self.devices = byID.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-                    self.isSearching = false
+                    if !self.devices.isEmpty {
+                        self.isSearching = false
+                    } else if self.failedServiceTypes.count >= serviceTypes.count {
+                        self.isSearching = false
+                    }
                 }
             }
             browser.start(queue: DispatchQueue(label: "beixiaoguo.handoff.discovery.\(deviceType)"))
@@ -153,6 +157,7 @@ public final class TVHandoffManager: ObservableObject {
                 var connected = false
                 var sendStarted = false
                 var completed = false
+                var waitingErrorDescription: String?
                 var responseBuffer = Data()
                 var connectTimeoutItem: DispatchWorkItem?
                 var replyTimeoutItem: DispatchWorkItem?
@@ -251,10 +256,9 @@ public final class TVHandoffManager: ObservableObject {
                             receiveLine()
                         })
                     case .waiting(let error):
-                        finish(.failure(TVHandoffError(
-                            message: "局域网连接正在等待网络：\(error.localizedDescription)",
-                            outcomeUnknown: requestSent
-                        )))
+                        // Bonjour endpoint resolution may briefly enter waiting before it is reachable.
+                        // Keep the bounded connect timeout alive instead of failing immediately.
+                        waitingErrorDescription = error.localizedDescription
                     case .failed(let error):
                         finish(.failure(TVHandoffError(
                             message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接电视：\(error.localizedDescription)",
@@ -270,7 +274,10 @@ public final class TVHandoffManager: ObservableObject {
                 connection.start(queue: queue)
                 let connectTimeout = DispatchWorkItem {
                     guard !completed, !connected else { return }
-                    finish(.failure(TVHandoffError(message: "连接电视超时（9 秒）", outcomeUnknown: false)))
+                    let detail = waitingErrorDescription.map {
+                        "连接电视超时（9 秒；网络等待原因：\($0)）"
+                    } ?? "连接电视超时（9 秒）"
+                    finish(.failure(TVHandoffError(message: detail, outcomeUnknown: requestSent)))
                 }
                 connectTimeoutItem = connectTimeout
                 queue.asyncAfter(deadline: .now() + 9, execute: connectTimeout)

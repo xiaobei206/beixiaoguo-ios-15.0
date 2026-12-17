@@ -115,6 +115,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
         var next: Int64 // where the next byte that arrives belongs
         let end: Int64 // past the last byte wanted
         var skip: Int64 = 0 // bytes to drop from a CDN that sent the whole file
+        var exactResponseLength = false
         let tries: Int // downloads of this range that broke off before
 
         init(request: RangeSink, task: URLSessionDataTask, source: Int, start: Int64, end: Int64,
@@ -851,11 +852,19 @@ extension StreamLoader: URLSessionDataDelegate {
         }
         switch http.statusCode {
         case 206:
-            if let cr = http.value(forHTTPHeaderField: "Content-Range"),
-               let first = cr.split(separator: " ").last?.split(separator: "-").first, Int64(first) != t.next {
+            guard let cr = http.value(forHTTPHeaderField: "Content-Range"),
+                  let rangeText = cr.split(separator: " ").last,
+                  let slash = rangeText.firstIndex(of: "/"),
+                  let dash = rangeText.firstIndex(of: "-"),
+                  dash < slash,
+                  let responseStart = Int64(rangeText[..<dash]),
+                  let responseEnd = Int64(rangeText[rangeText.index(after: dash)..<slash]),
+                  responseStart == t.next,
+                  responseEnd >= responseStart else {
                 completionHandler(.cancel)
                 return
             }
+            t.exactResponseLength = t.end > 0 && responseEnd == t.end - 1
         case 200:
             t.skip = t.next
         default:
@@ -873,7 +882,14 @@ extension StreamLoader: URLSessionDataDelegate {
             chunk = chunk.dropFirst(drop)
             t.skip -= Int64(drop)
         }
-        chunk = Data(chunk.prefix(Int(t.end - t.next)))
+        let remaining = t.end - t.next
+        if t.exactResponseLength && Int64(chunk.count) > remaining {
+            transfers[dataTask.taskIdentifier] = nil
+            dataTask.cancel()
+            t.request.finish(AppError("CDN 返回的 HTTP 206 数据超过 Content-Range"))
+            return
+        }
+        chunk = Data(chunk.prefix(Int(remaining)))
         guard !chunk.isEmpty else { return }
         file?.layout?.decrypt(&chunk, at: t.next)
         let more = t.request.respond(chunk)
@@ -882,7 +898,9 @@ extension StreamLoader: URLSessionDataDelegate {
         good = t.source
         if t.next >= t.end {
             transfers[dataTask.taskIdentifier] = nil
-            dataTask.cancel()
+            if !t.exactResponseLength {
+                dataTask.cancel()
+            }
             t.request.finish(nil)
         } else if !more {
             dataTask.suspend()
@@ -929,6 +947,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         var finished = false
         var totalSize: Int64 = 0
         var expectedCount = 0
+        var exactResponseLength = false
         var received = Data()
 
         init(start: Int64, end: Int64) {
@@ -992,7 +1011,11 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         }
     }
 
-    private func finish(_ state: FetchState, result: Result<Outcome, Error>) {
+    private func finish(
+        _ state: FetchState,
+        result: Result<Outcome, Error>,
+        cancelTask: Bool = true
+    ) {
         lock.lock()
         guard !state.finished else {
             lock.unlock()
@@ -1008,7 +1031,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         }
         lock.unlock()
 
-        task?.cancel()
+        if cancelTask { task?.cancel() }
         switch result {
         case .success(let value): continuation?.resume(returning: value)
         case .failure(let error): continuation?.resume(throwing: error)
@@ -1036,6 +1059,8 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
 
         let total: Int64
         let endExclusive: Int64
+        var responseRangeLength: Int64?
+        var exactResponseLength = false
         switch http.statusCode {
         case 206:
             guard
@@ -1057,6 +1082,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
             }
             total = parsedTotal
             endExclusive = min(parsedTotal, min(state.requestedEnd, responseEnd) + 1)
+            responseRangeLength = responseEnd - responseStart + 1
         case 200:
             // Only allow 200 fallback at offset 0 (head probe); reject non-zero offsets to avoid O(N^2) traffic.
             guard state.requestedStart == 0 else {
@@ -1079,6 +1105,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         }
 
         let expected = Int(max(0, endExclusive - state.requestedStart))
+        exactResponseLength = responseRangeLength == Int64(expected)
         guard expected > 0 else {
             completionHandler(.cancel)
             finish(state, result: .failure(AppError("CDN 返回的媒体文件长度不足")))
@@ -1093,6 +1120,7 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         }
         state.totalSize = total
         state.expectedCount = expected
+        state.exactResponseLength = exactResponseLength
         state.received.reserveCapacity(expected)
         lock.unlock()
         completionHandler(.allow)
@@ -1105,15 +1133,19 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
             return
         }
         let remaining = state.expectedCount - state.received.count
+        let overlongExactResponse = state.exactResponseLength && data.count > remaining
         if remaining > 0 && !data.isEmpty {
             state.received.append(data.prefix(remaining))
         }
-        let done = state.expectedCount > 0 && state.received.count >= state.expectedCount
+        let done = !state.exactResponseLength &&
+            state.expectedCount > 0 && state.received.count >= state.expectedCount
         let payload = done ? Array(state.received) : nil
         let total = state.totalSize
         lock.unlock()
 
-        if let payload {
+        if overlongExactResponse {
+            finish(state, result: .failure(AppError("CDN 返回的 HTTP 206 数据超过 Content-Range")))
+        } else if let payload {
             finish(state, result: .success((payload, total)))
         }
     }
@@ -1130,9 +1162,9 @@ private final class RangeFetchPool: NSObject, URLSessionDataDelegate, @unchecked
         lock.unlock()
 
         if let payload {
-            finish(state, result: .success((payload, total)))
+            finish(state, result: .success((payload, total)), cancelTask: false)
         } else {
-            finish(state, result: .failure(error ?? AppError("CDN 返回的数据不完整")))
+            finish(state, result: .failure(error ?? AppError("CDN 返回的数据不完整")), cancelTask: false)
         }
     }
 }

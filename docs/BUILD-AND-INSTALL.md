@@ -1,12 +1,12 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.72（Build 72 · iOS 15.0+；切集取消保留 RAM 与固定工具链）
+## 当前版本：v1.0.73（Build 73 · iOS 15.0+；连播、接力、Range/CENC 健壮性修复）
 
-本版补齐方案 A/B 准备中被取消时对已缓存同季 loader 的保留，并将 CI 的 XcodeGen 安装改成上游固定版本预编译包及 SHA-256 校验，避免在 Intel macOS runner 上现场编译依赖。
+本版修复副核失败降级、自动连播控制栏标记泄漏、暂停态高倍速跳帧、接力误回成功/双端同时播放、HTTP 206 长连接提前取消、片尾 watcher 空转、CENC saiz/saio 校验、恢复默认引擎策略与搜索 tab 回退。
 
-SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.72 / Build 72，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
+SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.73 / Build 73，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
 
-CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；重点检查方案 A/B 连续切集、自动控制栏、RAM 缓存增长、跨季续播、声音/画面交接、PiP、前后台恢复和内存压力。
+CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；需实测方案 A/B 三集连播、暂停高倍速、接力双端声音/回执、Range 连接复用及 PiP/后台/内存压力。
 
 ## v1.0.70 正式 Release 核验
 

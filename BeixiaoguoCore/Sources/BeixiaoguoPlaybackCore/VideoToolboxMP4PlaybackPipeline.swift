@@ -811,6 +811,18 @@ public final class VideoToolboxMP4PlaybackPipeline {
                 bufferedFrameCount: outputPump.bufferedFrameCount
             )
         }
+        if PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: clockStartState.hasEnqueuedFirstFrame,
+            isUserPaused: clockStartState.isUserPaused,
+            rate: Double(playbackClock.rate)
+        ) {
+            return PlaybackVideoOutputTick(
+                enqueuedFrame: false,
+                waitingForRenderer: false,
+                droppedDecodedFrameCount: 0,
+                bufferedFrameCount: outputPump.bufferedFrameCount
+            )
+        }
         let watermark = currentSafePTSBoundaryLocked()
         let tick = try outputPump.displayTick(
             mediaTime: playbackClock.mediaClock.currentTime,

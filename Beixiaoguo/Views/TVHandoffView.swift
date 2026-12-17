@@ -233,6 +233,9 @@ struct TVHandoffView: View {
             resultAccepted = result.accepted
             resultMessage = result.message
             if result.accepted {
+                if player.playbackIsActivelyPlaying {
+                    player.pausePlayback(source: "handoff")
+                }
                 manager.stopDiscovery()
                 autoDismissTask?.cancel()
                 autoDismissTask = Task { @MainActor in

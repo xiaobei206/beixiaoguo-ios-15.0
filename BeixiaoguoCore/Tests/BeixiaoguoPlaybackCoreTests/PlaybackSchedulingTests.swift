@@ -5,6 +5,24 @@ import XCTest
 @testable import BeixiaoguoPlaybackCore
 
 final class PlaybackSchedulingTests: XCTestCase {
+    func testPausedHighRatePlaybackHoldsAfterFirstEnqueuedFrame() {
+        XCTAssertTrue(PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: true, isUserPaused: true, rate: 3.0
+        ))
+        XCTAssertTrue(PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: true, isUserPaused: true, rate: 5.0
+        ))
+        XCTAssertTrue(PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: true, isUserPaused: false, rate: 0.0
+        ))
+        XCTAssertFalse(PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: false, isUserPaused: true, rate: 0.0
+        ))
+        XCTAssertFalse(PlaybackFrameAdvancePolicy.shouldHoldAfterFirstFrame(
+            hasEnqueuedFirstFrame: true, isUserPaused: false, rate: 5.0
+        ))
+    }
+
     func testStandbyTransitionPolicyControlsAttachAndPrerenderSafely() {
         let foreground = StandbyTransitionPolicy.plan(
             prerenderFirstFrame: true,

@@ -532,11 +532,23 @@ public final class AppModel: ObservableObject {
         guard let client else { throw AppError(startupError ?? "SDK 尚未初始化") }
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return Page() }
-        let page = try await client.search(keyword, options: SearchOptions(
-            cursor: cursor.isEmpty ? nil : cursor,
-            pageSize: 20,
-            tab: "剧集"
-        ))
+        let page: Page<SeriesSummary>
+        do {
+            page = try await client.search(keyword, options: SearchOptions(
+                cursor: cursor.isEmpty ? nil : cursor,
+                pageSize: 20,
+                tab: "剧集"
+            ))
+        } catch let error as OpenhongguoError where error.code == .paramInvalid && !Task.isCancelled {
+            appendDiagnostic("搜索标签参数不兼容，回退默认搜索：\(keyword)")
+            page = try await client.search(keyword, options: SearchOptions(
+                cursor: cursor.isEmpty ? nil : cursor,
+                pageSize: 20,
+                tab: nil
+            ))
+        } catch {
+            throw error
+        }
         appendDiagnostic("搜索完成：\(keyword)，返回 \(page.items.count)，hasMore=\(page.hasMore)")
         return page
     }

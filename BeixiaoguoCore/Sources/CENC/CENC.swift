@@ -277,8 +277,10 @@ private struct Track {
     var subs: [[Subsample]?] = []
     var senc = false
     var saizDefault = 0
+    var saizSampleCount = -1
     var saizSizes: [UInt8] = []
     var saioOffsets: [Int64] = []
+    var auxError: String?
 }
 
 private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async throws -> [Sample] {
@@ -395,36 +397,71 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             pendingSencBody = body
             b.rename("free")
         case "saiz":
-            guard body.count >= 4 else { throw CENCError("cenc: bad saiz") }
+            guard body.count >= 4 else {
+                t.auxError = "cenc: bad saiz"
+                b.rename("free")
+                break
+            }
             var p = 4
             if body[p0 + 3] & 1 != 0 {
                 p += 8
             }
-            guard body.count >= p + 5 else { throw CENCError("cenc: bad saiz") }
-            t.saizDefault = Int(body[p0 + p])
+            guard body.count >= p + 5 else {
+                t.auxError = "cenc: bad saiz"
+                b.rename("free")
+                break
+            }
+            let defaultSize = Int(body[p0 + p])
             let n = Int(be32(buf.bytes, p0 + p + 1))
-            guard n <= 500_000 else { throw CENCError("cenc: saiz entry count exceeds 500,000") }
-            if t.saizDefault == 0 {
-                guard n <= body.count - (p + 5) else { throw CENCError("cenc: truncated saiz entries") }
+            t.saizSampleCount = n
+            guard n <= 500_000 else {
+                t.auxError = "cenc: saiz entry count exceeds 500,000"
+                b.rename("free")
+                break
+            }
+            if defaultSize == 0 {
+                guard n <= body.count - (p + 5) else {
+                    t.auxError = "cenc: truncated saiz entries"
+                    b.rename("free")
+                    break
+                }
                 t.saizSizes = Array(body[(p0 + p + 5)..<(p0 + p + 5 + n)])
             }
+            t.saizDefault = defaultSize
             b.rename("free")
         case "saio":
-            guard body.count >= 4 else { throw CENCError("cenc: bad saio") }
+            guard body.count >= 4 else {
+                t.auxError = "cenc: bad saio"
+                b.rename("free")
+                break
+            }
             var p = 4
             if body[p0 + 3] & 1 != 0 {
                 p += 8
             }
-            guard body.count >= p + 4 else { throw CENCError("cenc: bad saio") }
+            guard body.count >= p + 4 else {
+                t.auxError = "cenc: bad saio"
+                t.saioOffsets.removeAll()
+                b.rename("free")
+                break
+            }
             let n = Int(be32(buf.bytes, p0 + p))
             let w = body[p0] == 1 ? 8 : 4
             guard n <= 500_000, n <= (body.count - p - 4) / w else {
-                throw CENCError("cenc: invalid or truncated saio entries")
+                t.auxError = "cenc: invalid or truncated saio entries"
+                t.saioOffsets.removeAll()
+                b.rename("free")
+                break
             }
+            t.saioOffsets.removeAll(keepingCapacity: true)
             for k in 0..<n {
                 let e = p0 + p + 4 + w * k
                 let value = w == 4 ? UInt64(be32(buf.bytes, e)) : be64(buf.bytes, e)
-                guard value <= UInt64(Int64.max) else { throw CENCError("cenc: saio offset exceeds Int64") }
+                guard value <= UInt64(Int64.max) else {
+                    t.auxError = "cenc: saio offset exceeds Int64"
+                    t.saioOffsets.removeAll()
+                    break
+                }
                 t.saioOffsets.append(Int64(value))
             }
             b.rename("free")
@@ -511,9 +548,13 @@ private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, su
 /// Reads the sample info that saiz sizes and saio places, inside moov or
 /// through fetch.
 private func readAux(_ t: inout Track, moov: [UInt8], moovOffset: Int64, fetch: Fetch?) async throws {
-    guard t.saioOffsets.count == 1 else { throw CENCError("cenc: no sample encryption info") }
+    if let auxError = t.auxError { throw CENCError(auxError) }
     let n = t.sizes.count
     guard n <= 500_000 else { throw CENCError("cenc: auxiliary sample count exceeds 500,000") }
+    guard t.saizSampleCount == n else {
+        throw CENCError("cenc: saiz sample count does not match stsz")
+    }
+    guard t.saioOffsets.count == 1 else { throw CENCError("cenc: no sample encryption info") }
     let saizDefault = t.saizDefault, saizSizes = t.saizSizes
     guard saizDefault != 0 || saizSizes.count >= n else {
         throw CENCError("cenc: saiz does not describe every sample")

@@ -181,7 +181,7 @@ struct PlaybackLabView: View {
 
                 HStack(spacing: 12) {
                     Button {
-                        selectPreset(.balanced, resetTransition: true)
+                        selectPreset(.balanced, resetTransition: true, resetEnginePolicy: true)
                         model.applyPlaybackLab(draft)
                     } label: {
                         Text("恢复默认").font(.subheadline.weight(.semibold)).foregroundColor(gold)
@@ -263,11 +263,17 @@ struct PlaybackLabView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold.opacity(0.24), lineWidth: 1))
     }
 
-    private func selectPreset(_ preset: PlaybackLabPreset, resetTransition: Bool = false) {
+    private func selectPreset(
+        _ preset: PlaybackLabPreset,
+        resetTransition: Bool = false,
+        resetEnginePolicy: Bool = false
+    ) {
         let selectedEnginePolicy = draft.enginePolicy
         let previous = draft
         draft = PlaybackLabConfig.preset(preset)
-        draft.enginePolicy = selectedEnginePolicy
+        if !resetEnginePolicy {
+            draft.enginePolicy = selectedEnginePolicy
+        }
         if !resetTransition {
             draft.transitionMode = previous.transitionMode
             draft.queueLeadSeconds = previous.queueLeadSeconds
