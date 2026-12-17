@@ -2789,14 +2789,18 @@ public final class PlayerManager: ObservableObject {
             // Reuse a demuxer prepared by scheme A or the paused standby core from scheme B.
             if let standbyEngine {
                 engine = standbyEngine
+            } else if let preopenedDemuxer {
+                guard requestGeneration == generation,
+                      currentEpisode?.id == observedEpisodeID else { return false }
+                engine = try CustomMP4Engine(
+                    demuxer: preopenedDemuxer,
+                    audioPitchAlgorithm: audioPitchExperimentMode.customEngineAlgorithm,
+                    playbackClock: reusedPiPContext?.clock,
+                    videoRenderer: reusedPiPContext?.videoRenderer
+                )
             } else {
-                let demuxer: MP4SampleTableDemuxer
-                if let preopenedDemuxer {
-                    demuxer = preopenedDemuxer
-                } else {
-                    let windowedSource = MP4ByteSourceWindowCache(source: loader)
-                    demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
-                }
+                let windowedSource = MP4ByteSourceWindowCache(source: loader)
+                let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
                 guard requestGeneration == generation,
                       currentEpisode?.id == observedEpisodeID else { return false }
                 let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
