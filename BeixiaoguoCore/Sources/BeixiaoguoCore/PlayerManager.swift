@@ -4285,7 +4285,15 @@ private extension PlayerManager {
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
         Task { @MainActor [weak self] in
-            await self?.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
+            guard let self,
+                  self.lastTransitionWasAuto,
+                  self.generation == prepared.sourceGeneration,
+                  self.currentEpisode?.id == prepared.sourceEpisodeID else { return }
+            guard self.preparedTransition === prepared else {
+                self.advanceAutomatically()
+                return
+            }
+            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
         }
     }
 
@@ -4300,8 +4308,14 @@ private extension PlayerManager {
         }
         if currentIndex + 1 < episodeList.count {
             let nextIndex = currentIndex + 1
+            let sourceGeneration = generation
+            let sourceEpisodeID = currentEpisode?.id
             Task { @MainActor [weak self] in
-                await self?.loadEpisode(at: nextIndex, resumeAt: 0)
+                guard let self,
+                      self.lastTransitionWasAuto,
+                      self.generation == sourceGeneration,
+                      self.currentEpisode?.id == sourceEpisodeID else { return }
+                await self.loadEpisode(at: nextIndex, resumeAt: 0)
             }
             return
         }
@@ -4314,6 +4328,7 @@ private extension PlayerManager {
             return
         }
         let expectedGeneration = generation
+        let sourceEpisodeID = currentEpisode?.id
         let requestedMode: EpisodeTransitionMode = labConfig.transitionMode == .dualRelay &&
             customMP4Engine != nil &&
             currentStreamIsHLS == false &&
@@ -4323,9 +4338,15 @@ private extension PlayerManager {
             !isAVPlayerPiPActive &&
             labConfig.enginePolicy == .automatic ? .dualRelay : .queue
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self,
+                  self.lastTransitionWasAuto,
+                  self.generation == expectedGeneration,
+                  self.currentEpisode?.id == sourceEpisodeID else { return }
             while self.transitionPrepareInFlight && self.generation == expectedGeneration {
                 try? await Task.sleep(nanoseconds: 50_000_000)
+                guard self.lastTransitionWasAuto,
+                      self.generation == expectedGeneration,
+                      self.currentEpisode?.id == sourceEpisodeID else { return }
             }
             if self.preparedTransition == nil {
                 await self.prepareNextTransition(
@@ -4334,8 +4355,10 @@ private extension PlayerManager {
                     force: true
                 )
             }
-            guard self.generation == expectedGeneration,
-                  let prepared = self.preparedTransition,
+            guard self.lastTransitionWasAuto,
+                  self.generation == expectedGeneration,
+                  self.currentEpisode?.id == sourceEpisodeID else { return }
+            guard let prepared = self.preparedTransition,
                   prepared.sourceEpisodeID == self.currentEpisode?.id else {
                 self.saveProgress()
                 self.completionMessage = "已经播放到最后一集"
