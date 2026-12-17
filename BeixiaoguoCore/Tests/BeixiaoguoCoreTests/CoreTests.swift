@@ -843,4 +843,25 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         }
     }
 
+
+    func testPlaybackLabConfigUsesClassicDefaultsForOldSavedJSONAndClampsTransitionValues() throws {
+        let legacy = try JSONDecoder().decode(PlaybackLabConfig.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacy.transitionMode, .classic)
+        XCTAssertEqual(legacy.queueLeadSeconds, 15)
+        XCTAssertTrue(legacy.queueCrossSeason)
+        XCTAssertEqual(legacy.relayLeadSeconds, 12)
+        XCTAssertTrue(legacy.relayPrerenderFirstFrame)
+        XCTAssertEqual(legacy.relayHandoffLeadMs, 40)
+        XCTAssertFalse(legacy.suppressControlsOnAutoNext)
+
+        let custom = PlaybackLabConfig(
+            transitionMode: .dualRelay,
+            queueLeadSeconds: -9,
+            relayLeadSeconds: 99,
+            relayHandoffLeadMs: 299
+        ).normalized()
+        XCTAssertEqual(custom.queueLeadSeconds, 0)
+        XCTAssertEqual(custom.relayLeadSeconds, 60)
+        XCTAssertEqual(custom.relayHandoffLeadMs, 290)
+    }
 }

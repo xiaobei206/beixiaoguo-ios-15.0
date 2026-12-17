@@ -41,6 +41,58 @@ struct PlaybackLabView: View {
                 }
                 .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
 
+                VStack(alignment: .leading, spacing: 13) {
+                    Text("连播切集引擎").font(.headline).foregroundColor(gold)
+                    Picker("切集引擎", selection: Binding(
+                        get: { draft.transitionMode },
+                        set: { nextMode in
+                            draft.transitionMode = nextMode
+                            draft.suppressControlsOnAutoNext = nextMode != .classic
+                            draft.profile = .custom
+                        }
+                    )) {
+                        Text("经典").tag(EpisodeTransitionMode.classic)
+                        Text("方案 A · 队列").tag(EpisodeTransitionMode.queue)
+                        Text("方案 B · 双核").tag(EpisodeTransitionMode.dualRelay)
+                    }
+                    .pickerStyle(SegmentedPickerStyle())
+                    .tint(gold)
+                    Text(draft.transitionMode.summary)
+                        .font(.caption2).foregroundColor(.white.opacity(0.60))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if draft.transitionMode == .queue {
+                        valueSlider("提前预排时机（0=立即）", value: Binding(
+                            get: { Double(draft.queueLeadSeconds) },
+                            set: { draft.queueLeadSeconds = Int($0); draft.profile = .custom }
+                        ), range: 0...120, suffix: " 秒")
+                    } else if draft.transitionMode == .dualRelay {
+                        valueSlider("副核热启提前量", value: Binding(
+                            get: { Double(draft.relayLeadSeconds) },
+                            set: { draft.relayLeadSeconds = Int($0); draft.profile = .custom }
+                        ), range: 3...60, suffix: " 秒")
+                        Toggle("提前预渲染首帧（PiP/后台自动关闭）", isOn: Binding(
+                            get: { draft.relayPrerenderFirstFrame },
+                            set: { draft.relayPrerenderFirstFrame = $0; draft.profile = .custom }
+                        )).tint(gold).foregroundColor(.white)
+                        valueSlider("交接提前量", value: Binding(
+                            get: { Double(draft.relayHandoffLeadMs) },
+                            set: { draft.relayHandoffLeadMs = (Int($0) / 10) * 10; draft.profile = .custom }
+                        ), range: 0...300, suffix: " ms")
+                    }
+                    Toggle("允许连续衔接到下一季", isOn: Binding(
+                        get: { draft.queueCrossSeason },
+                        set: { draft.queueCrossSeason = $0; draft.profile = .custom }
+                    )).tint(gold).foregroundColor(.white)
+                    Toggle("自动连播不弹出控制栏", isOn: Binding(
+                        get: { draft.suppressControlsOnAutoNext },
+                        set: { draft.suppressControlsOnAutoNext = $0; draft.profile = .custom }
+                    )).tint(gold).foregroundColor(.white)
+                    Text("方案 B 仅在前台自研 MP4 播放且非 PiP 时使用备用解码器；其他情况自动降级方案 A。收到内存警告会立即释放副核。")
+                        .font(.caption2).foregroundColor(.white.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 17))
+
                 VStack(alignment: .leading, spacing: 15) {
                     Text("Geek 参数").font(.headline).foregroundColor(gold)
                     Picker("播放引擎策略", selection: Binding(
@@ -93,6 +145,9 @@ struct PlaybackLabView: View {
                     Text("实时运行状态").font(.headline).foregroundColor(gold)
                     statusRow("当前方案", activeConfig.profile.title)
                     statusRow("播放引擎策略", activeConfig.enginePolicy == .automatic ? "自动（MP4 自研优先策略）" : "仅使用 AVPlayer")
+                    statusRow("切集模式", activeConfig.transitionMode.title)
+                    statusRow("切集运行状态", player.transitionStatus)
+                    statusRow("上次切集启动耗时", player.lastSwitchLatencyMs.map { "\($0) ms" } ?? "尚未测得")
                     statusRow("参数应用状态", hasUnappliedChanges ? "有修改尚未应用" : "已应用")
                     statusRow("设备物理内存", "\(ProcessInfo.processInfo.physicalMemory / (1024 * 1024)) MiB")
                     statusRow("RAM 缓存预算", "\(activeConfig.ramLimitMiB) MiB")

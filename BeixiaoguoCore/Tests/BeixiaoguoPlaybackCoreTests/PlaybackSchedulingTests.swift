@@ -691,4 +691,41 @@ final class PlaybackSchedulingTests: XCTestCase {
         wait(for: [expectation], timeout: 1.0)
     }
 
+
+    func testStandbyTransitionPolicyNeverStartsPlaybackAndBlocksPiPBackgroundAndMemoryPressure() {
+        let foreground = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: false,
+            isPiPActive: false
+        )
+        XCTAssertFalse(foreground.playWhenReady)
+        XCTAssertTrue(foreground.attachStandbyLayer)
+        XCTAssertTrue(foreground.prerenderFirstFrame)
+
+        let pip = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: false,
+            isPiPActive: true
+        )
+        XCTAssertFalse(pip.playWhenReady)
+        XCTAssertFalse(pip.attachStandbyLayer)
+        XCTAssertFalse(pip.prerenderFirstFrame)
+
+        let background = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: true,
+            isPiPActive: false
+        )
+        XCTAssertFalse(background.attachStandbyLayer)
+        XCTAssertFalse(background.prerenderFirstFrame)
+
+        let memoryPressure = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: false,
+            isPiPActive: false,
+            isMemoryWarning: true
+        )
+        XCTAssertFalse(memoryPressure.attachStandbyLayer)
+        XCTAssertFalse(memoryPressure.prerenderFirstFrame)
+    }
 }

@@ -295,10 +295,10 @@ struct PlayerScreen: View {
                 player.setStopAtEpisodeEnd(false)
             }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
-            controlsVisible = true
+            controlsVisible = !(player.lastTransitionWasAuto && model.playbackLab.config.suppressControlsOnAutoNext)
             autoHideTask?.cancel()
             // This path also handles autoplay/selection where isPlaying changed first.
-            if player.isPlaying { scheduleAutoHide() }
+            if player.isPlaying && controlsVisible { scheduleAutoHide() }
             clearCommittedIncomingFrameIfReady()
             evaluateDanmakuOverlayGate(trigger: "episode-identity-changed")
         }

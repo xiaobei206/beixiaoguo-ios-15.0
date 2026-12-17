@@ -39,6 +39,13 @@ public struct PlaybackLabConfig: Codable, Equatable {
     public var resourceDepth: Int
     public var ramLimitMiB: Int
     public var prefetchLimitMiB: Int
+    public var transitionMode: EpisodeTransitionMode
+    public var queueLeadSeconds: Int
+    public var queueCrossSeason: Bool
+    public var relayLeadSeconds: Int
+    public var relayPrerenderFirstFrame: Bool
+    public var relayHandoffLeadMs: Int
+    public var suppressControlsOnAutoNext: Bool
 
     public init(
         profile: PlaybackLabPreset = .balanced,
@@ -49,7 +56,14 @@ public struct PlaybackLabConfig: Codable, Equatable {
         retainedPreviousDepth: Int = 2,
         resourceDepth: Int = 5,
         ramLimitMiB: Int = 192,
-        prefetchLimitMiB: Int = 32
+        prefetchLimitMiB: Int = 32,
+        transitionMode: EpisodeTransitionMode = .classic,
+        queueLeadSeconds: Int = 15,
+        queueCrossSeason: Bool = true,
+        relayLeadSeconds: Int = 12,
+        relayPrerenderFirstFrame: Bool = true,
+        relayHandoffLeadMs: Int = 40,
+        suppressControlsOnAutoNext: Bool = false
     ) {
         self.profile = profile
         self.enginePolicy = enginePolicy
@@ -60,11 +74,20 @@ public struct PlaybackLabConfig: Codable, Equatable {
         self.resourceDepth = resourceDepth
         self.ramLimitMiB = ramLimitMiB
         self.prefetchLimitMiB = prefetchLimitMiB
+        self.transitionMode = transitionMode
+        self.queueLeadSeconds = queueLeadSeconds
+        self.queueCrossSeason = queueCrossSeason
+        self.relayLeadSeconds = relayLeadSeconds
+        self.relayPrerenderFirstFrame = relayPrerenderFirstFrame
+        self.relayHandoffLeadMs = relayHandoffLeadMs
+        self.suppressControlsOnAutoNext = suppressControlsOnAutoNext
     }
 
     private enum CodingKeys: String, CodingKey {
         case profile, enginePolicy, prewarmEnabled, mediaPrefetchEnabled
         case delaySeconds, retainedPreviousDepth, resourceDepth, ramLimitMiB, prefetchLimitMiB
+        case transitionMode, queueLeadSeconds, queueCrossSeason, relayLeadSeconds
+        case relayPrerenderFirstFrame, relayHandoffLeadMs, suppressControlsOnAutoNext
     }
 
     /// Preserve old Playback Lab settings created before newer switches existed.
@@ -79,6 +102,13 @@ public struct PlaybackLabConfig: Codable, Equatable {
         resourceDepth = try values.decodeIfPresent(Int.self, forKey: .resourceDepth) ?? 5
         ramLimitMiB = try values.decodeIfPresent(Int.self, forKey: .ramLimitMiB) ?? 192
         prefetchLimitMiB = try values.decodeIfPresent(Int.self, forKey: .prefetchLimitMiB) ?? 32
+        transitionMode = try values.decodeIfPresent(EpisodeTransitionMode.self, forKey: .transitionMode) ?? .classic
+        queueLeadSeconds = try values.decodeIfPresent(Int.self, forKey: .queueLeadSeconds) ?? 15
+        queueCrossSeason = try values.decodeIfPresent(Bool.self, forKey: .queueCrossSeason) ?? true
+        relayLeadSeconds = try values.decodeIfPresent(Int.self, forKey: .relayLeadSeconds) ?? 12
+        relayPrerenderFirstFrame = try values.decodeIfPresent(Bool.self, forKey: .relayPrerenderFirstFrame) ?? true
+        relayHandoffLeadMs = try values.decodeIfPresent(Int.self, forKey: .relayHandoffLeadMs) ?? 40
+        suppressControlsOnAutoNext = try values.decodeIfPresent(Bool.self, forKey: .suppressControlsOnAutoNext) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -92,6 +122,13 @@ public struct PlaybackLabConfig: Codable, Equatable {
         try values.encode(resourceDepth, forKey: .resourceDepth)
         try values.encode(ramLimitMiB, forKey: .ramLimitMiB)
         try values.encode(prefetchLimitMiB, forKey: .prefetchLimitMiB)
+        try values.encode(transitionMode, forKey: .transitionMode)
+        try values.encode(queueLeadSeconds, forKey: .queueLeadSeconds)
+        try values.encode(queueCrossSeason, forKey: .queueCrossSeason)
+        try values.encode(relayLeadSeconds, forKey: .relayLeadSeconds)
+        try values.encode(relayPrerenderFirstFrame, forKey: .relayPrerenderFirstFrame)
+        try values.encode(relayHandoffLeadMs, forKey: .relayHandoffLeadMs)
+        try values.encode(suppressControlsOnAutoNext, forKey: .suppressControlsOnAutoNext)
     }
 
     public func normalized() -> PlaybackLabConfig {
@@ -101,6 +138,9 @@ public struct PlaybackLabConfig: Codable, Equatable {
         copy.resourceDepth = min(8, max(1, resourceDepth))
         copy.ramLimitMiB = min(512, max(32, ramLimitMiB))
         copy.prefetchLimitMiB = min(128, max(8, prefetchLimitMiB))
+        copy.queueLeadSeconds = min(120, max(0, queueLeadSeconds))
+        copy.relayLeadSeconds = min(60, max(3, relayLeadSeconds))
+        copy.relayHandoffLeadMs = (min(300, max(0, relayHandoffLeadMs)) / 10) * 10
         return copy
     }
 
@@ -164,7 +204,14 @@ public struct PlaybackLabConfig: Codable, Equatable {
                 retainedPreviousDepth: base.retainedPreviousDepth,
                 resourceDepth: base.resourceDepth,
                 ramLimitMiB: base.ramLimitMiB,
-                prefetchLimitMiB: base.prefetchLimitMiB
+                prefetchLimitMiB: base.prefetchLimitMiB,
+                transitionMode: base.transitionMode,
+                queueLeadSeconds: base.queueLeadSeconds,
+                queueCrossSeason: base.queueCrossSeason,
+                relayLeadSeconds: base.relayLeadSeconds,
+                relayPrerenderFirstFrame: base.relayPrerenderFirstFrame,
+                relayHandoffLeadMs: base.relayHandoffLeadMs,
+                suppressControlsOnAutoNext: base.suppressControlsOnAutoNext
             )
         }
     }

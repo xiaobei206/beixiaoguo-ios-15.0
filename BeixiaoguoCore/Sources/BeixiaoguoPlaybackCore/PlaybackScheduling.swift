@@ -779,3 +779,51 @@ public enum PlaybackEngineRouter {
         }
     }
 }
+
+
+/// Episode transition behavior. Older saved Playback Lab settings default to .classic.
+public enum EpisodeTransitionMode: String, Codable, CaseIterable, Identifiable, Hashable {
+    case classic
+    case queue
+    case dualRelay = "dual_relay"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .classic: return "经典切集（默认）"
+        case .queue: return "队列预排（方案 A）"
+        case .dualRelay: return "双核接力（方案 B）"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .classic: return "播完当前集再准备下一集，兼容性最好，资源占用最低。"
+        case .queue: return "提前解析下集并预开 MP4 样本表；交接时仍只使用一套活动解码器。"
+        case .dualRelay: return "前台自研 MP4 核提前预热首帧；PiP、后台、非自研核或内存警告时自动降级。"
+        }
+    }
+}
+
+/// Pure policy used to test the safety gates before a standby decoder can be warmed.
+public struct StandbyTransitionPolicy: Equatable {
+    public let playWhenReady: Bool
+    public let attachStandbyLayer: Bool
+    public let prerenderFirstFrame: Bool
+
+    public static func plan(
+        prerenderFirstFrame: Bool,
+        isBackgrounded: Bool,
+        isPiPActive: Bool,
+        isMemoryWarning: Bool = false
+    ) -> StandbyTransitionPolicy {
+        let safeForStandby = !isBackgrounded && !isPiPActive && !isMemoryWarning
+        let mayPrerender = prerenderFirstFrame && safeForStandby
+        return StandbyTransitionPolicy(
+            playWhenReady: false,
+            attachStandbyLayer: mayPrerender,
+            prerenderFirstFrame: mayPrerender
+        )
+    }
+}
