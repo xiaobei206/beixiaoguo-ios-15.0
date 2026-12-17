@@ -1,3 +1,16 @@
+## 2026-12-17 · v1.0.70 正式发布核验（Build 70）
+
+- 发布基线提交：`main` / tag `v1.0.70` 均已远端核验；正式 Release tag 精确指向已测试提交 `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`。Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70（`draft=false`、`prerelease=false`）。
+- GitHub Actions [Run #49989349290](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/49989349290)：`test-and-build=success`、`publish-release=success`。iOS 15.0 API 门禁、Swift 单测、真实匿名 SDK smoke test、Simulator Release、设备 Archive、IPA packaging/metadata verification 和 artifact upload 均通过。
+- 版本元数据：Marketing Version 1.0.70 / Build 70；最低 iOS 15.0；SDK `openhongguo v1.1.3`。
+- IPA 下载：<https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/download/v1.0.70/Beixiaoguo-iOS-15.0-v1.0.70.ipa>
+- IPA 实际元数据：Bundle ID `com.xiaobei206.beixiaoguo`，显示名 `贝小果`，版本 `1.0.70`，Build `70`，MinimumOSVersion `15.0`，平台 `iPhoneOS`，架构 `arm64`。IPA SHA-256：`ff30397f1c13c5ab2607e57d44019387db037f1afb4162c3137c5f2680038db3`；已经从下载的 Actions artifact 实际重算并与 `SHA256SUMS.txt` 及 GitHub API 资产 digest 对照，匹配。
+- 七项 Release 资产全部存在、非空：IPA 7,446,218 bytes；Device Archive ZIP 12,668,535；Simulator app ZIP 14,142,315；INSTALL.md 7,231；IPA-STATUS.txt 259；RELEASE-NOTES.md 1,607；SHA256SUMS.txt 554。SHA256SUMS 六条重新计算全部通过；manifest SHA-256 为 `86eefea419794f86b15a6a03384d70aa8b2ce74dd3c2b764024d366dcc62756c`。
+- IPA 是 CI 未签名包；SideStore 必须使用用户 Apple Account 重新签名。iPhone 真机上的安装、播放、方案 A/B 音画交接、跨季自动续播、PiP、前后台恢复和内存压力仍**待实机验收**，不从 CI 结果推断通过。
+- 当前分支要求：直接在 `main` 工作，无 PR；后续发现问题按新的版本和新 Release 处理，不覆写 `v1.0.70` tag。
+
+---
+
 ## 2026-12-09 · v1.0.61 倍速浮点精度显示修复（Build 61）
 
 - 基线：main `217d8b277b07ada2b2b6982834433e55410ffe86`（v1.0.60，已正式发布）。本版不改写 v1.0.60 tag。

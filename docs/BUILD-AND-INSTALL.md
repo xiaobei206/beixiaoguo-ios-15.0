@@ -8,6 +8,16 @@ SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1
 
 CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；请验证正常/自动切集、跨季、方案 A/B、声音交接、PiP、前后台恢复及内存压力。
 
+## v1.0.70 正式 Release 核验
+
+- 正式 Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70；tag `v1.0.70` 精确指向已测试提交 `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`，`draft=false`、`prerelease=false`，发布时间 2026-12-17。
+- GitHub Actions：[Run #49989349290](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/49989349290)；`test-and-build` 和 `publish-release` 均为 `success`。
+- 从实际 IPA 的 `Info.plist` 核对：Bundle ID `com.xiaobei206.beixiaoguo`、显示名 `贝小果`、Marketing Version `1.0.70`、Build Number `70`、MinimumOSVersion `15.0`、平台 `iPhoneOS`、架构 `arm64`。CI 产物为未签名 SideStore IPA，须由 SideStore 使用个人 Apple Account 重新签名安装。
+- IPA：[`Beixiaoguo-iOS-15.0-v1.0.70.ipa`](https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/download/v1.0.70/Beixiaoguo-iOS-15.0-v1.0.70.ipa)，7,446,218 bytes，SHA-256 `ff30397f1c13c5ab2607e57d44019387db037f1afb4162c3137c5f2680038db3`。此值与 GitHub Release 资产摘要、已下载 Actions artifact 中的 IPA 和 `SHA256SUMS.txt` 三方一致。
+- 七项必需 Release 资产均已远端核验为已上传且非空：IPA（7,446,218 bytes）、Device Archive ZIP（12,668,535）、Simulator app ZIP（14,142,315）、`INSTALL.md`（7,231）、`IPA-STATUS.txt`（259）、`RELEASE-NOTES.md`（1,607）、`SHA256SUMS.txt`（554）。
+- 已从独立下载的 CI artifact 对 SHA256SUMS 六个条目执行 `sha256sum -c`，全部通过。清单文件本身 SHA-256：`86eefea419794f86b15a6a03384d70aa8b2ce74dd3c2b764024d366dcc62756c`。
+- 真机安装/SideStore 重签、方案 A/B 切集的音画交接、跨季续播、PiP、前后台恢复和内存压力仍未实机验证；CI 通过不代表真机验收通过。
+
 ## v1.0.56 正式 Release 核验
 
 - 正式 GitHub Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.56（tag `v1.0.56`，`draft=false`、`prerelease=false`）；发布工作流：[Run #47943530266](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/47943530266)，`test-and-build` 与 `publish-release` 均为 `success`。
@@ -24,7 +34,7 @@ CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自�
 - 显示名称：`贝小果`
 - UI 状态管理：Combine（`ObservableObject`、`@StateObject`），不使用 iOS 17 才提供的 Observation SwiftUI 环境注入。
 - 底部导航：iOS 13+ 的 `TabView` + `tabItem`。
-- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.0.8**。
+- SDK：`xiaobei206/openhongguo` Swift Package 精确固定到 **1.1.3**。
 
 ## 本地构建（macOS + Xcode）
 
@@ -58,7 +68,7 @@ CI 没有你的 Apple Account、开发者证书或设备配对材料，因此不
 
 1. 按 SideStore 官方安装文档在 Windows 上完成首次配对/安装流程。初始设置需要电脑端工具和设备配对信息。
 2. iPhone 上安装并打开 SideStore，按其当前说明启用 LocalDevVPN。安装、刷新和导入期间需按 SideStore 文档保持本地 VPN 工作。
-3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.58.ipa` 到 iPhone“文件”。
+3. 下载 Release 的 `Beixiaoguo-iOS-15.0-v1.0.70.ipa` 到 iPhone“文件”。
 4. SideStore → My Apps → 左上角 “+” → 选择 IPA，确认让 SideStore 导入、签名和安装。
 5. 如系统提示，按“设置 → 通用 → VPN 与设备管理”信任相应开发者。
 

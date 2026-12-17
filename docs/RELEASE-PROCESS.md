@@ -4,6 +4,17 @@
 
 A green CI build is not a published release. This repository treats source, build, tag, Release, assets, and device acceptance as separate states. The release job itself must fail if the remote Release is incomplete or points to another commit.
 
+## Verified release record: v1.0.70
+
+- Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70; tag `v1.0.70` resolves to the exact tested commit `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`; `draft=false`, `prerelease=false`. Published 2026-12-17.
+- Workflow: [Run #49989349290](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/49989349290); `test-and-build=success` and `publish-release=success`. The build validated iOS 15.0 compatibility, Swift tests, live anonymous SDK smoke test, Simulator Release, device Archive, IPA packaging and artifact upload.
+- SDK: SwiftPM locked to `openhongguo v1.1.3`.
+- IPA metadata read from the actual packaged `Info.plist`: Bundle ID `com.xiaobei206.beixiaoguo`, display name `贝小果`, marketing version `1.0.70`, build `70`, MinimumOSVersion `15.0`, platform `iPhoneOS`, architecture `arm64`. The IPA is unsigned by CI and must be re-signed/installed by SideStore using the user's Apple Account.
+- Verified IPA: `Beixiaoguo-iOS-15.0-v1.0.70.ipa` (7,446,218 bytes), SHA-256 `ff30397f1c13c5ab2607e57d44019387db037f1afb4162c3137c5f2680038db3`. This hash matches both the Release asset API digest and the independently extracted workflow artifact.
+- All seven required Release assets exist, report state `uploaded`, and are non-empty: IPA (7,446,218), Device Archive ZIP (12,668,535), Simulator app ZIP (14,142,315), `INSTALL.md` (7,231), `IPA-STATUS.txt` (259), `RELEASE-NOTES.md` (1,607), and `SHA256SUMS.txt` (554 bytes).
+- The six entries in `SHA256SUMS.txt` were recomputed against the downloaded workflow artifact; all passed `sha256sum -c`. Manifest SHA-256: `86eefea419794f86b15a6a03384d70aa8b2ce74dd3c2b764024d366dcc62756c`, matching the published asset digest.
+- Real iPhone install/SideStore re-sign, AV playback, A/B transition continuity/audio handoff, cross-season continuation, PiP/background recovery and memory-pressure acceptance are **not yet verified** by CI; they still require physical-device testing.
+
 ## Verified release record: v1.0.56
 
 - Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.56; tag `v1.0.56` targets tested commit `1107e1130ebf14ee98e16765cb3a508c333a4649`; `draft=false`, `prerelease=false`.
