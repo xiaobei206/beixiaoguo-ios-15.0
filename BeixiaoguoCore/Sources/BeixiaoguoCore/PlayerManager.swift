@@ -4504,7 +4504,7 @@ private extension PlayerManager {
 
             let episode = target.episodes[target.index]
             let result: Openhongguo.PlaybackResult
-            if !target.isCrossSeason, let cached = prefetchedResults.removeValue(forKey: target.index) {
+            if !target.isCrossSeason, let cached = takeFreshPrefetchedResult(for: target.index) {
                 result = cached
             } else {
                 result = try await client.resolvePlayback(episode.id)
