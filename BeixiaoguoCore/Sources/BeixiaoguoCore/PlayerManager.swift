@@ -215,6 +215,64 @@ private final class EpisodeTransitionBackgroundTaskLease {
 #endif
 
 @MainActor
+private final class PreparedEpisodeTransition {
+    let sourceGeneration: Int
+    let sourceEpisodeID: String
+    let sourceSeriesID: String
+    let targetSeries: Series
+    let targetEpisodes: [Episode]
+    let targetAlbum: Album?
+    let targetIndex: Int
+    let episode: Episode
+    let result: Openhongguo.PlaybackResult
+    let stream: Openhongguo.Stream
+    let loader: StreamLoader?
+    let asset: AVURLAsset?
+    let avPlayerItem: AVPlayerItem
+    let demuxer: MP4SampleTableDemuxer?
+    let mode: EpisodeTransitionMode
+    let isCrossSeason: Bool
+    var standbyCustomEngine: CustomMP4Engine?
+    var standbyFirstFrameReady = false
+
+    init(
+        sourceGeneration: Int,
+        sourceEpisodeID: String,
+        sourceSeriesID: String,
+        targetSeries: Series,
+        targetEpisodes: [Episode],
+        targetAlbum: Album?,
+        targetIndex: Int,
+        episode: Episode,
+        result: Openhongguo.PlaybackResult,
+        stream: Openhongguo.Stream,
+        loader: StreamLoader?,
+        asset: AVURLAsset?,
+        avPlayerItem: AVPlayerItem,
+        demuxer: MP4SampleTableDemuxer?,
+        mode: EpisodeTransitionMode,
+        isCrossSeason: Bool
+    ) {
+        self.sourceGeneration = sourceGeneration
+        self.sourceEpisodeID = sourceEpisodeID
+        self.sourceSeriesID = sourceSeriesID
+        self.targetSeries = targetSeries
+        self.targetEpisodes = targetEpisodes
+        self.targetAlbum = targetAlbum
+        self.targetIndex = targetIndex
+        self.episode = episode
+        self.result = result
+        self.stream = stream
+        self.loader = loader
+        self.asset = asset
+        self.avPlayerItem = avPlayerItem
+        self.demuxer = demuxer
+        self.mode = mode
+        self.isCrossSeason = isCrossSeason
+    }
+}
+
+@MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
     @Published public private(set) var isLoading = false
@@ -707,6 +765,13 @@ public final class PlayerManager: ObservableObject {
     private var previewExtractionAllowedGeneration: Int?
     private static let previewCIContext = CIContext(options: [.useSoftwareRenderer: false])
     private var labConfig = PlaybackLabConfig.preset(.balanced)
+    @Published public private(set) var transitionStatus = "经典模式（不提前衔接）"
+    @Published public private(set) var lastSwitchLatencyMs: Int?
+    @Published public private(set) var lastTransitionWasAuto = false
+    private var preparedTransition: PreparedEpisodeTransition?
+    private var transitionWatcherTask: Task<Void, Never>?
+    private var transitionPrepareInFlight = false
+    private var transitionStartUptime: TimeInterval?
     private var lastProgressWriteSecond: Double = -Double.infinity
     private var playbackTelemetryEvents: [String] = []
     private let telemetryDateFormatter = ISO8601DateFormatter()
@@ -890,6 +955,9 @@ public final class PlayerManager: ObservableObject {
         resumeAt: Double = 0,
         album: Album? = nil
     ) async {
+        clearTransitionState(status: "新剧集播放")
+        lastTransitionWasAuto = false
+        transitionStartUptime = nil
         guard episodes.indices.contains(index), episodes[index].playable else {
             errorMessage = "这一集暂时不可播放"
             onDiagnostic?("播放请求拒绝：index=\(index)，集数不存在或不可播放")
@@ -954,6 +1022,9 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func nextEpisode() {
+        clearTransitionState(status: "手动切集")
+        lastTransitionWasAuto = false
+        transitionStartUptime = nil
         guard currentIndex + 1 < episodeList.count else {
             saveProgress()
             completionMessage = "已经播放到最后一集"
@@ -964,12 +1035,18 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func previousEpisode() {
+        clearTransitionState(status: "手动切集")
+        lastTransitionWasAuto = false
+        transitionStartUptime = nil
         guard currentIndex > 0 else { return }
         Task { await loadEpisode(at: currentIndex - 1, resumeAt: 0) }
     }
 
     public func playEpisode(at index: Int) {
         guard episodeList.indices.contains(index) else { return }
+        clearTransitionState(status: "手动选集")
+        lastTransitionWasAuto = false
+        transitionStartUptime = nil
         let resume = currentEpisode?.id == episodeList[index].id ? position : 0
         Task { await loadEpisode(at: index, resumeAt: resume) }
     }
@@ -1958,10 +2035,16 @@ public final class PlayerManager: ObservableObject {
 
     public func applyPlaybackLab(_ config: PlaybackLabConfig) {
         let previousPolicy = labConfig.enginePolicy
+        let previousTransitionMode = labConfig.transitionMode
         let nextConfig = config.normalized()
         labConfig = nextConfig
         effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
         refreshPrewarmSettings()
+
+        if previousTransitionMode != nextConfig.transitionMode {
+            clearTransitionState(status: "切集模式已更改")
+            startTransitionWatcher()
+        }
 
         guard previousPolicy != nextConfig.enginePolicy,
               currentEpisode != nil,
@@ -2022,6 +2105,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func handleMemoryWarning() {
+        clearTransitionState(status: "内存警告：备用引擎已释放")
         recordPlaybackTelemetry(
             "MEMORY_WARNING source=iOS reason=system-memory-pressure prewarmStatus=\(prewarmStatus) prewarmedBytes=\(prewarmedBytes) retainedEpisodes=\(retainedEpisodes)"
         )
@@ -2059,6 +2143,7 @@ public final class PlayerManager: ObservableObject {
 
     public func dismiss() {
         clearDoubleSpeedStateForDismissal()
+        clearTransitionState(status: "播放器已关闭")
         generation += 1
         stopAtEpisodeEnd = false
         saveProgress()
@@ -2129,7 +2214,32 @@ public final class PlayerManager: ObservableObject {
         saveCurrentProgress: Bool = true,
         shouldAutoplay: Bool = true
     ) async {
-        guard episodeList.indices.contains(index), let series = currentSeries else { return }
+        let preparedCandidate = preparedTransition.flatMap { candidate -> PreparedEpisodeTransition? in
+            guard candidate.sourceGeneration == generation,
+                  candidate.sourceEpisodeID == currentEpisode?.id,
+                  candidate.sourceSeriesID == currentSeries?.id,
+                  candidate.targetIndex == index else { return nil }
+            if candidate.isCrossSeason {
+                guard currentIndex == episodeList.count - 1,
+                      labConfig.queueCrossSeason else { return nil }
+            } else {
+                guard episodeList.indices.contains(index),
+                      episodeList[index].id == candidate.episode.id else { return nil }
+            }
+            return candidate
+        }
+        if preparedCandidate == nil {
+            clearTransitionState(status: "准备资源已失效")
+        } else {
+            transitionWatcherTask?.cancel()
+            transitionWatcherTask = nil
+        }
+
+        let requestEpisodes = preparedCandidate?.targetEpisodes ?? episodeList
+        guard requestEpisodes.indices.contains(index),
+              let series = preparedCandidate?.targetSeries ?? currentSeries else { return }
+        let episode = requestEpisodes[index]
+        let changesSeries = series.id != currentSeries?.id
         stopAtEpisodeEnd = false
         guard let client else {
             errorMessage = "SDK 未初始化，无法获取播放地址"
@@ -2141,6 +2251,16 @@ public final class PlayerManager: ObservableObject {
             (isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting) &&
             sampleBufferPiPSession != nil
         let preserveAVPlayerPiP = isAVPlayerPiPActive && !preserveCustomPiP
+        let promotePreparedStandby = preparedCandidate?.standbyCustomEngine != nil &&
+            labConfig.transitionMode == .dualRelay &&
+            customMP4Engine != nil &&
+            !sceneIsBackgrounded &&
+            !isCustomSampleBufferPiPActive &&
+            !isCustomSampleBufferPiPStarting &&
+            !isAVPlayerPiPActive &&
+            !preserveCustomPiP &&
+            !preserveAVPlayerPiP
+        let outgoingEngineForTransition = customMP4Engine
 #if canImport(UIKit)
         let backgroundLease: EpisodeTransitionBackgroundTaskLease? =
             (sceneIsBackgrounded || preserveCustomPiP || preserveAVPlayerPiP)
@@ -2153,7 +2273,7 @@ public final class PlayerManager: ObservableObject {
         let requestGeneration = generation
         resetPlaybackPresentationState(
             sessionID: requestGeneration,
-            episodeID: episodeList[index].id,
+            episodeID: episode.id,
             reason: "episode-transition"
         )
         danmakuRequestID += 1
@@ -2186,10 +2306,15 @@ public final class PlayerManager: ObservableObject {
         activeLoader?.cancelPreload()
         isPlaying = false
 
+        if let preparedCandidate, !promotePreparedStandby,
+           let standby = preparedCandidate.standbyCustomEngine {
+            preparedCandidate.standbyCustomEngine = nil
+            await standby.stopAndWait()
+        }
         if preserveCustomPiP {
             // Keep the PiP session and its display layer while the next stream is resolved.
             customMP4Engine?.pause()
-        } else {
+        } else if !promotePreparedStandby {
             await stopCustomMP4EngineAndWait()
         }
         guard requestGeneration == generation else { return }
@@ -2202,6 +2327,10 @@ public final class PlayerManager: ObservableObject {
         let outgoingStreamURL = currentStreamURL
         let outgoingAsset = currentAsset
 
+        if changesSeries {
+            // Prefetch dictionaries are season-relative; do not reinterpret old-season indices.
+            releaseAllPrefetches(clearActive: false)
+        }
         if saveCurrentProgress, currentEpisode != nil { saveProgress() }
         onDiagnostic?("播放请求开始：series=\(series.id)，episode=\(episodeList[index].number)")
 
@@ -2210,63 +2339,77 @@ public final class PlayerManager: ObservableObject {
         }
 
         do {
-            let episode = episodeList[index]
-            let result: PlaybackResult
-            if let cached = prefetchedResults.removeValue(forKey: index) {
-                result = cached
-            } else {
-                result = try await client.resolvePlayback(episode.id)
-            }
-            guard requestGeneration == generation else { return }
-
-            guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
-                throw AppError("服务端没有返回 AVFoundation 可播放的 MP4 / HLS 流")
-            }
-            guard let url = URL(string: stream.url),
-                  url.scheme == "https" || url.scheme == "http" else {
-                throw AppError("播放地址格式无效")
-            }
-
+            let result: Openhongguo.PlaybackResult
+            let stream: Openhongguo.Stream
             let item: AVPlayerItem
             var newLoader: StreamLoader?
             var newAsset: AVURLAsset?
-            if stream.hls {
-                guard !result.playback.protected && !stream.protected else {
-                    throw AppError("该 HLS 流带有额外内容保护，当前播放器无法安全处理")
-                }
-                item = AVPlayerItem(url: url)
+
+            if let preparedCandidate {
+                result = preparedCandidate.result
+                stream = preparedCandidate.stream
+                item = preparedCandidate.avPlayerItem
+                newLoader = preparedCandidate.loader
+                newAsset = preparedCandidate.asset
             } else {
-                var key: [UInt8]?
-                if result.playback.protected || stream.protected {
-                    guard let contentKey = result.contentKey else {
-                        if let keyError = result.contentKeyError { throw keyError }
-                        throw AppError("SDK 未能提供此加密分集的内容密钥")
-                    }
-                    key = try decodeHexKey(contentKey.key)
-                }
-
-                var sources = [url]
-                if let backup = URL(string: stream.backupUrl),
-                   (backup.scheme == "https" || backup.scheme == "http"),
-                   backup != url {
-                    sources.append(backup)
-                }
-
-                if let cached = prefetchLoaders.removeValue(forKey: index),
-                   prefetchedStreamURLs[index] == canonicalMediaStreamKey(stream.url) {
-                    prefetchedStreamURLs[index] = nil
-                    newLoader = cached
-                    newAsset = prefetchedAssets.removeValue(forKey: index)
+                if let cached = prefetchedResults.removeValue(forKey: index) {
+                    result = cached
                 } else {
-                    prefetchLoaders.removeValue(forKey: index)?.invalidate()
-                    prefetchedStreamURLs[index] = nil
-                    prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
-                    newLoader = StreamLoader(sources: sources, key: key)
+                    result = try await client.resolvePlayback(episode.id)
                 }
-                guard let loader = newLoader else { throw AppError("无法创建媒体加载器") }
-                let asset = newAsset ?? loader.makeAsset()
-                newAsset = asset
-                item = AVPlayerItem(asset: asset)
+                guard requestGeneration == generation else { return }
+
+                guard let selectedStream = selectPreferredStream(
+                    result.playback.streams,
+                    preferredDefinition: preferredQuality
+                ) else {
+                    throw AppError("服务端没有返回 AVFoundation 可播放的 MP4 / HLS 流")
+                }
+                stream = selectedStream
+                guard let url = URL(string: stream.url),
+                      url.scheme == "https" || url.scheme == "http" else {
+                    throw AppError("播放地址格式无效")
+                }
+
+                if stream.hls {
+                    guard !result.playback.protected && !stream.protected else {
+                        throw AppError("该 HLS 流带有额外内容保护，当前播放器无法安全处理")
+                    }
+                    item = AVPlayerItem(url: url)
+                    prefetchLoaders.removeValue(forKey: index)?.invalidate()
+                    prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
+                    prefetchedStreamURLs[index] = nil
+                } else {
+                    var key: [UInt8]?
+                    if result.playback.protected || stream.protected {
+                        guard let contentKey = result.contentKey else {
+                            if let keyError = result.contentKeyError { throw keyError }
+                            throw AppError("SDK 未能提供此加密分集的内容密钥")
+                        }
+                        key = try decodeHexKey(contentKey.key)
+                    }
+                    var sources = [url]
+                    if let backup = URL(string: stream.backupUrl),
+                       (backup.scheme == "https" || backup.scheme == "http"),
+                       backup != url {
+                        sources.append(backup)
+                    }
+                    if let cached = prefetchLoaders.removeValue(forKey: index),
+                       prefetchedStreamURLs[index] == canonicalMediaStreamKey(stream.url) {
+                        prefetchedStreamURLs[index] = nil
+                        newLoader = cached
+                        newAsset = prefetchedAssets.removeValue(forKey: index)
+                    } else {
+                        prefetchLoaders.removeValue(forKey: index)?.invalidate()
+                        prefetchedStreamURLs[index] = nil
+                        prefetchedAssets.removeValue(forKey: index)?.cancelLoading()
+                        newLoader = StreamLoader(sources: sources, key: key)
+                    }
+                    guard let loader = newLoader else { throw AppError("无法创建媒体加载器") }
+                    let asset = newAsset ?? loader.makeAsset()
+                    newAsset = asset
+                    item = AVPlayerItem(asset: asset)
+                }
             }
 
             applyAudioPitchExperiment(to: item)
@@ -2275,6 +2418,7 @@ public final class PlayerManager: ObservableObject {
             // Park the outgoing episode inside the sliding window instead of discarding it,
             // so swiping back to recently watched episodes hits RAM immediately.
             if let prevEpisode = outgoingEpisode,
+               !changesSeries,
                outgoingIndex != index,
                episodeList.indices.contains(outgoingIndex) {
                 if let prevLoader = outgoingLoader, prevLoader !== newLoader {
@@ -2304,7 +2448,7 @@ public final class PlayerManager: ObservableObject {
                         prewarmEpisodes.append(prevEpisode.number)
                     }
                 }
-            } else if outgoingLoader !== newLoader {
+            } else if !changesSeries && outgoingLoader !== newLoader {
                 outgoingAsset?.cancelLoading()
                 outgoingLoader?.invalidate()
             }
@@ -2326,6 +2470,12 @@ public final class PlayerManager: ObservableObject {
             prewarmEpisodes.removeAll { $0 == episode.number }
             retainedEpisodes.removeAll { $0 == episode.number }
 
+            if changesSeries {
+                currentSeries = series
+                episodeList = requestEpisodes
+                currentEpisodes = requestEpisodes
+                currentAlbum = preparedCandidate?.targetAlbum
+            }
             currentIndex = index
             currentEpisode = episode
             pruneEpisodePreviews()
@@ -2381,7 +2531,9 @@ public final class PlayerManager: ObservableObject {
                 using: newLoader,
                 resumeAt: resumeAt,
                 generation: requestGeneration,
-                shouldAutoplay: effectiveAutoplay
+                shouldAutoplay: effectiveAutoplay,
+                preopenedDemuxer: preparedCandidate?.demuxer,
+                standbyEngine: promotePreparedStandby ? preparedCandidate?.standbyCustomEngine : nil
             )
             guard requestGeneration == generation else { return }
 
@@ -2391,7 +2543,34 @@ public final class PlayerManager: ObservableObject {
                     avPlayer.pause()
                     isPlaying = false
                 }
+                if promotePreparedStandby,
+                   let oldEngine = outgoingEngineForTransition,
+                   oldEngine !== customMP4Engine {
+                    let cleanupAsset = changesSeries ? outgoingAsset : nil
+                    let cleanupLoader = changesSeries ? outgoingLoader : nil
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                        await oldEngine.stopAndWait()
+                        cleanupAsset?.cancelLoading()
+                        cleanupLoader?.invalidate()
+                    }
+                } else if changesSeries && !promotePreparedStandby {
+                    outgoingAsset?.cancelLoading()
+                    outgoingLoader?.invalidate()
+                }
             } else {
+                if promotePreparedStandby {
+                    if let oldEngine = outgoingEngineForTransition, oldEngine !== customMP4Engine {
+                        await oldEngine.stopAndWait()
+                    }
+                    if customMP4Engine != nil {
+                        await stopCustomMP4EngineAndWait()
+                    }
+                }
+                if changesSeries {
+                    outgoingAsset?.cancelLoading()
+                    outgoingLoader?.invalidate()
+                }
                 if retainedCustomPiPContext != nil ||
                    isCustomSampleBufferPiPActive ||
                    isCustomSampleBufferPiPStarting {
@@ -2412,9 +2591,28 @@ public final class PlayerManager: ObservableObject {
             onDiagnostic?("播放资源就绪：类型=\(stream.hls ? "HLS" : "Range/MP4")，清晰度=\(currentDefinition)，加密=\(result.playback.protected || stream.protected)")
             saveProgress()
             loadDanmaku(seriesID: series.id, episodeID: episode.id)
+            if let preparedCandidate {
+                consumePreparedTransition(preparedCandidate)
+            }
+            if lastTransitionWasAuto, let started = transitionStartUptime {
+                lastSwitchLatencyMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded()))
+                transitionStartUptime = nil
+            }
             schedulePrewarm()
+            startTransitionWatcher()
         } catch {
             guard requestGeneration == generation else { return }
+            if preparedCandidate != nil {
+                clearTransitionState(status: "下集启动失败，已回退常规切集")
+            }
+            if promotePreparedStandby {
+                if let oldEngine = outgoingEngineForTransition, oldEngine !== customMP4Engine {
+                    await oldEngine.stopAndWait()
+                }
+                if customMP4Engine != nil {
+                    await stopCustomMP4EngineAndWait()
+                }
+            }
             // If the outgoing engine was already torn down for a layer-preserving
             // transition but the new item failed, release the now-unusable PiP source.
             if retainedCustomPiPContext != nil && customMP4Engine == nil {
@@ -2502,7 +2700,9 @@ public final class PlayerManager: ObservableObject {
         using loader: StreamLoader?,
         resumeAt: Double,
         generation requestGeneration: Int,
-        shouldAutoplay: Bool = true
+        shouldAutoplay: Bool = true,
+        preopenedDemuxer: MP4SampleTableDemuxer? = nil,
+        standbyEngine: CustomMP4Engine? = nil
     ) async -> Bool {
         guard requestGeneration == generation else { return false }
         let contentType: PlaybackContentType
@@ -2559,19 +2759,27 @@ public final class PlayerManager: ObservableObject {
 #if os(iOS)
             try activateAudioSessionForCustomPlayback()
 #endif
-            // Keep the shared PiP clock/renderer out of the object graph until
-            // the asynchronous demuxer open has completed and this request is current.
-            let windowedSource = MP4ByteSourceWindowCache(source: loader)
-            let demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
-            guard requestGeneration == generation,
-                  currentEpisode?.id == observedEpisodeID else { return false }
-            let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
-            engine = try CustomMP4Engine(
-                demuxer: demuxer,
-                audioPitchAlgorithm: audioPitchAlgorithm,
-                playbackClock: reusedPiPContext?.clock,
-                videoRenderer: reusedPiPContext?.videoRenderer
-            )
+            // Reuse a demuxer prepared by scheme A or the paused standby core from scheme B.
+            if let standbyEngine {
+                engine = standbyEngine
+            } else {
+                let demuxer: MP4SampleTableDemuxer
+                if let preopenedDemuxer {
+                    demuxer = preopenedDemuxer
+                } else {
+                    let windowedSource = MP4ByteSourceWindowCache(source: loader)
+                    demuxer = try await MP4SampleTableDemuxer.open(source: windowedSource)
+                }
+                guard requestGeneration == generation,
+                      currentEpisode?.id == observedEpisodeID else { return false }
+                let audioPitchAlgorithm = audioPitchExperimentMode.customEngineAlgorithm
+                engine = try CustomMP4Engine(
+                    demuxer: demuxer,
+                    audioPitchAlgorithm: audioPitchAlgorithm,
+                    playbackClock: reusedPiPContext?.clock,
+                    videoRenderer: reusedPiPContext?.videoRenderer
+                )
+            }
         } catch {
             guard requestGeneration == generation,
                   currentEpisode?.id == observedEpisodeID else { return false }
@@ -2648,7 +2856,7 @@ public final class PlayerManager: ObservableObject {
 
         // Only clear the outgoing layer when it is not the active system PiP source.
         // Published nil would detach an active AVSampleBufferDisplayLayer from AVKit.
-        if !preservingPiPLayer {
+        if !preservingPiPLayer && standbyEngine == nil {
             sampleBufferDisplayLayer = nil
             sampleBufferPresentationSize = nil
         }
@@ -2656,7 +2864,11 @@ public final class PlayerManager: ObservableObject {
         do {
             let finalAutoplay = shouldAutoplay &&
                 (!sceneIsBackgrounded || isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting)
-            try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !finalAutoplay)
+            if standbyEngine != nil {
+                try engine.setRate(speed)
+            } else {
+                try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !finalAutoplay)
+            }
             if resumeAt > 0 {
                 let seeked = await engine.seek(
                     to: CMTime(seconds: resumeAt, preferredTimescale: 600)
@@ -2678,6 +2890,9 @@ public final class PlayerManager: ObservableObject {
             // When preserving PiP this is the same shared display layer already owned by AVKit.
             sampleBufferDisplayLayer = engine.videoDisplayLayer
             sampleBufferPresentationSize = engine.videoPresentationSize
+            if standbyEngine != nil && finalAutoplay {
+                try engine.resume()
+            }
             retainedCustomPiPContext = nil
             activeCustomEngineBox.set(
                 engine,
@@ -3012,6 +3227,7 @@ public final class PlayerManager: ObservableObject {
 
         if stopAtEpisodeEnd {
             stopAtEpisodeEnd = false
+            clearTransitionState(status: "播完本集定时已触发")
             pausePlayback()
             completionMessage = "本集播放结束，已按定时设置暂停"
             onDiagnostic?("本集结束定时已触发：episode=\(episodeID)，generation=\(expectedGeneration)")
@@ -3019,7 +3235,7 @@ public final class PlayerManager: ObservableObject {
         }
 
         onDiagnostic?("当前分集已完整结束：episode=\(episodeID)，generation=\(expectedGeneration)")
-        nextEpisode()
+        advanceAutomatically()
     }
 
     private func installObservers(for item: AVPlayerItem) {
@@ -3884,5 +4100,441 @@ public final class PlayerManager: ObservableObject {
         }
         itemStatusObservation = nil
         playerStatusObservation = nil
+    }
+}
+
+
+private extension PlayerManager {
+    func clearTransitionState(status: String) {
+        transitionWatcherTask?.cancel()
+        transitionWatcherTask = nil
+        transitionPrepareInFlight = false
+        let prepared = preparedTransition
+        preparedTransition = nil
+        transitionStatus = status
+        guard let prepared else { return }
+        if let standby = prepared.standbyCustomEngine, standby !== customMP4Engine {
+            Task { @MainActor in await standby.stopAndWait() }
+        }
+        if let loader = prepared.loader, loader !== activeLoader {
+            loader.invalidate()
+        }
+        if let asset = prepared.asset, asset !== currentAsset {
+            asset.cancelLoading()
+        }
+    }
+
+    func consumePreparedTransition(_ prepared: PreparedEpisodeTransition) {
+        guard preparedTransition === prepared else { return }
+        transitionWatcherTask?.cancel()
+        transitionWatcherTask = nil
+        transitionPrepareInFlight = false
+        preparedTransition = nil
+        transitionStatus = "下集资源已交接"
+        if let standby = prepared.standbyCustomEngine, standby !== customMP4Engine {
+            Task { @MainActor in await standby.stopAndWait() }
+        }
+        if let loader = prepared.loader, loader !== activeLoader {
+            loader.invalidate()
+        }
+        if let asset = prepared.asset, asset !== currentAsset {
+            asset.cancelLoading()
+        }
+    }
+
+    func startTransitionWatcher() {
+        transitionWatcherTask?.cancel()
+        transitionWatcherTask = nil
+        guard labConfig.transitionMode != .classic, currentEpisode != nil else {
+            transitionStatus = "经典模式（不提前衔接）"
+            return
+        }
+        let watchedGeneration = generation
+        let watchedEpisodeID = currentEpisode?.id ?? ""
+        transitionStatus = labConfig.transitionMode == .queue
+            ? "队列待命（距片尾 \(labConfig.queueLeadSeconds) 秒预排）"
+            : "双核待命（距片尾 \(labConfig.relayLeadSeconds) 秒热启）"
+
+        transitionWatcherTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                guard self.generation == watchedGeneration,
+                      self.currentEpisode?.id == watchedEpisodeID else { return }
+                let config = self.labConfig
+                if config.transitionMode == .classic || self.stopAtEpisodeEnd {
+                    self.clearTransitionState(status: self.stopAtEpisodeEnd
+                        ? "播完本集定时已开启，已取消提前衔接"
+                        : "经典模式（不提前衔接）")
+                    return
+                }
+                let remaining: Double
+                if self.duration.isFinite, self.duration > 0,
+                   self.position.isFinite, self.position >= 0 {
+                    remaining = max(0, self.duration - self.position) / max(0.5, Double(self.speed))
+                } else {
+                    remaining = .infinity
+                }
+
+                if !self.isLoading, self.playbackIsActivelyPlaying, self.preparedTransition == nil,
+                   !self.transitionPrepareInFlight {
+                    let canUseDualRelay = config.transitionMode == .dualRelay &&
+                        self.labConfig.enginePolicy == .automatic &&
+                        self.customMP4Engine != nil &&
+                        self.currentStreamIsHLS == false &&
+                        !self.sceneIsBackgrounded &&
+                        !self.isCustomSampleBufferPiPActive &&
+                        !self.isCustomSampleBufferPiPStarting &&
+                        !self.isAVPlayerPiPActive
+                    let effectiveMode: EpisodeTransitionMode = canUseDualRelay ? .dualRelay : .queue
+                    let lead = effectiveMode == .dualRelay
+                        ? Double(config.relayLeadSeconds)
+                        : Double(config.queueLeadSeconds)
+                    if lead == 0 || remaining <= lead {
+                        await self.prepareNextTransition(mode: effectiveMode, expectedGeneration: watchedGeneration)
+                    }
+                }
+
+                if let prepared = self.preparedTransition,
+                   !self.isLoading,
+                   prepared.sourceGeneration == watchedGeneration,
+                   prepared.sourceEpisodeID == watchedEpisodeID,
+                   prepared.mode == .dualRelay,
+                   let standby = prepared.standbyCustomEngine {
+                    if config.relayPrerenderFirstFrame && !prepared.standbyFirstFrameReady {
+                        do {
+                            _ = try standby.displayTick(refreshRate: 60)
+                            prepared.standbyFirstFrameReady = standby.hasEnqueuedFirstFrame &&
+                                (standby.audioPipeline?.isPrimed ?? true)
+                        } catch {
+                            self.onDiagnostic?("双核副核预热失败，降级为方案 A：\(error.localizedDescription)")
+                            self.clearTransitionState(status: "副核预热失败，已降级方案 A")
+                        }
+                    }
+                    let ready = config.relayPrerenderFirstFrame
+                        ? prepared.standbyFirstFrameReady
+                        : true
+                    let remainingMs = remaining * 1000.0
+                    if ready,
+                       config.relayPrerenderFirstFrame,
+                       config.relayHandoffLeadMs > 0,
+                       remainingMs <= Double(config.relayHandoffLeadMs) {
+                        self.beginPreparedAutomaticTransition(prepared)
+                        return
+                    }
+                }
+
+                let delay: UInt64
+                if let prepared = self.preparedTransition,
+                   prepared.mode == .dualRelay,
+                   config.relayPrerenderFirstFrame,
+                   !prepared.standbyFirstFrameReady {
+                    delay = 16_666_667
+                } else if remaining <= 1.5 {
+                    delay = 35_000_000
+                } else {
+                    delay = 200_000_000
+                }
+                try? await Task.sleep(nanoseconds: delay)
+            }
+        }
+    }
+
+    func beginPreparedAutomaticTransition(_ prepared: PreparedEpisodeTransition) {
+        guard preparedTransition === prepared,
+              prepared.sourceGeneration == generation,
+              prepared.sourceEpisodeID == currentEpisode?.id,
+              !isLoading,
+              !stopAtEpisodeEnd else { return }
+        lastTransitionWasAuto = true
+        transitionStartUptime = ProcessInfo.processInfo.systemUptime
+        transitionStatus = prepared.mode == .dualRelay
+            ? "双核接力交接第 \(prepared.episode.number) 集"
+            : "队列预排交接第 \(prepared.episode.number) 集"
+        transitionWatcherTask?.cancel()
+        transitionWatcherTask = nil
+        Task { @MainActor [weak self] in
+            await self?.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
+        }
+    }
+
+    func advanceAutomatically() {
+        lastTransitionWasAuto = true
+        transitionStartUptime = ProcessInfo.processInfo.systemUptime
+        if let prepared = preparedTransition,
+           prepared.sourceGeneration == generation,
+           prepared.sourceEpisodeID == currentEpisode?.id {
+            beginPreparedAutomaticTransition(prepared)
+            return
+        }
+        if currentIndex + 1 < episodeList.count {
+            let nextIndex = currentIndex + 1
+            Task { @MainActor [weak self] in
+                await self?.loadEpisode(at: nextIndex, resumeAt: 0)
+            }
+            return
+        }
+        guard labConfig.transitionMode != .classic, labConfig.queueCrossSeason else {
+            saveProgress()
+            completionMessage = "已经播放到最后一集"
+            sampleBufferPiPSession?.invalidatePlaybackState()
+            lastTransitionWasAuto = false
+            transitionStartUptime = nil
+            return
+        }
+        let expectedGeneration = generation
+        let requestedMode: EpisodeTransitionMode = labConfig.transitionMode == .dualRelay &&
+            customMP4Engine != nil &&
+            currentStreamIsHLS == false &&
+            !sceneIsBackgrounded &&
+            !isCustomSampleBufferPiPActive &&
+            !isCustomSampleBufferPiPStarting &&
+            !isAVPlayerPiPActive &&
+            labConfig.enginePolicy == .automatic ? .dualRelay : .queue
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            while self.transitionPrepareInFlight && self.generation == expectedGeneration {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if self.preparedTransition == nil {
+                await self.prepareNextTransition(
+                    mode: requestedMode,
+                    expectedGeneration: expectedGeneration,
+                    force: true
+                )
+            }
+            guard self.generation == expectedGeneration,
+                  let prepared = self.preparedTransition,
+                  prepared.sourceEpisodeID == self.currentEpisode?.id else {
+                self.saveProgress()
+                self.completionMessage = "已经播放到最后一集"
+                self.lastTransitionWasAuto = false
+                self.transitionStartUptime = nil
+                return
+            }
+            await self.loadEpisode(at: prepared.targetIndex, resumeAt: 0)
+        }
+    }
+
+    func resolveNextEpisodeTarget(allowCrossSeason: Bool) async throws
+        -> (series: Series, episodes: [Episode], album: Album?, index: Int, isCrossSeason: Bool)? {
+        guard let series = currentSeries else { return nil }
+        if currentIndex + 1 < episodeList.count {
+            return (series, episodeList, currentAlbum, currentIndex + 1, false)
+        }
+        guard allowCrossSeason, series.isMultiSeason, let client else { return nil }
+
+        var album = currentAlbum
+        if album == nil {
+            if !series.relatedAlbumId.isEmpty {
+                album = try await client.getAlbum(series.relatedAlbumId)
+            } else {
+                album = try await client.seasons(series.id)
+            }
+        }
+        guard let album else { return nil }
+        let activeSeasonIndex = series.seasonIndex > 0
+            ? series.seasonIndex
+            : (album.seasons.first(where: { $0.seriesId == series.id })?.index ?? 0)
+        let nextSeasons = album.seasons
+            .filter { $0.index > activeSeasonIndex }
+            .sorted { $0.index < $1.index }
+        for season in nextSeasons {
+            let nextSeries = try await client.getSeries(season.seriesId)
+            let page = try await client.listEpisodes(season.seriesId)
+            let episodes = page.items.sorted { $0.number < $1.number }
+            guard let targetIndex = episodes.firstIndex(where: { $0.number == 1 && $0.playable })
+                    ?? episodes.firstIndex(where: { $0.playable }) else { continue }
+            return (nextSeries, episodes, album, targetIndex, true)
+        }
+        return nil
+    }
+
+    func prepareNextTransition(
+        mode requestedMode: EpisodeTransitionMode,
+        expectedGeneration: Int,
+        force: Bool = false
+    ) async {
+        guard !transitionPrepareInFlight,
+              preparedTransition == nil,
+              generation == expectedGeneration,
+              currentEpisode != nil,
+              let currentEpisodeID = currentEpisode?.id,
+              let currentSeries,
+              let client else { return }
+        transitionPrepareInFlight = true
+        var candidateLoader: StreamLoader?
+        var candidateAsset: AVURLAsset?
+        var candidateStandby: CustomMP4Engine?
+        defer { transitionPrepareInFlight = false }
+
+        do {
+            let target = try await resolveNextEpisodeTarget(allowCrossSeason: labConfig.queueCrossSeason)
+            guard generation == expectedGeneration,
+                  self.currentEpisode?.id == currentEpisodeID else { return }
+            guard let target else {
+                transitionStatus = "已是最后一集"
+                return
+            }
+            if !force {
+                let remaining = duration > 0 && duration.isFinite && position.isFinite
+                    ? max(0, duration - position) / max(0.5, Double(speed))
+                    : .infinity
+                let lead = requestedMode == .dualRelay
+                    ? Double(labConfig.relayLeadSeconds)
+                    : Double(labConfig.queueLeadSeconds)
+                guard lead == 0 || remaining <= lead else { return }
+            }
+
+            cancelPrewarmTask()
+            transitionStatus = requestedMode == .dualRelay
+                ? "正在启动副核预热第 \(target.episodes[target.index].number) 集…"
+                : "正在预排第 \(target.episodes[target.index].number) 集…"
+
+            let episode = target.episodes[target.index]
+            let result: Openhongguo.PlaybackResult
+            if !target.isCrossSeason, let cached = prefetchedResults.removeValue(forKey: target.index) {
+                result = cached
+            } else {
+                result = try await client.resolvePlayback(episode.id)
+            }
+            guard generation == expectedGeneration, self.currentEpisode?.id == currentEpisodeID else { return }
+            guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
+                throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
+            }
+            guard let url = URL(string: stream.url), url.scheme == "https" || url.scheme == "http" else {
+                throw AppError("预热集播放地址无效")
+            }
+
+            let item: AVPlayerItem
+            var loader: StreamLoader?
+            var asset: AVURLAsset?
+            if stream.hls {
+                guard !result.playback.protected && !stream.protected else {
+                    throw AppError("该 HLS 流带有额外内容保护，当前播放器无法安全处理")
+                }
+                item = AVPlayerItem(url: url)
+                if !target.isCrossSeason {
+                    prefetchLoaders.removeValue(forKey: target.index)?.invalidate()
+                    prefetchedAssets.removeValue(forKey: target.index)?.cancelLoading()
+                    prefetchedStreamURLs[target.index] = nil
+                }
+            } else {
+                var key: [UInt8]?
+                if result.playback.protected || stream.protected {
+                    guard let contentKey = result.contentKey else {
+                        if let keyError = result.contentKeyError { throw keyError }
+                        throw AppError("预热集缺少内容密钥")
+                    }
+                    key = try decodeHexKey(contentKey.key)
+                }
+                var sources = [url]
+                if let backup = URL(string: stream.backupUrl),
+                   (backup.scheme == "https" || backup.scheme == "http"),
+                   backup != url {
+                    sources.append(backup)
+                }
+                if !target.isCrossSeason,
+                   let cachedLoader = prefetchLoaders.removeValue(forKey: target.index),
+                   prefetchedStreamURLs[target.index] == canonicalMediaStreamKey(stream.url) {
+                    loader = cachedLoader
+                    asset = prefetchedAssets.removeValue(forKey: target.index)
+                } else {
+                    if !target.isCrossSeason {
+                        prefetchLoaders.removeValue(forKey: target.index)?.invalidate()
+                        prefetchedAssets.removeValue(forKey: target.index)?.cancelLoading()
+                    }
+                    loader = StreamLoader(sources: sources, key: key)
+                }
+                if !target.isCrossSeason { prefetchedStreamURLs[target.index] = nil }
+                guard let loader else { throw AppError("无法创建下一集媒体加载器") }
+                candidateLoader = loader
+                asset = asset ?? loader.makeAsset()
+                candidateAsset = asset
+                item = AVPlayerItem(asset: asset!)
+            }
+
+            guard generation == expectedGeneration, self.currentEpisode?.id == currentEpisodeID else {
+                candidateAsset?.cancelLoading()
+                candidateLoader?.invalidate()
+                return
+            }
+
+            var demuxer: MP4SampleTableDemuxer?
+            var effectiveMode = requestedMode
+            if !stream.hls, let loader, labConfig.enginePolicy == .automatic {
+                do {
+                    demuxer = try await MP4SampleTableDemuxer.open(
+                        source: MP4ByteSourceWindowCache(source: loader)
+                    )
+                } catch {
+                    onDiagnostic?("下集 MP4 样本表预开失败，交接时按常规初始化：\(error.localizedDescription)")
+                }
+            }
+
+            let pipActive = isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting || isAVPlayerPiPActive
+            let canStandby = requestedMode == .dualRelay &&
+                demuxer != nil &&
+                !stream.hls &&
+                currentStreamIsHLS == false &&
+                customMP4Engine != nil &&
+                labConfig.enginePolicy == .automatic &&
+                !sceneIsBackgrounded &&
+                !pipActive
+            if canStandby, let demuxer {
+                _ = StandbyTransitionPolicy.plan(
+                    prerenderFirstFrame: labConfig.relayPrerenderFirstFrame,
+                    isBackgrounded: sceneIsBackgrounded,
+                    isPiPActive: pipActive
+                )
+                let standby = try CustomMP4Engine(
+                    demuxer: demuxer,
+                    audioPitchAlgorithm: audioPitchExperimentMode.customEngineAlgorithm
+                )
+                try standby.start(rate: speed, initiallyPaused: true)
+                candidateStandby = standby
+            } else {
+                effectiveMode = .queue
+                if requestedMode == .dualRelay {
+                    onDiagnostic?("双核条件不满足（HLS/AVPlayer/PiP/后台或样本表未就绪），本集降级为方案 A")
+                }
+            }
+
+            let prepared = PreparedEpisodeTransition(
+                sourceGeneration: expectedGeneration,
+                sourceEpisodeID: currentEpisodeID,
+                sourceSeriesID: currentSeries.id,
+                targetSeries: target.series,
+                targetEpisodes: target.episodes,
+                targetAlbum: target.album,
+                targetIndex: target.index,
+                episode: episode,
+                result: result,
+                stream: stream,
+                loader: loader,
+                asset: asset,
+                avPlayerItem: item,
+                demuxer: demuxer,
+                mode: effectiveMode,
+                isCrossSeason: target.isCrossSeason
+            )
+            prepared.standbyCustomEngine = candidateStandby
+            preparedTransition = prepared
+            candidateLoader = nil
+            candidateAsset = nil
+            candidateStandby = nil
+            transitionStatus = effectiveMode == .dualRelay
+                ? "双核副核待命：第 \(episode.number) 集"
+                : (demuxer == nil
+                    ? "方案 A 资源已预排：第 \(episode.number) 集"
+                    : "方案 A 样本表已就绪：第 \(episode.number) 集")
+            onDiagnostic?("切集资源准备完成：模式=\(effectiveMode.title)，目标=\(target.series.title) 第\(episode.number)集，预开样本表=\(demuxer != nil)")
+        } catch {
+            if let standby = candidateStandby { await standby.stopAndWait() }
+            candidateAsset?.cancelLoading()
+            candidateLoader?.invalidate()
+            guard generation == expectedGeneration else { return }
+            transitionStatus = "下集准备失败，届时回退常规切集"
+            onDiagnostic?("切集预热失败，保留常规切集路径：\(error.localizedDescription)")
+        }
     }
 }
