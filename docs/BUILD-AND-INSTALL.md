@@ -1,12 +1,12 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.70（Build 70 · iOS 15.0+；A/B 自动切集预热与播放器生命周期加固）
+## 当前版本：v1.0.71（Build 71 · iOS 15.0+；方案 B 无黑屏/控制栏修复与 RAM 预热保护）
 
-本版新增经典、队列预热和双引擎备播三种自动切集策略，并强化过期预热取消、跨季自动续播、MP4/CENC 输入边界、流加载取消、睡眠定时器及局域网接力的生命周期处理。方案 B 仅适用于受支持的渐进式 MP4 与安全前台场景；不满足条件时走常规播放路径。
+本版修复方案 B 副核提升期间的黑屏遮罩与显示层重插、自动连播控制栏抑制、双核失败回退、切集准备与正文 RAM 预取的冲突，并补齐跨季分页和元数据、切清晰度/设备重置/睡眠定时/后台生命周期清理，以及播放实验室预设和接力超时文案。
 
-SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.70 / Build 70，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
+SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.71 / Build 71，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
 
-CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；请验证正常/自动切集、跨季、方案 A/B、声音交接、PiP、前后台恢复及内存压力。
+CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；重点检查方案 A/B 连续切集、自动控制栏、正文 RAM 缓存增长、跨季续播、声音/画面交接、PiP、前后台恢复和内存压力。
 
 ## v1.0.70 正式 Release 核验
 

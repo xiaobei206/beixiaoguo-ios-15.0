@@ -116,6 +116,9 @@ final class CoreTests: XCTestCase {
             XCTAssertTrue(snapshot.contains("prewarmedBytes="))
             XCTAssertTrue(snapshot.contains("retainedEpisodes="))
             XCTAssertTrue(snapshot.contains("prewarmEpisodes="))
+            XCTAssertTrue(snapshot.contains("transitionMode=classic"))
+            XCTAssertTrue(snapshot.contains("transitionStatus="))
+            XCTAssertTrue(snapshot.contains("lastSwitchLatencyMs=UNKNOWN"))
             manager.handleMemoryWarning()
             XCTAssertTrue(manager.playbackTelemetryReport.contains("MEMORY_WARNING"))
         }
@@ -677,6 +680,25 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         do {
             _ = try await pendingSize.value
             XCTFail("invalidate() must cancel prepareTask and resolve waiting byteCount callers")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertGreaterThanOrEqual(server.totalRequests, 1)
+    }
+
+    func testInvalidateResolvesInFlightMemoryRangeRead() async throws {
+        let data = Data(repeating: 0x53, count: 512 * 1024)
+        let server = LocalRangeServer(payload: data, mode: .delayFirstResponse)
+        let url = try server.start()
+        defer { server.stop() }
+
+        let loader = StreamLoader(sources: [url], key: nil)
+        let pendingRead = Task { try await loader.read(offset: 128 * 1024, length: 128 * 1024) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        loader.invalidate()
+        do {
+            _ = try await pendingRead.value
+            XCTFail("invalidate() must resolve in-flight range reads with CancellationError")
         } catch {
             XCTAssertTrue(error is CancellationError)
         }

@@ -91,9 +91,22 @@ struct PlayerScreen: View {
     private let moreMenuSectionGap: CGFloat = 3
     private let accent = Color(red: 1.0, green: 0.25, blue: 0.25)
 
+    private var shouldSuppressAutoNextChrome: Bool {
+        player.lastTransitionWasAuto && model.playbackLab.config.suppressControlsOnAutoNext
+    }
+
     private var shouldShowChrome: Bool {
         guard gestureMode != .holding else { return false }
-        return controlsVisible || !player.isPlaying || dualLocked || player.isLoading ||
+        if player.isSeamlessStandbyPromoting {
+            return controlsVisible || dualLocked ||
+                player.errorMessage != nil || player.completionMessage != nil ||
+                showCast || showMoreMenu || showEpisodes || statusMessage != nil ||
+                updateAlertPresented
+        }
+        let loadingOrPausedBlocksHide = shouldSuppressAutoNextChrome
+            ? (!player.isPlaying && !player.isLoading)
+            : (!player.isPlaying || player.isLoading)
+        return controlsVisible || loadingOrPausedBlocksHide || dualLocked ||
         player.errorMessage != nil || player.completionMessage != nil ||
         showCast || showMoreMenu || showEpisodes || statusMessage != nil ||
         updateAlertPresented
@@ -222,14 +235,19 @@ struct PlayerScreen: View {
         .onChange(of: player.isPlaying) { playing in
             if playing {
                 clearCommittedIncomingFrameIfReady()
-                // A paused-state play tap hides chrome immediately. Do not let
-                // this observer re-show it; real episode transitions still auto-hide.
-                if controlsVisible || hideChromeAfterEpisodeChange {
+                if shouldSuppressAutoNextChrome {
+                    autoHideTask?.cancel()
+                    controlsVisible = false
+                    hideChromeAfterEpisodeChange = false
+                } else if controlsVisible || hideChromeAfterEpisodeChange {
                     scheduleAutoHide()
                 }
             } else {
                 autoHideTask?.cancel()
-                withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+                if !(shouldSuppressAutoNextChrome &&
+                     (player.isLoading || player.isSeamlessStandbyPromoting)) {
+                    withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+                }
             }
         }
         .onChange(of: pictureInPicture.failureMessage) { message in
@@ -284,9 +302,10 @@ struct PlayerScreen: View {
                 cancelTransitionWaitTask()
                 episodeTransitionGeneration += 1
             }
+            let suppressAutoChrome = shouldSuppressAutoNextChrome
             if let newEpisodeID {
                 if let previousID = lastNonNilEpisodeID, previousID != newEpisodeID {
-                    hideChromeAfterEpisodeChange = true
+                    hideChromeAfterEpisodeChange = !suppressAutoChrome
                 }
                 lastNonNilEpisodeID = newEpisodeID
             }
@@ -295,10 +314,14 @@ struct PlayerScreen: View {
                 player.setStopAtEpisodeEnd(false)
             }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
-            controlsVisible = !(player.lastTransitionWasAuto && model.playbackLab.config.suppressControlsOnAutoNext)
             autoHideTask?.cancel()
-            // This path also handles autoplay/selection where isPlaying changed first.
-            if player.isPlaying { scheduleAutoHide() }
+            if suppressAutoChrome {
+                controlsVisible = false
+                hideChromeAfterEpisodeChange = false
+            } else {
+                controlsVisible = true
+                if player.isPlaying { scheduleAutoHide() }
+            }
             clearCommittedIncomingFrameIfReady()
             evaluateDanmakuOverlayGate(trigger: "episode-identity-changed")
         }
@@ -794,6 +817,7 @@ struct PlayerScreen: View {
             }
 
             if !isEpisodeTransitioning && !waitingForCommittedFrame &&
+               !player.isSeamlessStandbyPromoting &&
                (player.isLoading || (player.currentEpisode != nil && !isVideoFrameReady)) {
                 Color.black
                     .frame(width: size.width, height: size.height)
@@ -3417,15 +3441,30 @@ private final class PlayerLayerView: UIView {
         if attachedSampleBufferLayer !== sampleBufferLayer {
             didReportSampleBufferReady = false
             didReportDisplayFailure = false
-            layoutTransactionCommitted = false
-            attachedSampleBufferLayer?.removeFromSuperlayer()
+            let oldLayer = attachedSampleBufferLayer
+            let promotedFromStandby = sampleBufferLayer != nil &&
+                sampleBufferLayer === attachedStandbySampleBufferLayer &&
+                sampleBufferLayer?.superlayer === layer
             attachedSampleBufferLayer = sampleBufferLayer
-            if let sampleBufferLayer {
+            if promotedFromStandby, let sampleBufferLayer {
+                attachedStandbySampleBufferLayer = nil
                 sampleBufferLayer.videoGravity = .resizeAspect
-                layer.addSublayer(sampleBufferLayer)
+                oldLayer?.removeFromSuperlayer()
+                layoutTransactionCommitted = sampleBufferLayer.frame == bounds &&
+                    bounds.width > 1 && bounds.height > 1
                 startDisplayLink()
             } else {
-                stopDisplayLink()
+                layoutTransactionCommitted = false
+                oldLayer?.removeFromSuperlayer()
+                if let sampleBufferLayer {
+                    sampleBufferLayer.videoGravity = .resizeAspect
+                    if sampleBufferLayer.superlayer !== layer {
+                        layer.addSublayer(sampleBufferLayer)
+                    }
+                    startDisplayLink()
+                } else {
+                    stopDisplayLink()
+                }
             }
         }
         updateAttachedSampleBufferLayerFrameIfNeeded()

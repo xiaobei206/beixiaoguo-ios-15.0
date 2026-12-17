@@ -163,6 +163,47 @@ func decryptsInPieces(info: Info) async throws {
     }
 }
 
+@Test func rejectsMismatchedSencCount() async throws {
+    let source = TestFile(info: .senc)
+    var malformed = source.file
+    let marker = Array("senc".utf8)
+    guard let typeOffset = malformed.indices.first(where: { index in
+        index + marker.count <= malformed.count &&
+        Array(malformed[index..<(index + marker.count)]) == marker
+    }) else {
+        Issue.record("fixture is missing senc")
+        return
+    }
+    let sampleCountOffset = typeOffset + 8
+    malformed.replaceSubrange(sampleCountOffset..<(sampleCountOffset + 4), with: u32(11))
+    let fetch: Fetch = { offset, length in
+        Array(malformed[Int(offset)..<Int(offset + length)])
+    }
+    await #expect(throws: CENCError.self) {
+        try await Layout.open(total: Int64(malformed.count), key: source.key, fetch: fetch)
+    }
+}
+
+@Test func rejectsTruncatedSaizEntryTable() async throws {
+    let source = TestFile(info: .saio)
+    var malformed = source.file
+    let marker = Array("saiz".utf8)
+    guard let typeOffset = malformed.indices.first(where: { index in
+        index + marker.count <= malformed.count &&
+        Array(malformed[index..<(index + marker.count)]) == marker
+    }) else {
+        Issue.record("fixture is missing saiz")
+        return
+    }
+    malformed[typeOffset + 8] = 0
+    let fetch: Fetch = { offset, length in
+        Array(malformed[Int(offset)..<Int(offset + length)])
+    }
+    await #expect(throws: CENCError.self) {
+        try await Layout.open(total: Int64(malformed.count), key: source.key, fetch: fetch)
+    }
+}
+
 @Test func rejectsUntrustedSampleCountBeforeAllocation() async throws {
     let source = TestFile(info: .senc)
     var malformed = source.file

@@ -77,7 +77,7 @@ struct PlaybackLabView: View {
                         valueSlider("交接提前量", value: Binding(
                             get: { Double(draft.relayHandoffLeadMs) },
                             set: { draft.relayHandoffLeadMs = (Int($0) / 10) * 10; draft.profile = .custom }
-                        ), range: 0...300, suffix: " ms")
+                        ), range: 0...300, step: 10, suffix: " ms")
                     }
                     Toggle("允许连续衔接到下一季", isOn: Binding(
                         get: { draft.queueCrossSeason },
@@ -181,7 +181,7 @@ struct PlaybackLabView: View {
 
                 HStack(spacing: 12) {
                     Button {
-                        selectPreset(.balanced)
+                        selectPreset(.balanced, resetTransition: true)
                         model.applyPlaybackLab(draft)
                     } label: {
                         Text("恢复默认").font(.subheadline.weight(.semibold)).foregroundColor(gold)
@@ -263,10 +263,20 @@ struct PlaybackLabView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold.opacity(0.24), lineWidth: 1))
     }
 
-    private func selectPreset(_ preset: PlaybackLabPreset) {
+    private func selectPreset(_ preset: PlaybackLabPreset, resetTransition: Bool = false) {
         let selectedEnginePolicy = draft.enginePolicy
+        let previous = draft
         draft = PlaybackLabConfig.preset(preset)
         draft.enginePolicy = selectedEnginePolicy
+        if !resetTransition {
+            draft.transitionMode = previous.transitionMode
+            draft.queueLeadSeconds = previous.queueLeadSeconds
+            draft.queueCrossSeason = previous.queueCrossSeason
+            draft.relayLeadSeconds = previous.relayLeadSeconds
+            draft.relayPrerenderFirstFrame = previous.relayPrerenderFirstFrame
+            draft.relayHandoffLeadMs = previous.relayHandoffLeadMs
+            draft.suppressControlsOnAutoNext = previous.suppressControlsOnAutoNext
+        }
     }
 
     private func presetCard(_ preset: PlaybackLabPreset) -> some View {
@@ -286,14 +296,20 @@ struct PlaybackLabView: View {
         .buttonStyle(.plain)
     }
 
-    private func valueSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, suffix: String) -> some View {
+    private func valueSlider(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double = 1,
+        suffix: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(title).font(.subheadline).foregroundColor(.white.opacity(0.86))
                 Spacer()
                 Text("\(Int(value.wrappedValue))\(suffix)").font(.caption.monospacedDigit().weight(.semibold)).foregroundColor(gold)
             }
-            Slider(value: value, in: range, step: 1).tint(gold)
+            Slider(value: value, in: range, step: step).tint(gold)
         }
     }
 

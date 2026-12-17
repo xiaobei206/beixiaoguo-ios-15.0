@@ -5,6 +5,41 @@ import XCTest
 @testable import BeixiaoguoPlaybackCore
 
 final class PlaybackSchedulingTests: XCTestCase {
+    func testStandbyTransitionPolicyControlsAttachAndPrerenderSafely() {
+        let foreground = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: false,
+            isPiPActive: false
+        )
+        XCTAssertFalse(foreground.playWhenReady)
+        XCTAssertTrue(foreground.attachStandbyLayer)
+        XCTAssertTrue(foreground.prerenderFirstFrame)
+
+        let noPrerender = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: false,
+            isBackgrounded: false,
+            isPiPActive: false
+        )
+        XCTAssertFalse(noPrerender.attachStandbyLayer)
+        XCTAssertFalse(noPrerender.prerenderFirstFrame)
+
+        let background = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: true,
+            isPiPActive: false
+        )
+        XCTAssertFalse(background.attachStandbyLayer)
+        XCTAssertFalse(background.prerenderFirstFrame)
+
+        let pip = StandbyTransitionPolicy.plan(
+            prerenderFirstFrame: true,
+            isBackgrounded: false,
+            isPiPActive: true
+        )
+        XCTAssertFalse(pip.attachStandbyLayer)
+        XCTAssertFalse(pip.prerenderFirstFrame)
+    }
+
     func testDecodedImageBecomesTimedDisplaySampleBuffer() throws {
         var pixelBuffer: CVPixelBuffer?
         let pixelStatus = CVPixelBufferCreate(

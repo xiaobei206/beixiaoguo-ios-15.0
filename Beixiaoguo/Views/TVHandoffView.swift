@@ -41,7 +41,7 @@ struct TVHandoffView: View {
             if !ids.isEmpty {
                 scanning = false
                 searchTask?.cancel()
-                if resultMessage?.contains("暂时没有发现电视") == true { resultMessage = nil }
+                if resultMessage?.contains("暂时没有发现") == true { resultMessage = nil }
             }
         }
         .onChange(of: manager.errorMessage) { value in
