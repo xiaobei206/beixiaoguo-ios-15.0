@@ -2059,15 +2059,23 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func applyPlaybackLab(_ config: PlaybackLabConfig) {
+        let previousConfig = labConfig
         let previousPolicy = labConfig.enginePolicy
-        let previousTransitionMode = labConfig.transitionMode
         let nextConfig = config.normalized()
         labConfig = nextConfig
         effectiveRamBudgetMiB = PlaybackLabConfig.effectiveRuntimeBudgetMiB(configuredMiB: labConfig.ramLimitMiB)
         refreshPrewarmSettings()
 
-        if previousTransitionMode != nextConfig.transitionMode {
-            clearTransitionState(status: "切集模式已更改")
+        let transitionSettingsChanged =
+            previousConfig.transitionMode != nextConfig.transitionMode ||
+            previousConfig.queueLeadSeconds != nextConfig.queueLeadSeconds ||
+            previousConfig.queueCrossSeason != nextConfig.queueCrossSeason ||
+            previousConfig.relayLeadSeconds != nextConfig.relayLeadSeconds ||
+            previousConfig.relayPrerenderFirstFrame != nextConfig.relayPrerenderFirstFrame ||
+            previousConfig.relayHandoffLeadMs != nextConfig.relayHandoffLeadMs ||
+            previousConfig.suppressControlsOnAutoNext != nextConfig.suppressControlsOnAutoNext
+        if transitionSettingsChanged {
+            clearTransitionState(status: "切集参数已更改")
             startTransitionWatcher()
         }
 
