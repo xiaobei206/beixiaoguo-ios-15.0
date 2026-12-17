@@ -245,6 +245,7 @@ struct PlayerScreen: View {
                     autoHideTask?.cancel()
                     controlsVisible = false
                     hideChromeAfterEpisodeChange = false
+                    player.consumeAutoNextChromeSuppression()
                 } else if controlsVisible || hideChromeAfterEpisodeChange {
                     scheduleAutoHide()
                 }
@@ -254,6 +255,11 @@ struct PlayerScreen: View {
                      (player.isLoading || player.isSeamlessStandbyPromoting)) {
                     withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
                 }
+            }
+        }
+        .onChange(of: player.errorMessage) { error in
+            if let error, !error.isEmpty {
+                player.consumeAutoNextChromeSuppression()
             }
         }
         .onChange(of: pictureInPicture.failureMessage) { message in
@@ -275,6 +281,9 @@ struct PlayerScreen: View {
                 isVideoFrameReady = false
             } else {
                 clearCommittedIncomingFrameIfReady()
+                if shouldSuppressAutoNextChrome && !player.isPlaying {
+                    player.consumeAutoNextChromeSuppression()
+                }
             }
             evaluateDanmakuOverlayGate(trigger: loading ? "loading-started" : "loading-finished")
         }
@@ -333,7 +342,9 @@ struct PlayerScreen: View {
                 controlsVisible = true
                 if player.isPlaying { scheduleAutoHide() }
             }
-            if isAutomaticEpisodeChange {
+            if isAutomaticEpisodeChange &&
+                (!model.playbackLab.config.suppressControlsOnAutoNext ||
+                 (player.isPlaying && !player.isLoading)) {
                 player.consumeAutoNextChromeSuppression()
             }
             clearCommittedIncomingFrameIfReady()

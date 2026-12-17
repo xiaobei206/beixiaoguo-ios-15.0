@@ -591,6 +591,14 @@ public final class AppModel: ObservableObject {
                 ? (try? await fetchSeasons(seriesID)) : nil
             await player.play(series: series, episodes: episodes, at: index,
                               resumeAt: Double(positionMs) / 1000.0, album: album)
+            if let playError = player.errorMessage, !playError.isEmpty {
+                appendDiagnostic("接力任务播放失败：series=\(seriesID)，episode=\(episode)，error=\(playError)")
+                return (false, playError)
+            }
+            guard player.currentSeriesID == seriesID,
+                  player.currentEpisode?.id == episodes[index].id else {
+                return (false, "本机接力播放已被其他操作取消或替换")
+            }
             appendDiagnostic("收到接力任务：series=\(seriesID)，episode=\(episode)，positionMs=\(positionMs)")
             return (true, "已接收，正在加载第 \(episode) 集")
         } catch {

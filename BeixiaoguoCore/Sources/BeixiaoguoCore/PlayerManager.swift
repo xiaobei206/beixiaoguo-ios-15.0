@@ -748,6 +748,7 @@ public final class PlayerManager: ObservableObject {
     private var defaultRateObservation: NSKeyValueObservation?
     private var preferredQuality: String?
     private var generation = 0
+    private var loadEpisodeRequestID = 0
     private var seekRequestID = 0
     private var pendingDismissTeardownTask: Task<Void, Never>?
     private var pendingDismissTeardownGeneration = 0
@@ -2199,6 +2200,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func dismiss() {
+        loadEpisodeRequestID &+= 1
         clearDoubleSpeedStateForDismissal()
         clearTransitionState(status: "播放器已关闭")
         let standbyCleanup = pendingStandbyCleanupTask
@@ -2275,8 +2277,13 @@ public final class PlayerManager: ObservableObject {
         shouldAutoplay: Bool = true,
         allowPreparedTransition: Bool = false
     ) async {
+        loadEpisodeRequestID &+= 1
+        let loadRequestID = loadEpisodeRequestID
+        let isAutoTransition = lastTransitionWasAuto
+        let autoTransitionStartedAt = transitionStartUptime
         if let cleanup = pendingStandbyCleanupTask {
             await cleanup.value
+            guard loadRequestID == loadEpisodeRequestID else { return }
             pendingStandbyCleanupTask = nil
         }
         let preparedCandidate = allowPreparedTransition ? preparedTransition.flatMap { candidate -> PreparedEpisodeTransition? in
@@ -2682,9 +2689,11 @@ public final class PlayerManager: ObservableObject {
             if let preparedCandidate {
                 consumePreparedTransition(preparedCandidate)
             }
-            if lastTransitionWasAuto, let started = transitionStartUptime {
+            if isAutoTransition, let started = autoTransitionStartedAt {
                 lastSwitchLatencyMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded()))
-                transitionStartUptime = nil
+                if transitionStartUptime == started {
+                    transitionStartUptime = nil
+                }
             }
             schedulePrewarm()
             startTransitionWatcher()
@@ -4317,9 +4326,23 @@ private extension PlayerManager {
         if transitionRelayDisabledForEpisodeID != watchedEpisodeID {
             transitionRelayDisabledForEpisodeID = nil
         }
-        transitionStatus = labConfig.transitionMode == .queue
-            ? "队列待命（距片尾 \(labConfig.queueLeadSeconds) 秒预排）"
-            : "双核待命（距片尾 \(labConfig.relayLeadSeconds) 秒热启）"
+        let dualRelayActive = labConfig.transitionMode == .dualRelay &&
+            transitionRelayDisabledForEpisodeID != watchedEpisodeID &&
+            labConfig.enginePolicy == .automatic &&
+            customMP4Engine != nil &&
+            currentStreamIsHLS == false &&
+            !sceneIsBackgrounded &&
+            !isCustomSampleBufferPiPActive &&
+            !isCustomSampleBufferPiPStarting &&
+            !isAVPlayerPiPActive
+        if labConfig.transitionMode == .dualRelay &&
+            transitionRelayDisabledForEpisodeID == watchedEpisodeID {
+            transitionStatus = "方案 A 待命（距片尾 \(labConfig.queueLeadSeconds) 秒预排）"
+        } else if dualRelayActive {
+            transitionStatus = "双核待命（距片尾 \(labConfig.relayLeadSeconds) 秒热启）"
+        } else {
+            transitionStatus = "队列待命（距片尾 \(labConfig.queueLeadSeconds) 秒预排）"
+        }
 
         transitionWatcherTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -4377,7 +4400,18 @@ private extension PlayerManager {
                 if let prepared = self.preparedTransition,
                    prepared.mode == .dualRelay,
                    !dualRelayStillSafe {
-                    self.clearTransitionState(status: "后台/PiP/内存保护：双核已释放，降级方案 A")
+                    self.transitionRelayDisabledForEpisodeID = watchedEpisodeID
+                    self.clearTransitionState(
+                        status: "后台/PiP/内存保护：双核已释放，降级方案 A",
+                        preserveLoaderToPrefetch: true
+                    )
+                    if !self.sceneIsBackgrounded ||
+                        self.isCustomSampleBufferPiPActive ||
+                        self.isCustomSampleBufferPiPStarting ||
+                        self.isAVPlayerPiPActive {
+                        self.startTransitionWatcher()
+                    }
+                    return
                 }
 
                 if let prepared = self.preparedTransition,

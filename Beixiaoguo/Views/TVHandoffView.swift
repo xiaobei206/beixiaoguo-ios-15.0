@@ -57,7 +57,7 @@ struct TVHandoffView: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 11) {
-                Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 42, height: 42)
