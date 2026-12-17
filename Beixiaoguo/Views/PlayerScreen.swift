@@ -551,6 +551,7 @@ struct PlayerScreen: View {
                 player: player.avPlayer,
                 pictureInPicture: pictureInPicture,
                 sampleBufferDisplayLayer: player.sampleBufferDisplayLayer,
+                standbySampleBufferDisplayLayer: player.standbySampleBufferDisplayLayer,
                 sampleBufferPresentationSize: player.sampleBufferPresentationSize,
                 sessionID: presentationSessionID,
                 presentationGeneration: presentationGeneration,
@@ -3243,6 +3244,7 @@ private final class PlayerLayerView: UIView {
 
     private var readyObservation: NSKeyValueObservation?
     private weak var attachedSampleBufferLayer: AVSampleBufferDisplayLayer?
+    private weak var attachedStandbySampleBufferLayer: AVSampleBufferDisplayLayer?
     private var didReportSampleBufferReady = false
     private var didReportDisplayFailure = false
     private var sampleBufferPresentationSize: CGSize?
@@ -3427,6 +3429,7 @@ private final class PlayerLayerView: UIView {
             }
         }
         updateAttachedSampleBufferLayerFrameIfNeeded()
+        updateStandbySampleBufferLayerFrameIfNeeded()
         reportPresentationStateIfChanged(force: identityChanged)
         reportVideoRect()
         evaluateSampleBufferFirstFrameCommit()
@@ -3444,6 +3447,32 @@ private final class PlayerLayerView: UIView {
             emitReadyForDisplay(true)
             reportVideoRect()
         }
+    }
+
+    func configureStandbySampleBufferLayer(_ standbyLayer: AVSampleBufferDisplayLayer?) {
+        if attachedStandbySampleBufferLayer !== standbyLayer {
+            if let oldLayer = attachedStandbySampleBufferLayer,
+               oldLayer !== attachedSampleBufferLayer {
+                oldLayer.removeFromSuperlayer()
+            }
+            attachedStandbySampleBufferLayer = standbyLayer
+        }
+        guard let standbyLayer, standbyLayer !== attachedSampleBufferLayer else { return }
+        standbyLayer.videoGravity = .resizeAspect
+        if standbyLayer.superlayer !== layer || layer.sublayers?.first !== standbyLayer {
+            layer.insertSublayer(standbyLayer, at: 0)
+        }
+        updateStandbySampleBufferLayerFrameIfNeeded()
+    }
+
+    private func updateStandbySampleBufferLayerFrameIfNeeded() {
+        guard let standbyLayer = attachedStandbySampleBufferLayer,
+              standbyLayer !== attachedSampleBufferLayer,
+              standbyLayer.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        standbyLayer.frame = bounds
+        CATransaction.commit()
     }
 
     private func updateAttachedSampleBufferLayerFrameIfNeeded() {
@@ -3587,6 +3616,7 @@ private final class PlayerLayerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         updateAttachedSampleBufferLayerFrameIfNeeded()
+        updateStandbySampleBufferLayerFrameIfNeeded()
         reportPresentationStateIfChanged()
         reportVideoRect()
         evaluateSampleBufferFirstFrameCommit()
@@ -3608,6 +3638,9 @@ private final class PlayerLayerView: UIView {
         readyObservation?.invalidate()
         displayLink?.invalidate()
         attachedSampleBufferLayer?.removeFromSuperlayer()
+        if attachedStandbySampleBufferLayer !== attachedSampleBufferLayer {
+            attachedStandbySampleBufferLayer?.removeFromSuperlayer()
+        }
     }
 }
 
@@ -3615,6 +3648,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let pictureInPicture: PictureInPictureManager
     let sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
+    let standbySampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
     let sampleBufferPresentationSize: CGSize?
     let sessionID: Int
     let presentationGeneration: Int
@@ -3650,6 +3684,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )
+        view.configureStandbySampleBufferLayer(standbySampleBufferDisplayLayer)
         view.observeReadyForDisplay()
         pictureInPicture.attach(to: view.playerLayer)
         return view
@@ -3679,6 +3714,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             onDisplayTick: onDisplayTick,
             onDisplayFailure: onDisplayFailure
         )
+        uiView.configureStandbySampleBufferLayer(standbySampleBufferDisplayLayer)
         pictureInPicture.attach(to: uiView.playerLayer)
     }
 
@@ -3698,6 +3734,7 @@ private struct PlayerLayerSurface: UIViewRepresentable {
             onDisplayTick: { _ in false },
             onDisplayFailure: { _ in }
         )
+        uiView.configureStandbySampleBufferLayer(nil)
     }
 }
 

@@ -323,6 +323,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var startupExperimentMode: PlaybackStartupExperiment = .playImmediately
     @Published public private(set) var audioPitchExperimentMode: PlaybackAudioPitchExperiment = .systemDefault
     @Published public private(set) var sampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
+    @Published public private(set) var standbySampleBufferDisplayLayer: AVSampleBufferDisplayLayer?
     @Published public private(set) var sampleBufferPresentationSize: CGSize?
     @Published public private(set) var firstFrameCommitted = false
     @Published public private(set) var videoPresentationAttached = false
@@ -4171,11 +4172,14 @@ private extension PlayerManager {
         transitionPrepareInFlight = false
         transitionNoNextEpisodeID = nil
         transitionRetryAfterUptime = 0
+        standbySampleBufferDisplayLayer = nil
         let prepared = preparedTransition
         preparedTransition = nil
         transitionStatus = status
         guard let prepared else { return }
         if let standby = prepared.standbyCustomEngine, standby !== customMP4Engine {
+            standby.pause()
+            standby.stop()
             Task { @MainActor in await standby.stopAndWait() }
         }
         if let loader = prepared.loader, loader !== activeLoader {
@@ -4192,9 +4196,12 @@ private extension PlayerManager {
         transitionWatcherTask = nil
         transitionPrepareGeneration &+= 1
         transitionPrepareInFlight = false
+        standbySampleBufferDisplayLayer = nil
         preparedTransition = nil
         transitionStatus = "下集资源已交接"
         if let standby = prepared.standbyCustomEngine, standby !== customMP4Engine {
+            standby.pause()
+            standby.stop()
             Task { @MainActor in await standby.stopAndWait() }
         }
         if let loader = prepared.loader, loader !== activeLoader {
@@ -4656,6 +4663,17 @@ private extension PlayerManager {
             )
             prepared.standbyCustomEngine = candidateStandby
             preparedTransition = prepared
+            if effectiveMode == .dualRelay,
+               labConfig.relayPrerenderFirstFrame,
+               !sceneIsBackgrounded,
+               !isCustomSampleBufferPiPActive,
+               !isCustomSampleBufferPiPStarting,
+               !isAVPlayerPiPActive,
+               let standby = candidateStandby {
+                standbySampleBufferDisplayLayer = standby.videoDisplayLayer
+            } else {
+                standbySampleBufferDisplayLayer = nil
+            }
             candidateLoader = nil
             candidateAsset = nil
             candidateStandby = nil
