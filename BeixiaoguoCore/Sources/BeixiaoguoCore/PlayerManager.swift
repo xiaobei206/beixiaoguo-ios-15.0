@@ -2221,8 +2221,8 @@ public final class PlayerManager: ObservableObject {
     ) async {
         let preparedCandidate = preparedTransition.flatMap { candidate -> PreparedEpisodeTransition? in
             guard candidate.sourceGeneration == generation,
-                  candidate.sourceEpisodeID == currentEpisode?.id,
-                  candidate.sourceSeriesID == currentSeries?.id,
+                  candidate.sourceEpisodeID == (currentEpisode?.id ?? ""),
+                  candidate.sourceSeriesID == (currentSeries?.id ?? ""),
                   candidate.targetIndex == index else { return nil }
             if candidate.isCrossSeason {
                 guard currentIndex == episodeList.count - 1,
@@ -4173,7 +4173,7 @@ private extension PlayerManager {
             guard let self else { return }
             while !Task.isCancelled {
                 guard self.generation == watchedGeneration,
-                      self.currentEpisode?.id == watchedEpisodeID else { return }
+                      (self.currentEpisode?.id ?? "") == watchedEpisodeID else { return }
                 let config = self.labConfig
                 if config.transitionMode == .classic || self.stopAtEpisodeEnd {
                     self.clearTransitionState(status: self.stopAtEpisodeEnd
@@ -4274,7 +4274,7 @@ private extension PlayerManager {
     func beginPreparedAutomaticTransition(_ prepared: PreparedEpisodeTransition) {
         guard preparedTransition === prepared,
               prepared.sourceGeneration == generation,
-              prepared.sourceEpisodeID == currentEpisode?.id,
+              prepared.sourceEpisodeID == (currentEpisode?.id ?? ""),
               !isLoading,
               !stopAtEpisodeEnd else { return }
         lastTransitionWasAuto = true
@@ -4302,7 +4302,7 @@ private extension PlayerManager {
         transitionStartUptime = ProcessInfo.processInfo.systemUptime
         if let prepared = preparedTransition,
            prepared.sourceGeneration == generation,
-           prepared.sourceEpisodeID == currentEpisode?.id {
+           prepared.sourceEpisodeID == (currentEpisode?.id ?? "") {
             beginPreparedAutomaticTransition(prepared)
             return
         }
@@ -4314,7 +4314,7 @@ private extension PlayerManager {
                 guard let self,
                       self.lastTransitionWasAuto,
                       self.generation == sourceGeneration,
-                      self.currentEpisode?.id == sourceEpisodeID else { return }
+                      (self.currentEpisode?.id ?? "") == sourceEpisodeID else { return }
                 await self.loadEpisode(at: nextIndex, resumeAt: 0)
             }
             return
@@ -4341,12 +4341,12 @@ private extension PlayerManager {
             guard let self,
                   self.lastTransitionWasAuto,
                   self.generation == expectedGeneration,
-                  self.currentEpisode?.id == sourceEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == sourceEpisodeID else { return }
             while self.transitionPrepareInFlight && self.generation == expectedGeneration {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 guard self.lastTransitionWasAuto,
                       self.generation == expectedGeneration,
-                      self.currentEpisode?.id == sourceEpisodeID else { return }
+                      (self.currentEpisode?.id ?? "") == sourceEpisodeID else { return }
             }
             if self.preparedTransition == nil {
                 await self.prepareNextTransition(
@@ -4357,9 +4357,9 @@ private extension PlayerManager {
             }
             guard self.lastTransitionWasAuto,
                   self.generation == expectedGeneration,
-                  self.currentEpisode?.id == sourceEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == sourceEpisodeID else { return }
             guard let prepared = self.preparedTransition,
-                  prepared.sourceEpisodeID == self.currentEpisode?.id else {
+                  prepared.sourceEpisodeID == (self.currentEpisode?.id ?? "") else {
                 self.saveProgress()
                 self.completionMessage = "已经播放到最后一集"
                 self.lastTransitionWasAuto = false
@@ -4433,7 +4433,7 @@ private extension PlayerManager {
             let target = try await resolveNextEpisodeTarget(allowCrossSeason: labConfig.queueCrossSeason)
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  self.currentEpisode?.id == currentEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else { return }
             guard let target else {
                 transitionNoNextEpisodeID = currentEpisodeID
                 transitionStatus = "已是最后一集"
@@ -4463,7 +4463,7 @@ private extension PlayerManager {
             }
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  self.currentEpisode?.id == currentEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else { return }
             guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
                 throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
             }
@@ -4521,7 +4521,7 @@ private extension PlayerManager {
 
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  self.currentEpisode?.id == currentEpisodeID else {
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else {
                 candidateAsset?.cancelLoading()
                 candidateLoader?.invalidate()
                 return
@@ -4541,7 +4541,7 @@ private extension PlayerManager {
 
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  self.currentEpisode?.id == currentEpisodeID else {
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else {
                 candidateAsset?.cancelLoading()
                 candidateLoader?.invalidate()
                 return
@@ -4577,7 +4577,7 @@ private extension PlayerManager {
 
             guard generation == expectedGeneration,
                   transitionPrepareGeneration == prepareGeneration,
-                  self.currentEpisode?.id == currentEpisodeID else {
+                  (self.currentEpisode?.id ?? "") == currentEpisodeID else {
                 if let candidateStandby { await candidateStandby.stopAndWait() }
                 candidateAsset?.cancelLoading()
                 candidateLoader?.invalidate()
