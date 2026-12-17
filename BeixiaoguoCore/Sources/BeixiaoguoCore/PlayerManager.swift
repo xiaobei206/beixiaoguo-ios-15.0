@@ -772,6 +772,7 @@ public final class PlayerManager: ObservableObject {
     private var preparedTransition: PreparedEpisodeTransition?
     private var transitionWatcherTask: Task<Void, Never>?
     private var transitionPrepareInFlight = false
+    private var transitionPrepareGeneration = 0
     private var transitionStartUptime: TimeInterval?
     private var transitionNoNextEpisodeID: String?
     private var transitionRetryAfterUptime: TimeInterval = 0
@@ -4113,6 +4114,7 @@ private extension PlayerManager {
     func clearTransitionState(status: String) {
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
+        transitionPrepareGeneration &+= 1
         transitionPrepareInFlight = false
         transitionNoNextEpisodeID = nil
         transitionRetryAfterUptime = 0
@@ -4135,6 +4137,7 @@ private extension PlayerManager {
         guard preparedTransition === prepared else { return }
         transitionWatcherTask?.cancel()
         transitionWatcherTask = nil
+        transitionPrepareGeneration &+= 1
         transitionPrepareInFlight = false
         preparedTransition = nil
         transitionStatus = "下集资源已交接"
@@ -4387,15 +4390,22 @@ private extension PlayerManager {
               (force || ProcessInfo.processInfo.systemUptime >= transitionRetryAfterUptime),
               let currentSeries,
               let client else { return }
+        transitionPrepareGeneration &+= 1
+        let prepareGeneration = transitionPrepareGeneration
         transitionPrepareInFlight = true
         var candidateLoader: StreamLoader?
         var candidateAsset: AVURLAsset?
         var candidateStandby: CustomMP4Engine?
-        defer { transitionPrepareInFlight = false }
+        defer {
+            if transitionPrepareGeneration == prepareGeneration {
+                transitionPrepareInFlight = false
+            }
+        }
 
         do {
             let target = try await resolveNextEpisodeTarget(allowCrossSeason: labConfig.queueCrossSeason)
             guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration,
                   self.currentEpisode?.id == currentEpisodeID else { return }
             guard let target else {
                 transitionNoNextEpisodeID = currentEpisodeID
@@ -4424,7 +4434,9 @@ private extension PlayerManager {
             } else {
                 result = try await client.resolvePlayback(episode.id)
             }
-            guard generation == expectedGeneration, self.currentEpisode?.id == currentEpisodeID else { return }
+            guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration,
+                  self.currentEpisode?.id == currentEpisodeID else { return }
             guard let stream = selectPreferredStream(result.playback.streams, preferredDefinition: preferredQuality) else {
                 throw AppError("服务端没有返回可预热的 MP4 / HLS 流")
             }
@@ -4480,7 +4492,9 @@ private extension PlayerManager {
                 item = AVPlayerItem(asset: asset!)
             }
 
-            guard generation == expectedGeneration, self.currentEpisode?.id == currentEpisodeID else {
+            guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration,
+                  self.currentEpisode?.id == currentEpisodeID else {
                 candidateAsset?.cancelLoading()
                 candidateLoader?.invalidate()
                 return
@@ -4496,6 +4510,14 @@ private extension PlayerManager {
                 } catch {
                     onDiagnostic?("下集 MP4 样本表预开失败，交接时按常规初始化：\(error.localizedDescription)")
                 }
+            }
+
+            guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration,
+                  self.currentEpisode?.id == currentEpisodeID else {
+                candidateAsset?.cancelLoading()
+                candidateLoader?.invalidate()
+                return
             }
 
             let pipActive = isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting || isAVPlayerPiPActive
@@ -4524,6 +4546,15 @@ private extension PlayerManager {
                 if requestedMode == .dualRelay {
                     onDiagnostic?("双核条件不满足（HLS/AVPlayer/PiP/后台或样本表未就绪），本集降级为方案 A")
                 }
+            }
+
+            guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration,
+                  self.currentEpisode?.id == currentEpisodeID else {
+                if let candidateStandby { await candidateStandby.stopAndWait() }
+                candidateAsset?.cancelLoading()
+                candidateLoader?.invalidate()
+                return
             }
 
             let prepared = PreparedEpisodeTransition(
@@ -4559,7 +4590,8 @@ private extension PlayerManager {
             if let standby = candidateStandby { await standby.stopAndWait() }
             candidateAsset?.cancelLoading()
             candidateLoader?.invalidate()
-            guard generation == expectedGeneration else { return }
+            guard generation == expectedGeneration,
+                  transitionPrepareGeneration == prepareGeneration else { return }
             transitionRetryAfterUptime = ProcessInfo.processInfo.systemUptime + 1.5
             transitionStatus = "下集准备失败，稍后重试；届时回退常规切集"
             onDiagnostic?("切集预热失败，保留常规切集路径：\(error.localizedDescription)")
