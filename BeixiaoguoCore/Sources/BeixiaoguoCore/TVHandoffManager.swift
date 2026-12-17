@@ -8,6 +8,14 @@ public struct TVDevice: Identifiable {
     public let displayName: String
     public let detail: String
     public let deviceType: String
+    public let manufacturer: String
+    public let model: String
+    public let shortCode: String
+    public let serviceName: String
+    public let platform: String
+    public let appName: String
+    public let appVersion: String
+    public let infoHydrated: Bool
     fileprivate let endpoint: NWEndpoint
 }
 
@@ -42,6 +50,7 @@ public final class TVHandoffManager: ObservableObject {
     private var browsers: [NWBrowser] = []
     private var discoveryResults: [String: [TVDevice]] = [:]
     private var failedServiceTypes: Set<String> = []
+    private var pendingHydration: Set<String> = []
 
     public init() {}
 
@@ -84,8 +93,13 @@ public final class TVHandoffManager: ObservableObject {
                     let manufacturer = Self.txtValue(result, key: "manufacturer")
                     let model = Self.txtValue(result, key: "model")
                     let code = Self.txtValue(result, key: "code")
+                    let platform = Self.txtValue(result, key: "platform")
+                    let appName = Self.txtValue(result, key: "app")
+                    let appVersion = Self.txtValue(result, key: "version")
+                    let reportedType = Self.txtValue(result, key: "devicetype").lowercased()
+                    let resolvedType = deviceType == "tv" ? "tv" : (reportedType == "tablet" ? "tablet" : "phone")
                     let stableID = deviceID.isEmpty ? name : deviceID
-                    let isPhone = deviceType == "phone"
+                    let isPhone = resolvedType != "tv"
                     let localDeviceID = UserDefaults.standard.string(forKey: "beixiaoguo.handoff.deviceID")?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if isPhone && !localDeviceID.isEmpty && stableID == localDeviceID { return nil }
@@ -97,9 +111,23 @@ public final class TVHandoffManager: ObservableObject {
                         displayName: displayName, manufacturer: manufacturer, model: model,
                         shortCode: code, isPhone: isPhone
                     )
-                    return TVDevice(id: deviceType + ":" + stableID, deviceID: stableID,
-                                    displayName: displayName, detail: detail,
-                                    deviceType: deviceType, endpoint: result.endpoint)
+                    let infoHydrated = !deviceID.isEmpty && !label.isEmpty && !model.isEmpty && !code.isEmpty
+                    return TVDevice(
+                        id: resolvedType + ":" + stableID,
+                        deviceID: stableID,
+                        displayName: displayName,
+                        detail: detail,
+                        deviceType: resolvedType,
+                        manufacturer: manufacturer,
+                        model: model,
+                        shortCode: code,
+                        serviceName: name,
+                        platform: platform,
+                        appName: appName,
+                        appVersion: appVersion,
+                        infoHydrated: infoHydrated,
+                        endpoint: result.endpoint
+                    )
                 }
                 Task { @MainActor in
                     guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
@@ -108,13 +136,9 @@ public final class TVHandoffManager: ObservableObject {
                         self.failedServiceTypes.remove(deviceType)
                         self.errorMessage = nil
                     }
-                    var byID: [String: TVDevice] = [:]
-                    for item in self.discoveryResults.values.flatMap({ $0 }) { byID[item.id] = item }
-                    self.devices = byID.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-                    if !self.devices.isEmpty {
-                        self.isSearching = false
-                    } else if self.failedServiceTypes.count >= serviceTypes.count {
-                        self.isSearching = false
+                    self.rebuildDevices()
+                    for item in found where !item.infoHydrated {
+                        self.hydrateDeviceInfo(item)
                     }
                 }
             }
@@ -133,19 +157,66 @@ public final class TVHandoffManager: ObservableObject {
         }
         isSearching = false
     }
-    public func send(to device: TVDevice, seriesID: String, episode: Int, positionMs: Int64) async throws
-        -> (accepted: Bool, message: String) {
+    public func send(
+        to device: TVDevice,
+        seriesID: String,
+        episode: Int,
+        positionMs: Int64,
+        seriesTitle: String = ""
+    ) async throws -> (accepted: Bool, message: String) {
         guard !seriesID.isEmpty, episode > 0 else {
             throw TVHandoffError(message: "剧集或集数信息无效", outcomeUnknown: false)
         }
+
+        let probeID = UUID().uuidString
+        var targetDeviceID = device.deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var targetDisplayName = device.displayName
+        var targetDeviceType = device.deviceType
+        let probeLine = HandoffProtocolV1.encodeLine([
+            "protocol": HandoffProtocolV1.version,
+            "type": "device_info",
+            "transferId": probeID
+        ])!
+        do {
+            let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
+            if let info = HandoffProtocolV1.parseDeviceInfoAck(reply, expectedTransferID: probeID) {
+                targetDeviceID = info.deviceID
+                if !info.displayName.isEmpty { targetDisplayName = info.displayName }
+                targetDeviceType = info.deviceType
+            }
+        } catch {
+            // Preserve v1 interoperability with known peers that predate device_info.
+            // If Bonjour had no stable ID, fail before sending any playback command.
+            if targetDeviceID.isEmpty || targetDeviceID == device.serviceName {
+                throw TVHandoffError(
+                    message: "无法读取目标设备身份；尚未发送播放任务",
+                    outcomeUnknown: false
+                )
+            }
+        }
+        guard !targetDeviceID.isEmpty, targetDeviceID != device.serviceName else {
+            throw TVHandoffError(message: "目标设备没有可验证的设备编号；尚未发送播放任务", outcomeUnknown: false)
+        }
+
         let transferID = UUID().uuidString
+        let localDeviceID = PhoneHandoffReceiver.stableDeviceID()
         let payload: [String: Any] = [
-            "protocol": 1, "type": "play", "transferId": transferID,
-            "targetDeviceId": device.deviceID, "seriesId": seriesID,
-            "episode": episode, "positionMs": max(0, positionMs)
+            "protocol": HandoffProtocolV1.version,
+            "type": "play",
+            "transferId": transferID,
+            "targetDeviceId": targetDeviceID,
+            "seriesId": seriesID,
+            "seriesTitle": String(seriesTitle.prefix(120)),
+            "episode": episode,
+            "positionMs": max(0, min(HandoffProtocolV1.maxPositionMs, positionMs)),
+            "senderName": HandoffDeviceIdentity.currentModelName,
+            "senderDeviceId": localDeviceID,
+            "senderDeviceType": HandoffDeviceIdentity.currentDeviceType,
+            "senderPlatform": "ios"
         ]
-        var body = try JSONSerialization.data(withJSONObject: payload)
-        body.append(0x0A)
+        guard let body = HandoffProtocolV1.encodeLine(payload) else {
+            throw TVHandoffError(message: "接力请求无法编码或超过大小限制", outcomeUnknown: false)
+        }
 
         let connection = NWConnection(to: device.endpoint, using: .tcp)
         let queue = DispatchQueue(label: "beixiaoguo.tv.transfer.\(transferID)")
@@ -181,41 +252,38 @@ public final class TVHandoffManager: ObservableObject {
 
                 func receiveLine() {
                     guard !completed else { return }
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, isComplete, error in
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: HandoffProtocolV1.maxRequestBytes) { data, _, isComplete, error in
                         if let data { responseBuffer.append(data) }
-                        if responseBuffer.count > 8192 {
-                            finish(.failure(TVHandoffError(message: "电视返回的数据过长，交接结果未知", outcomeUnknown: true)))
+                        if responseBuffer.count > HandoffProtocolV1.maxRequestBytes {
+                            finish(.failure(TVHandoffError(message: "目标设备返回的数据过长，交接结果未知", outcomeUnknown: true)))
                             return
                         }
                         if let newline = responseBuffer.firstIndex(of: 0x0A) {
-                            do {
-                                guard let reply = try JSONSerialization.jsonObject(with: Data(responseBuffer[..<newline])) as? [String: Any] else {
-                                    throw TVHandoffError(message: "电视返回的数据格式无效，交接结果未知", outcomeUnknown: true)
-                                }
-                                guard reply["transferId"] as? String == transferID else {
-                                    throw TVHandoffError(message: "电视返回的交接编号不匹配，交接结果未知", outcomeUnknown: true)
-                                }
-                                if let responder = reply["deviceId"] as? String,
-                                   !responder.isEmpty, responder != device.deviceID {
-                                    throw TVHandoffError(message: "响应来自另一台电视，交接结果未知", outcomeUnknown: true)
-                                }
-                                let accepted = reply["accepted"] as? Bool ?? false
-                                let message = (reply["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                                    ?? (accepted ? "电视已开始播放" : "电视无法播放该内容")
-                                finish(.success((accepted, message)))
-                            } catch {
-                                finish(.failure(error))
+                            let line = Data(responseBuffer[..<newline])
+                            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                                  let ack = HandoffProtocolV1.parsePlayAck(
+                                    object,
+                                    expectedTransferID: transferID,
+                                    expectedDeviceID: targetDeviceID
+                                  ) else {
+                                finish(.failure(TVHandoffError(message: "目标设备回执编号或身份不匹配，交接结果未知", outcomeUnknown: true)))
+                                return
                             }
+                            let displayName = ack.displayName.isEmpty ? targetDisplayName : ack.displayName
+                            let message = ack.message.isEmpty
+                                ? (ack.accepted ? "\(displayName) 已确认开始播放" : "\(displayName) 无法播放该内容")
+                                : ack.message
+                            finish(.success((ack.accepted, message)))
                             return
                         }
                         if let error {
                             finish(.failure(TVHandoffError(
-                                message: requestSent ? "连接中断，电视是否开始播放暂时无法确认" : error.localizedDescription,
+                                message: requestSent ? "连接中断，目标设备是否开始播放暂时无法确认" : error.localizedDescription,
                                 outcomeUnknown: requestSent
                             )))
                         } else if isComplete {
                             finish(.failure(TVHandoffError(
-                                message: "电视没有返回完整交接结果",
+                                message: "目标设备没有返回完整交接结果",
                                 outcomeUnknown: requestSent
                             )))
                         } else {
@@ -225,9 +293,7 @@ public final class TVHandoffManager: ObservableObject {
                 }
 
                 cancellationBox.set {
-                    queue.async {
-                        finish(.failure(CancellationError()))
-                    }
+                    queue.async { finish(.failure(CancellationError())) }
                 }
 
                 connection.stateUpdateHandler = { state in
@@ -247,7 +313,7 @@ public final class TVHandoffManager: ObservableObject {
                             requestSent = true
                             let timeout = DispatchWorkItem {
                                 finish(.failure(TVHandoffError(
-                                    message: "电视可能已经开始播放，但回执超时",
+                                    message: "目标设备可能已开始播放，但回执超时",
                                     outcomeUnknown: true
                                 )))
                             }
@@ -256,12 +322,10 @@ public final class TVHandoffManager: ObservableObject {
                             receiveLine()
                         })
                     case .waiting(let error):
-                        // Bonjour endpoint resolution may briefly enter waiting before it is reachable.
-                        // Keep the bounded connect timeout alive instead of failing immediately.
                         waitingErrorDescription = error.localizedDescription
                     case .failed(let error):
                         finish(.failure(TVHandoffError(
-                            message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接电视：\(error.localizedDescription)",
+                            message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接设备：\(error.localizedDescription)",
                             outcomeUnknown: requestSent
                         )))
                     case .cancelled:
@@ -275,8 +339,8 @@ public final class TVHandoffManager: ObservableObject {
                 let connectTimeout = DispatchWorkItem {
                     guard !completed, !connected else { return }
                     let detail = waitingErrorDescription.map {
-                        "连接电视超时（9 秒；网络等待原因：\($0)）"
-                    } ?? "连接电视超时（9 秒）"
+                        "连接接力设备超时（9 秒；网络等待原因：\($0)）"
+                    } ?? "连接接力设备超时（9 秒）"
                     finish(.failure(TVHandoffError(message: detail, outcomeUnknown: requestSent)))
                 }
                 connectTimeoutItem = connectTimeout
@@ -284,6 +348,156 @@ public final class TVHandoffManager: ObservableObject {
             }
         } onCancel: {
             cancellationBox.cancel()
+        }
+    }
+
+    private func rebuildDevices() {
+        var byID: [String: TVDevice] = [:]
+        for item in discoveryResults.values.flatMap({ $0 }) { byID[item.id] = item }
+        devices = byID.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+        if !devices.isEmpty { isSearching = false }
+        else if failedServiceTypes.count >= 2 { isSearching = false }
+    }
+
+    private func hydrateDeviceInfo(_ device: TVDevice) {
+        guard !pendingHydration.contains(device.serviceName), !device.serviceName.isEmpty else { return }
+        pendingHydration.insert(device.serviceName)
+        let probeID = UUID().uuidString
+        let probeLine = HandoffProtocolV1.encodeLine([
+            "protocol": HandoffProtocolV1.version,
+            "type": "device_info",
+            "transferId": probeID
+        ])!
+        Task { @MainActor [weak self] in
+            defer { self?.pendingHydration.remove(device.serviceName) }
+            guard let self else { return }
+            do {
+                let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
+                guard let info = HandoffProtocolV1.parseDeviceInfoAck(reply, expectedTransferID: probeID) else { return }
+                let isPhone = info.deviceType != "tv"
+                let displayName = HandoffDeviceIdentity.relayDisplayName(
+                    label: info.displayName,
+                    manufacturer: info.manufacturer,
+                    model: info.model,
+                    isPhone: isPhone,
+                    serviceName: device.serviceName
+                )
+                let detail = HandoffDeviceIdentity.relayDetail(
+                    displayName: displayName,
+                    manufacturer: info.manufacturer,
+                    model: info.model,
+                    shortCode: info.shortCode,
+                    isPhone: isPhone
+                )
+                let hydrated = TVDevice(
+                    id: info.deviceType + ":" + info.deviceID,
+                    deviceID: info.deviceID,
+                    displayName: displayName,
+                    detail: detail,
+                    deviceType: info.deviceType,
+                    manufacturer: info.manufacturer,
+                    model: info.model,
+                    shortCode: info.shortCode,
+                    serviceName: device.serviceName,
+                    platform: info.platform,
+                    appName: info.appName,
+                    appVersion: info.appVersion,
+                    infoHydrated: true,
+                    endpoint: device.endpoint
+                )
+                let keys = Array(self.discoveryResults.keys)
+                for key in keys {
+                    self.discoveryResults[key] = self.discoveryResults[key]?.map {
+                        $0.serviceName == device.serviceName ? hydrated : $0
+                    }
+                }
+                self.rebuildDevices()
+            } catch {
+                // A probe is informational only. Leave the Bonjour identity visible for legacy v1 peers.
+            }
+        }
+    }
+
+    private nonisolated static func requestJSONLine(
+        to endpoint: NWEndpoint,
+        body: Data,
+        timeout: TimeInterval
+    ) async throws -> [String: Any] {
+        let connection = NWConnection(to: endpoint, using: .tcp)
+        let queue = DispatchQueue(label: "beixiaoguo.handoff.probe")
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
+                var buffer = Data()
+                var completed = false
+                var requestSent = false
+                var didSend = false
+                var timeoutItem: DispatchWorkItem?
+
+                func finish(_ result: Result<[String: Any], Error>) {
+                    guard !completed else { return }
+                    completed = true
+                    timeoutItem?.cancel()
+                    connection.stateUpdateHandler = nil
+                    connection.cancel()
+                    continuation.resume(with: result)
+                }
+
+                func receiveLine() {
+                    guard !completed else { return }
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: HandoffProtocolV1.maxRequestBytes) { data, _, isComplete, error in
+                        if let data { buffer.append(data) }
+                        if buffer.count > HandoffProtocolV1.maxRequestBytes {
+                            finish(.failure(TVHandoffError(message: "设备信息回执超过大小限制", outcomeUnknown: requestSent)))
+                            return
+                        }
+                        if let newline = buffer.firstIndex(of: 0x0A) {
+                            let line = Data(buffer[..<newline])
+                            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                                finish(.failure(TVHandoffError(message: "设备信息回执格式无效", outcomeUnknown: requestSent)))
+                                return
+                            }
+                            finish(.success(object))
+                        } else if let error {
+                            finish(.failure(TVHandoffError(message: error.localizedDescription, outcomeUnknown: requestSent)))
+                        } else if isComplete {
+                            finish(.failure(TVHandoffError(message: "设备信息回执不完整", outcomeUnknown: requestSent)))
+                        } else {
+                            receiveLine()
+                        }
+                    }
+                }
+
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        guard !didSend, !completed else { return }
+                        didSend = true
+                        requestSent = true
+                        connection.send(content: body, completion: .contentProcessed { error in
+                            if let error {
+                                finish(.failure(TVHandoffError(message: error.localizedDescription, outcomeUnknown: true)))
+                            } else {
+                                receiveLine()
+                            }
+                        })
+                    case .failed(let error):
+                        finish(.failure(TVHandoffError(message: error.localizedDescription, outcomeUnknown: requestSent)))
+                    case .cancelled:
+                        if !completed { finish(.failure(CancellationError())) }
+                    default:
+                        break
+                    }
+                }
+                let timer = DispatchWorkItem {
+                    let message = requestSent ? "设备信息探测超时" : "连接设备信息接口超时"
+                    finish(.failure(TVHandoffError(message: message, outcomeUnknown: requestSent)))
+                }
+                timeoutItem = timer
+                queue.asyncAfter(deadline: .now() + timeout, execute: timer)
+                connection.start(queue: queue)
+            }
+        } onCancel: {
+            connection.cancel()
         }
     }
 

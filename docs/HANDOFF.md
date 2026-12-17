@@ -1,3 +1,12 @@
+## 2026-12-18 · v1.0.76 通用接力协议移植（源码提交，CI/真机验证待确认）
+
+- 在 `BeixiaoguoCore/HandoffProtocolV1.swift` 集中定义协议字段和边界：独立 `device_info/device_info_ack` 查询；播放请求/回执使用同一 `transferId`；型号、厂商、deviceType、platform、appName/appVersion、编号、剧名、集数和毫秒进度采用统一字段。
+- `PhoneHandoffReceiver` 现在可无副作用响应设备信息查询；播放接收端仍调用原有 PlayerManager 入口，只有 handler 返回真实成功后才回复 `state=playing`。重复 transferId 回 `accepted=false/state=duplicate`。
+- `TVHandoffManager` 先独立探测对端信息，再发送带发送方身份和剧名的播放命令；校验对端 deviceId、transferId 和播放状态。发现列表会用 TCP 元信息补全缺失的 TXT 字段，UI 增加 tablet 分类。
+- 当前实现已提交到 main 后，必须通过本版 Actions 的 iOS 15 API 门禁、Swift 单测、Simulator/Device 构建和 IPA 校验；此记录不表示 CI 已绿，也不代表手机/电视真机已互通。
+
+---
+
 ## 2026-12-17 · v1.0.70 正式发布核验（Build 70）
 
 - 发布基线提交：`main` / tag `v1.0.70` 均已远端核验；正式 Release tag 精确指向已测试提交 `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`。Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70（`draft=false`、`prerelease=false`）。

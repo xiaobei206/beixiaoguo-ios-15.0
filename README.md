@@ -1,3 +1,10 @@
+## v1.0.76 · 跨端通用接力协议（Build 76 · iOS 15.0+）
+
+- 在共享 Core 中新增协议 v1 的 wire contract：独立的 `device_info/device_info_ack` 探测、带 `transferId` 的 `play` / `play_ack`、设备 ID / 型号 / 平台 / 应用版本 / 类型 / 短编号，以及剧名、集数和毫秒进度。
+- iOS 接收端提供独立设备信息响应；播放请求必须校验目标设备、集数、进度和大小上限。重复 transferId 现在明确返回 `accepted=false/state=duplicate`，不再冒充起播成功。
+- 发送端在发出播放命令前优先探测稳定设备身份，补充发送端机型和剧名；真实起播结果由接收端回执确认后显示。旧 protocol-v1 设备仍可在有稳定 Bonjour 设备 ID 时兼容。
+- iOS 15 API 兼容门禁保持不变。CI 需要通过后才视为自动化验证完成；跨 Android / TV / iOS 实机互通仍需局域网设备实测。公共 Cloudflare Worker 本身不能执行家庭局域网 mDNS/TCP 发现，需要 N1 或本地助手承载该链路。
+
 ## v1.0.75 · 自动连播时序与后台 PiP 预排收口（Build 75 · iOS 15.0+）
 
 - 片尾确定将自动连播时，先设置过渡标记再发布 `isPlaying=false`；无下一集时仍正常展示完播提示，避免片尾到异步切集启动之间闪出控制栏。

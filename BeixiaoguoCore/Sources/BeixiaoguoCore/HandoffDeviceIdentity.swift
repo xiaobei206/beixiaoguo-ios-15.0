@@ -35,6 +35,8 @@ enum HandoffDeviceIdentity {
     ]
 
     static var currentModelName: String { modelName(for: hardwareIdentifier) }
+    static var currentModelIdentifier: String { hardwareIdentifier }
+    static var currentDeviceType: String { hardwareIdentifier.hasPrefix("iPad") ? "tablet" : "phone" }
 
     static func modelName(for identifier: String) -> String {
         if let name = appleNames[identifier] { return name }

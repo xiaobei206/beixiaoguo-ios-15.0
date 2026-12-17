@@ -17,15 +17,19 @@ public final class PhoneHandoffReceiver: ObservableObject {
     private let maxHandledTransfers = 128
     private let transferTTL: TimeInterval = 5 * 60
 
-    public init() {
+    public static func stableDeviceID() -> String {
         let defaults = UserDefaults.standard
         if let stored = defaults.string(forKey: "beixiaoguo.handoff.deviceID"), !stored.isEmpty {
-            deviceID = stored
-        } else {
-            let value = UUID().uuidString.lowercased()
-            defaults.set(value, forKey: "beixiaoguo.handoff.deviceID")
-            deviceID = value
+            return stored
         }
+        let value = UUID().uuidString.lowercased()
+        defaults.set(value, forKey: "beixiaoguo.handoff.deviceID")
+        return value
+    }
+
+    public init() {
+        deviceID = Self.stableDeviceID()
+        let defaults = UserDefaults.standard
         if let stored = defaults.string(forKey: "beixiaoguo.handoff.shortCode"), stored.count == 4 {
             shortCode = stored
         } else {
@@ -35,18 +39,26 @@ public final class PhoneHandoffReceiver: ObservableObject {
         }
     }
 
+    private var deviceDisplayName: String { HandoffDeviceIdentity.currentModelName }
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
     public func start() {
         guard listener == nil else { return }
         do {
             let newListener = try NWListener(using: .tcp)
-            let deviceModel = HandoffDeviceIdentity.currentModelName
             var txt = NWTXTRecord()
             txt["deviceid"] = deviceID
-            txt["label"] = deviceModel
+            txt["label"] = deviceDisplayName
             txt["manufacturer"] = "Apple"
-            txt["model"] = deviceModel
+            txt["model"] = HandoffDeviceIdentity.currentModelIdentifier
             txt["code"] = shortCode
-            txt["protocol"] = "1"
+            txt["devicetype"] = HandoffDeviceIdentity.currentDeviceType
+            txt["platform"] = "ios"
+            txt["app"] = "贝小果"
+            txt["version"] = appVersion
+            txt["protocol"] = String(HandoffProtocolV1.version)
             newListener.service = NWListener.Service(
                 name: "Beixiaoguo-\(shortCode)",
                 type: "_kaixinguo-handoff._tcp",
@@ -111,13 +123,34 @@ public final class PhoneHandoffReceiver: ObservableObject {
         var buffer = Data()
         var finished = false
         var timeoutTask: Task<Void, Never>?
+        var playRequest: HandoffPlayRequestV1?
 
-        func finishAndReply(transferID: String, accepted: Bool, message: String) {
+        func finishAndReply(
+            transferID: String,
+            accepted: Bool,
+            message: String,
+            state: String? = nil
+        ) {
             guard !finished else { return }
             finished = true
             timeoutTask?.cancel()
             activeConnections.removeValue(forKey: connectionKey)
-            sendReply(connection, transferID: transferID, accepted: accepted, message: message)
+            self.sendReply(
+                connection,
+                transferID: transferID,
+                accepted: accepted,
+                state: state ?? (accepted ? "playing" : "failed"),
+                message: message,
+                request: playRequest
+            )
+        }
+
+        func finishAndSendLine(_ line: Data) {
+            guard !finished else { return }
+            finished = true
+            timeoutTask?.cancel()
+            activeConnections.removeValue(forKey: connectionKey)
+            connection.send(content: line, completion: .contentProcessed { _ in connection.cancel() })
         }
 
         timeoutTask = Task { @MainActor [weak self] in
@@ -130,26 +163,52 @@ public final class PhoneHandoffReceiver: ObservableObject {
 
         func readNext() {
             guard !finished else { return }
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: HandoffProtocolV1.maxRequestBytes) { [weak self] data, _, isComplete, error in
                 Task { @MainActor [weak self] in
                     guard let self, !finished else { return }
                     if let data { buffer.append(data) }
-                    guard buffer.count <= 8192 else {
-                        finishAndReply(transferID: "", accepted: false, message: "接力请求超过大小限制")
+                    guard buffer.count <= HandoffProtocolV1.maxRequestBytes else {
+                        finishAndReply(transferID: "", accepted: false, message: "接力请求超过大小限制", state: "rejected")
                         return
                     }
                     if let newline = buffer.firstIndex(of: 0x0A) {
                         let line = Data(buffer[..<newline])
-                        guard let request = self.parse(line) else {
-                            finishAndReply(transferID: "", accepted: false, message: "接力请求格式无效或协议不兼容")
+                        let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+                        let rawTransferID = json?["transferId"] as? String ?? ""
+                        if json?["type"] as? String == "device_info" {
+                            guard let probeID = HandoffProtocolV1.parseDeviceInfoRequest(line),
+                                  let response = HandoffProtocolV1.encodeDeviceInfoAck(
+                                    transferID: probeID,
+                                    deviceID: self.deviceID,
+                                    shortCode: self.shortCode,
+                                    displayName: self.deviceDisplayName,
+                                    manufacturer: "Apple",
+                                    model: HandoffDeviceIdentity.currentModelIdentifier,
+                                    deviceType: HandoffDeviceIdentity.currentDeviceType,
+                                    appVersion: self.appVersion
+                                  ) else {
+                                finishAndReply(transferID: rawTransferID, accepted: false, message: "设备信息请求无效", state: "rejected")
+                                return
+                            }
+                            finishAndSendLine(response)
                             return
                         }
-                        let duplicate = self.claimTransfer(request.transferID)
-                        if duplicate {
+                        guard let request = HandoffProtocolV1.parsePlayRequest(line, expectedDeviceID: self.deviceID) else {
+                            finishAndReply(
+                                transferID: rawTransferID,
+                                accepted: false,
+                                message: "接力请求格式无效、设备编号不匹配或协议不兼容",
+                                state: "rejected"
+                            )
+                            return
+                        }
+                        playRequest = request
+                        if self.claimTransfer(request.transferID) {
                             finishAndReply(
                                 transferID: request.transferID,
-                                accepted: true,
-                                message: "接力请求已接收（重复请求未重复启动）"
+                                accepted: false,
+                                message: "已抑制重复接力请求；本机不会把重复请求标记为播放成功",
+                                state: "duplicate"
                             )
                             return
                         }
@@ -157,7 +216,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             finishAndReply(
                                 transferID: request.transferID,
                                 accepted: false,
-                                message: "本机接力接收端尚未就绪"
+                                message: "本机接力接收端尚未就绪",
+                                state: "rejected"
                             )
                             return
                         }
@@ -168,7 +228,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             finishAndReply(
                                 transferID: request.transferID,
                                 accepted: false,
-                                message: "本机加载接力剧集超时"
+                                message: "本机加载接力剧集超时",
+                                state: "timeout"
                             )
                         }
                         Task { @MainActor [weak self] in
@@ -181,7 +242,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             finishAndReply(
                                 transferID: request.transferID,
                                 accepted: accepted,
-                                message: message
+                                message: message,
+                                state: accepted ? "playing" : "failed"
                             )
                         }
                         return
@@ -200,25 +262,27 @@ public final class PhoneHandoffReceiver: ObservableObject {
         readNext()
     }
 
-    private func parse(_ data: Data) -> (transferID: String, seriesID: String, episode: Int, positionMs: Int64)? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["protocol"] as? Int == 1, object["type"] as? String == "play",
-              let transferID = object["transferId"] as? String, (1...80).contains(transferID.count),
-              let target = object["targetDeviceId"] as? String, target == deviceID,
-              let seriesID = object["seriesId"] as? String, !seriesID.isEmpty, seriesID.count <= 256,
-              let episode = object["episode"] as? Int, (1...100_000).contains(episode),
-              let positionNumber = object["positionMs"] as? NSNumber else { return nil }
-        let position = positionNumber.int64Value
-        guard (0...(7 * 24 * 60 * 60 * 1000)).contains(position) else { return nil }
-        return (transferID, seriesID, episode, position)
-    }
-
-    private func sendReply(_ connection: NWConnection, transferID: String, accepted: Bool, message: String) {
-        let value: [String: Any] = ["protocol": 1, "type": "play_ack", "transferId": transferID, "accepted": accepted,
-                                    "message": message, "deviceId": deviceID]
-        guard let data = try? JSONSerialization.data(withJSONObject: value) else { connection.cancel(); return }
-        var line = data
-        line.append(0x0A)
-        connection.send(content: line, completion: .contentProcessed { _ in connection.cancel() })
+    private func sendReply(
+        _ connection: NWConnection,
+        transferID: String,
+        accepted: Bool,
+        state: String,
+        message: String,
+        request: HandoffPlayRequestV1?
+    ) {
+        guard let data = HandoffProtocolV1.encodePlayAck(
+            transferID: transferID,
+            accepted: accepted,
+            state: state,
+            message: message,
+            deviceID: deviceID,
+            displayName: deviceDisplayName,
+            deviceType: HandoffDeviceIdentity.currentDeviceType,
+            request: request
+        ) else {
+            connection.cancel()
+            return
+        }
+        connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
     }
 }

@@ -164,7 +164,7 @@ struct TVHandoffView: View {
             sendTask = Task { @MainActor in await send(to: device) }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: device.deviceType == "phone" ? "iphone" : "tv")
+                Image(systemName: device.deviceType == "tablet" ? "ipad.landscape" : (device.deviceType == "phone" ? "iphone" : "tv"))
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(.white.opacity(0.92))
                     .frame(width: 42, height: 42)
@@ -172,7 +172,7 @@ struct TVHandoffView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(device.displayName).font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary).lineLimit(1)
-                    Text(device.detail.isEmpty ? (device.deviceType == "phone" ? "附近的手机" : "附近的电视") : device.detail)
+                    Text(device.detail.isEmpty ? (device.deviceType == "tablet" ? "附近的平板" : (device.deviceType == "phone" ? "附近的手机" : "附近的电视")) : device.detail)
                         .font(.caption).foregroundColor(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 6)
@@ -228,7 +228,8 @@ struct TVHandoffView: View {
                 to: device,
                 seriesID: seriesID,
                 episode: episode.number,
-                positionMs: Int64(max(0, player.position) * 1000)
+                positionMs: Int64(max(0, player.position) * 1000),
+                seriesTitle: player.currentTitle
             )
             resultAccepted = result.accepted
             resultMessage = result.message
