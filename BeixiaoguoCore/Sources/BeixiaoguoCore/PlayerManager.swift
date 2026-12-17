@@ -800,12 +800,14 @@ public final class PlayerManager: ObservableObject {
     private var highRateSampleTracker = PlaybackRateSampler()
 
     deinit {
+#if os(iOS)
         if let audioInterruptionObserver {
             NotificationCenter.default.removeObserver(audioInterruptionObserver)
         }
         if let audioRouteChangeObserver {
             NotificationCenter.default.removeObserver(audioRouteChangeObserver)
         }
+#endif
         defaultRateObservation?.invalidate()
         highRateDiagnosticTimer?.setEventHandler {}
         highRateDiagnosticTimer?.cancel()
