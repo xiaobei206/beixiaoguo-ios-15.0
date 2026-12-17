@@ -105,8 +105,10 @@ struct PlayerScreen: View {
                 showCast || showMoreMenu || showEpisodes || statusMessage != nil ||
                 updateAlertPresented
         }
+        // During an automatic handoff, the ended/AVPlayer-waiting states are transient.
+        // PlayerManager clears the marker for real pauses and paused-startup paths.
         let loadingOrPausedBlocksHide = shouldSuppressAutoNextChrome
-            ? (!player.isPlaying && !player.isLoading)
+            ? false
             : (!player.isPlaying || player.isLoading)
         return controlsVisible || loadingOrPausedBlocksHide || dualLocked ||
         player.errorMessage != nil || player.completionMessage != nil ||
@@ -245,14 +247,18 @@ struct PlayerScreen: View {
                     autoHideTask?.cancel()
                     controlsVisible = false
                     hideChromeAfterEpisodeChange = false
-                    player.consumeAutoNextChromeSuppression()
+                    if !player.isLoading {
+                        player.consumeAutoNextChromeSuppression()
+                    }
                 } else if controlsVisible || hideChromeAfterEpisodeChange {
                     scheduleAutoHide()
                 }
             } else {
                 autoHideTask?.cancel()
-                if !(shouldSuppressAutoNextChrome &&
-                     (player.isLoading || player.isSeamlessStandbyPromoting)) {
+                if shouldSuppressAutoNextChrome {
+                    controlsVisible = false
+                    hideChromeAfterEpisodeChange = false
+                } else if !player.isSeamlessStandbyPromoting {
                     withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
                 }
             }
@@ -281,7 +287,12 @@ struct PlayerScreen: View {
                 isVideoFrameReady = false
             } else {
                 clearCommittedIncomingFrameIfReady()
-                if shouldSuppressAutoNextChrome && !player.isPlaying {
+                // Only consume after loading has settled into playback, never when
+                // AVPlayer is still waiting or the transition deliberately starts paused.
+                if shouldSuppressAutoNextChrome && player.isPlaying {
+                    autoHideTask?.cancel()
+                    controlsVisible = false
+                    hideChromeAfterEpisodeChange = false
                     player.consumeAutoNextChromeSuppression()
                 }
             }

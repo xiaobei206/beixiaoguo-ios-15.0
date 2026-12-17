@@ -871,7 +871,25 @@ public final class PlayerManager: ObservableObject {
         sceneIsBackgrounded = true
         saveProgress()
         if preparedTransition?.mode == .dualRelay {
-            clearTransitionState(status: "进入后台：已释放双核副引擎", preserveLoaderToPrefetch: true)
+            let pipKeepsPlaybackAlive =
+                isCustomSampleBufferPiPActive ||
+                isCustomSampleBufferPiPStarting ||
+                isAVPlayerPiPActive
+            if pipKeepsPlaybackAlive {
+                if let sourceEpisodeID = currentEpisode?.id {
+                    transitionRelayDisabledForEpisodeID = sourceEpisodeID
+                }
+                clearTransitionState(
+                    status: "后台 PiP 保护：双核已释放，降级方案 A",
+                    preserveLoaderToPrefetch: true
+                )
+                startTransitionWatcher()
+            } else {
+                clearTransitionState(
+                    status: "进入后台：已释放双核副引擎",
+                    preserveLoaderToPrefetch: true
+                )
+            }
         }
         guard customMP4Engine != nil,
               !isCustomSampleBufferPiPActive,
@@ -879,6 +897,7 @@ public final class PlayerManager: ObservableObject {
         shouldResumeAfterBackground = playbackIsActivelyPlaying
         if shouldResumeAfterBackground {
             customMP4Engine?.pause()
+            lastTransitionWasAuto = false
             isPlaying = false
             sampleBufferPiPSession?.invalidatePlaybackState()
         }
@@ -920,6 +939,7 @@ public final class PlayerManager: ObservableObject {
               let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
         switch type {
         case .began:
+            lastTransitionWasAuto = false
             shouldResumeAfterInterruption = playbackIsActivelyPlaying
             guard shouldResumeAfterInterruption else { return }
             if let engine = customMP4Engine {
@@ -969,6 +989,7 @@ public final class PlayerManager: ObservableObject {
               reason == .oldDeviceUnavailable else { return }
 
         // Do not resume automatically after a headset/output device is removed.
+        lastTransitionWasAuto = false
         shouldResumeAfterInterruption = false
         shouldResumeAfterBackground = false
         if let engine = customMP4Engine {
@@ -1465,6 +1486,7 @@ public final class PlayerManager: ObservableObject {
                                        !failedEngine.mediaClock.isPaused {
                                         self.shouldResumeAfterBackground = true
                                         failedEngine.pause()
+                                        self.lastTransitionWasAuto = false
                                         self.isPlaying = false
                                     }
                                     return
@@ -1486,6 +1508,7 @@ public final class PlayerManager: ObservableObject {
                        !currentEngine.mediaClock.isPaused {
                         self.shouldResumeAfterBackground = true
                         currentEngine.pause()
+                        self.lastTransitionWasAuto = false
                         self.isPlaying = false
                     }
                     if self.customMP4Engine == nil {
@@ -1513,6 +1536,7 @@ public final class PlayerManager: ObservableObject {
                    !currentEngine.mediaClock.isPaused {
                     self.shouldResumeAfterBackground = true
                     currentEngine.pause()
+                    self.lastTransitionWasAuto = false
                     self.isPlaying = false
                 }
                 // Keep the session so a later availability change / manual tap can retry.
@@ -1568,6 +1592,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public func pausePlayback(source: String = "player_ui") {
+        lastTransitionWasAuto = false
         let before = playbackCommandSnapshot()
         if sceneIsBackgrounded { shouldResumeAfterBackground = false }
         if let customMP4Engine {
@@ -2201,6 +2226,8 @@ public final class PlayerManager: ObservableObject {
 
     public func dismiss() {
         loadEpisodeRequestID &+= 1
+        lastTransitionWasAuto = false
+        transitionStartUptime = nil
         clearDoubleSpeedStateForDismissal()
         clearTransitionState(status: "播放器已关闭")
         let standbyCleanup = pendingStandbyCleanupTask
@@ -2620,6 +2647,9 @@ public final class PlayerManager: ObservableObject {
                 if shouldAutoplay { shouldResumeAfterBackground = true }
             } else {
                 effectiveAutoplay = shouldAutoplay
+            }
+            if !effectiveAutoplay {
+                lastTransitionWasAuto = false
             }
 
             let customEngineActivated = await activateCustomMP4EngineIfEligible(
@@ -3330,7 +3360,6 @@ public final class PlayerManager: ObservableObject {
         // AVPlayer notification and custom callback can race; latch before any timer/transition action.
         guard playbackEndHandledGeneration != expectedGeneration else { return }
         playbackEndHandledGeneration = expectedGeneration
-        isPlaying = false
 
         if stopAtEpisodeEnd {
             stopAtEpisodeEnd = false
@@ -3343,7 +3372,10 @@ public final class PlayerManager: ObservableObject {
         }
 
         onDiagnostic?("当前分集已完整结束：episode=\(episodeID)，generation=\(expectedGeneration)")
+        // Set the automatic-transition marker before publishing isPlaying=false;
+        // SwiftUI must never observe the ended frame as an ordinary user pause.
         advanceAutomatically()
+        isPlaying = false
     }
 
     private func installObservers(for item: AVPlayerItem) {
