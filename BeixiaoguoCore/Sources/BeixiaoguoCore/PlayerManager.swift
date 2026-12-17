@@ -2319,7 +2319,11 @@ public final class PlayerManager: ObservableObject {
         if preserveCustomPiP {
             // Keep the PiP session and its display layer while the next stream is resolved.
             customMP4Engine?.pause()
-        } else if !promotePreparedStandby {
+        } else if promotePreparedStandby {
+            // Freeze the outgoing clock/audio at handoff start; its last queued frame stays visible
+            // while the standby renderer is attached, avoiding a short dual-audio overlap.
+            customMP4Engine?.pause()
+        } else {
             await stopCustomMP4EngineAndWait()
         }
         guard requestGeneration == generation else { return }
