@@ -4207,6 +4207,9 @@ private extension PlayerManager {
                         : Double(config.queueLeadSeconds)
                     if lead == 0 || remaining <= lead {
                         await self.prepareNextTransition(mode: effectiveMode, expectedGeneration: watchedGeneration)
+                        guard !Task.isCancelled,
+                              self.generation == watchedGeneration,
+                              (self.currentEpisode?.id ?? "") == watchedEpisodeID else { return }
                     }
                 }
 
@@ -4288,7 +4291,7 @@ private extension PlayerManager {
             guard let self,
                   self.lastTransitionWasAuto,
                   self.generation == prepared.sourceGeneration,
-                  self.currentEpisode?.id == prepared.sourceEpisodeID else { return }
+                  (self.currentEpisode?.id ?? "") == prepared.sourceEpisodeID else { return }
             guard self.preparedTransition === prepared else {
                 self.advanceAutomatically()
                 return
@@ -4309,7 +4312,7 @@ private extension PlayerManager {
         if currentIndex + 1 < episodeList.count {
             let nextIndex = currentIndex + 1
             let sourceGeneration = generation
-            let sourceEpisodeID = currentEpisode?.id
+            let sourceEpisodeID = currentEpisode?.id ?? ""
             Task { @MainActor [weak self] in
                 guard let self,
                       self.lastTransitionWasAuto,
@@ -4328,7 +4331,7 @@ private extension PlayerManager {
             return
         }
         let expectedGeneration = generation
-        let sourceEpisodeID = currentEpisode?.id
+        let sourceEpisodeID = currentEpisode?.id ?? ""
         let requestedMode: EpisodeTransitionMode = labConfig.transitionMode == .dualRelay &&
             customMP4Engine != nil &&
             currentStreamIsHLS == false &&
