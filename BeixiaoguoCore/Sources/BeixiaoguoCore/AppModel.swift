@@ -1083,6 +1083,7 @@ public final class AppModel: ObservableObject {
         guard let client else { throw AppError(startupError ?? "SDK 尚未初始化") }
         do {
             try await client.resetDevice()
+            player.invalidatePlaybackCacheAfterDeviceReset()
             appendDiagnostic("手动更换匿名设备成功")
         } catch {
             appendDiagnostic("手动更换匿名设备失败：\(error.localizedDescription)")
@@ -1101,7 +1102,7 @@ public final class AppModel: ObservableObject {
             "最低系统：iOS 15.0",
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.0.8（匿名设备）",
+            "SDK：openhongguo 1.1.3（匿名设备）",
             "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",

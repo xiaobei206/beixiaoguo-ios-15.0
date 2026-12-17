@@ -1,6 +1,34 @@
 import Foundation
 import Openhongguo
 
+private let transientMediaQueryNames: Set<String> = [
+    "token", "access_token", "refresh_token", "signature", "sign", "sig",
+    "expires", "expire", "auth", "auth_key", "authorization", "credential",
+    "security-token", "hdnea", "__gda__",
+    "x-amz-signature", "x-amz-expires", "x-amz-credential", "x-amz-date", "x-amz-security-token",
+    "x-oss-signature", "x-oss-expires", "x-oss-credential", "x-oss-date", "x-oss-security-token",
+    "x-tos-signature", "x-tos-expires", "x-tos-credential", "x-tos-date", "x-tos-security-token",
+    "x-goog-signature", "x-goog-expires", "x-goog-credential", "x-goog-date", "x-goog-security-token"
+]
+
+/// Stable identity for cache matching when a CDN rotates signed query parameters.
+/// This value is never used to issue a media request; callers must keep the original URL.
+public func canonicalMediaStreamKey(_ raw: String) -> String {
+    guard var components = URLComponents(string: raw) else {
+        return raw.components(separatedBy: "#").first ?? raw
+    }
+    components.fragment = nil
+    if let items = components.queryItems {
+        let kept = items
+            .filter { !transientMediaQueryNames.contains($0.name.lowercased()) }
+            .sorted { lhs, rhs in
+                if lhs.name != rhs.name { return lhs.name < rhs.name }
+                return (lhs.value ?? "") < (rhs.value ?? "")
+            }
+        components.queryItems = kept.isEmpty ? nil : kept
+    }
+    return components.string ?? (raw.components(separatedBy: "#").first ?? raw)
+}
 
 // Public SDK model surface for the UI layer. The app imports only
 // BeixiaoguoCore; SDK details remain behind this adapter module.

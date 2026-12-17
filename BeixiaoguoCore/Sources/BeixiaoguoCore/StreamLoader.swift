@@ -327,10 +327,12 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             preloadCompletion = nil
             preloadProgressHandler = nil
             completion?(.failure(CancellationError()))
-            for t in transfers.values {
-                t.task.cancel()
-            }
+            let activeTransfers = Array(transfers.values)
             transfers = [:]
+            for transfer in activeTransfers {
+                transfer.task.cancel()
+                transfer.request.finish(CancellationError())
+            }
             prefix = Data()
             session.invalidateAndCancel()
             if ownsFetchPool {

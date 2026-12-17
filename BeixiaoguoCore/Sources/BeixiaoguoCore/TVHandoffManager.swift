@@ -41,6 +41,7 @@ public final class TVHandoffManager: ObservableObject {
     @Published public private(set) var errorMessage: String?
     private var browsers: [NWBrowser] = []
     private var discoveryResults: [String: [TVDevice]] = [:]
+    private var failedServiceTypes: Set<String> = []
 
     public init() {}
 
@@ -48,6 +49,7 @@ public final class TVHandoffManager: ObservableObject {
         stopDiscovery()
         devices = []
         errorMessage = nil
+        failedServiceTypes.removeAll()
         isSearching = true
         let serviceTypes = [("_hongguotv._tcp.", "tv"), ("_kaixinguo-handoff._tcp.", "phone")]
         for (serviceType, deviceType) in serviceTypes {
@@ -57,9 +59,18 @@ public final class TVHandoffManager: ObservableObject {
                 Task { @MainActor in
                     guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
                     switch state {
-                    case .ready: self.isSearching = true
-                    case .waiting(let error): self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\(error.localizedDescription)"
-                    case .failed(let error): self.errorMessage = "无法搜索接力设备：\(error.localizedDescription)"
+                    case .ready:
+                        self.failedServiceTypes.remove(deviceType)
+                        self.isSearching = true
+                    case .waiting(let error):
+                        if self.devices.isEmpty && self.failedServiceTypes.count < serviceTypes.count {
+                            self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\(error.localizedDescription)"
+                        }
+                    case .failed(let error):
+                        self.failedServiceTypes.insert(deviceType)
+                        if self.failedServiceTypes.count >= serviceTypes.count && self.devices.isEmpty {
+                            self.errorMessage = "无法搜索接力设备：\(error.localizedDescription)"
+                        }
                     case .cancelled: break
                     default: break
                     }
@@ -75,6 +86,9 @@ public final class TVHandoffManager: ObservableObject {
                     let code = Self.txtValue(result, key: "code")
                     let stableID = deviceID.isEmpty ? name : deviceID
                     let isPhone = deviceType == "phone"
+                    let localDeviceID = UserDefaults.standard.string(forKey: "beixiaoguo.handoff.deviceID")?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if isPhone && !localDeviceID.isEmpty && stableID == localDeviceID { return nil }
                     let displayName = HandoffDeviceIdentity.relayDisplayName(
                         label: label, manufacturer: manufacturer, model: model,
                         isPhone: isPhone, serviceName: name
@@ -90,6 +104,10 @@ public final class TVHandoffManager: ObservableObject {
                 Task { @MainActor in
                     guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
                     self.discoveryResults[deviceType] = found
+                    if !found.isEmpty {
+                        self.failedServiceTypes.remove(deviceType)
+                        self.errorMessage = nil
+                    }
                     var byID: [String: TVDevice] = [:]
                     for item in self.discoveryResults.values.flatMap({ $0 }) { byID[item.id] = item }
                     self.devices = byID.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
@@ -103,6 +121,7 @@ public final class TVHandoffManager: ObservableObject {
         let oldBrowsers = browsers
         browsers.removeAll()
         discoveryResults.removeAll()
+        failedServiceTypes.removeAll()
         oldBrowsers.forEach { browser in
             browser.stateUpdateHandler = nil
             browser.browseResultsChangedHandler = nil
@@ -135,10 +154,16 @@ public final class TVHandoffManager: ObservableObject {
                 var sendStarted = false
                 var completed = false
                 var responseBuffer = Data()
+                var connectTimeoutItem: DispatchWorkItem?
+                var replyTimeoutItem: DispatchWorkItem?
 
                 func finish(_ result: Result<(Bool, String), Error>) {
                     guard !completed else { return }
                     completed = true
+                    connectTimeoutItem?.cancel()
+                    replyTimeoutItem?.cancel()
+                    connectTimeoutItem = nil
+                    replyTimeoutItem = nil
                     connection.stateUpdateHandler = nil
                     connection.cancel()
                     switch result {
@@ -215,12 +240,14 @@ public final class TVHandoffManager: ObservableObject {
                                 return
                             }
                             requestSent = true
-                            queue.asyncAfter(deadline: .now() + 42) {
+                            let timeout = DispatchWorkItem {
                                 finish(.failure(TVHandoffError(
                                     message: "电视可能已经开始播放，但回执超时",
                                     outcomeUnknown: true
                                 )))
                             }
+                            replyTimeoutItem = timeout
+                            queue.asyncAfter(deadline: .now() + 42, execute: timeout)
                             receiveLine()
                         })
                     case .waiting(let error):
@@ -241,10 +268,12 @@ public final class TVHandoffManager: ObservableObject {
                 }
 
                 connection.start(queue: queue)
-                queue.asyncAfter(deadline: .now() + 9) {
+                let connectTimeout = DispatchWorkItem {
                     guard !completed, !connected else { return }
                     finish(.failure(TVHandoffError(message: "连接电视超时（9 秒）", outcomeUnknown: false)))
                 }
+                connectTimeoutItem = connectTimeout
+                queue.asyncAfter(deadline: .now() + 9, execute: connectTimeout)
             }
         } onCancel: {
             cancellationBox.cancel()

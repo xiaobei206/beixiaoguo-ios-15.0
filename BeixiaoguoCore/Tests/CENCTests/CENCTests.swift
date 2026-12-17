@@ -4,6 +4,23 @@ import Testing
 
 @testable import CENC
 
+@Test func findMoovRejectsExcessiveTopLevelBoxCount() async throws {
+    let boxCount = 100_001
+    var bytes = [UInt8]()
+    bytes.reserveCapacity(boxCount * 8)
+    for _ in 0..<boxCount {
+        bytes += [0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65]
+    }
+    let total = Int64(bytes.count)
+    await #expect(throws: CENCError.self) {
+        try await findMoov(total: total) { offset, length in
+            let start = Int(offset)
+            let end = start + Int(length)
+            return Array(bytes[start..<end])
+        }
+    }
+}
+
 /// The ways a file can keep its sample encryption info.
 enum Info {
     case senc // in a senc box inside stbl

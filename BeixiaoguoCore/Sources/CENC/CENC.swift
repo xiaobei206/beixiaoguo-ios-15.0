@@ -218,7 +218,12 @@ func findMoov(total: Int64, fetch: Fetch) async throws -> (Int64, [UInt8]) {
     let head = try await fetch(0, headCount)
     guard Int64(head.count) == headCount else { throw CENCError("cenc: short initial MP4 read") }
     var off: Int64 = 0
+    var boxesVisited = 0
     while off >= 0, off <= total, total - off >= 8 {
+        boxesVisited += 1
+        guard boxesVisited <= 100_000 else {
+            throw CENCError("cenc: too many top-level boxes without moov")
+        }
         let remaining = total - off
         let hdr: [UInt8]
         if remaining >= 16, off <= Int64(head.count), Int64(head.count) - off >= 16 {
@@ -340,6 +345,7 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
     }
 
     var stsc: [UInt32] = []
+    var pendingSencBody: ArraySlice<UInt8>?
     for b in stbl.children() {
         let body = b.body
         let p0 = body.startIndex
@@ -383,7 +389,10 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
                 t.offsets.append(Int64(value))
             }
         case "senc":
-            try parseSenc(&t, body)
+            guard pendingSencBody == nil else {
+                throw CENCError("cenc: multiple senc boxes")
+            }
+            pendingSencBody = body
             b.rename("free")
         case "saiz":
             guard body.count >= 4 else { throw CENCError("cenc: bad saiz") }
@@ -423,7 +432,9 @@ private func parseTrak(_ trak: Box, moovOffset: Int64, fetch: Fetch?) async thro
             break
         }
     }
-    if !t.senc {
+    if let sencBody = pendingSencBody {
+        try parseSenc(&t, sencBody)
+    } else {
         try await readAux(&t, moov: buf.bytes, moovOffset: moovOffset, fetch: fetch)
     }
     return try addSamples(t, stsc: stsc)
@@ -436,6 +447,9 @@ private func parseSenc(_ t: inout Track, _ body: ArraySlice<UInt8>) throws {
     let flags = be32(bytes, 0) & 0xffffff
     let n = Int(be32(bytes, 4))
     guard n <= 500_000 else { throw CENCError("cenc: senc sample count exceeds 500,000") }
+    guard n == t.sizes.count else {
+        throw CENCError("cenc: senc sample count does not match stsz")
+    }
     _ = try readInfo(&t, bytes[8...], count: n, subsamples: flags & 2 != 0, sizes: nil)
 }
 
@@ -452,22 +466,30 @@ private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, su
     t.subs = Array(repeating: nil, count: n)
     for k in 0..<n {
         let start = p
+        let entrySize = sizes?(k)
+        if let entrySize {
+            guard entrySize >= t.ivSize,
+                  entrySize == t.ivSize || entrySize >= t.ivSize + 2,
+                  start <= b.count, entrySize <= b.count - start else {
+                throw CENCError("cenc: bad saiz entry size")
+            }
+        }
+        let entryLimit = entrySize.map { start + $0 } ?? b.count
         if t.ivSize > 0 {
-            guard p + t.ivSize <= b.count else { throw CENCError("cenc: sample info is short") }
+            guard p <= entryLimit - t.ivSize else {
+                throw CENCError("cenc: sample info is short")
+            }
             t.ivs[k] = IV(b[(base + p)..<(base + p + t.ivSize)])
             p += t.ivSize
         } else {
             t.ivs[k] = IV(t.constIV)
         }
-        var has = subsamples
-        if let sizes {
-            has = sizes(k) > t.ivSize
-        }
+        let has = entrySize.map { $0 > t.ivSize } ?? subsamples
         if has {
-            guard p + 2 <= b.count else { throw CENCError("cenc: subsample count is short") }
+            guard p <= entryLimit - 2 else { throw CENCError("cenc: subsample count is short") }
             let m = Int(UInt16(b[base + p]) << 8 | UInt16(b[base + p + 1]))
             p += 2
-            guard p + 6 * m <= b.count else { throw CENCError("cenc: subsamples are short") }
+            guard m <= (entryLimit - p) / 6 else { throw CENCError("cenc: subsamples are short") }
             var subs: [Subsample] = []
             subs.reserveCapacity(m)
             for _ in 0..<m {
@@ -479,8 +501,8 @@ private func readInfo(_ t: inout Track, _ b: ArraySlice<UInt8>, count n: Int, su
             }
             t.subs[k] = subs
         }
-        if let sizes {
-            p = start + sizes(k)
+        if let entrySize {
+            p = start + entrySize
         }
     }
     return p

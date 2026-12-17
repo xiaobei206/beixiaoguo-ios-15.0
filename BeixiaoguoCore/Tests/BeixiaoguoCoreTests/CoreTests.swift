@@ -12,6 +12,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(PlaybackAudioPitchExperiment.varispeed.customEngineAlgorithm, AVAudioTimePitchAlgorithm.varispeed)
     }
 
+    func testCanonicalMediaStreamKeyIgnoresTransientSignatureAndFragment() {
+        let first = "https://cdn.example/ep.mp4?id=31&token=old&quality=1080p#part"
+        let rotated = "https://cdn.example/ep.mp4?quality=1080p&token=new&id=31"
+        XCTAssertEqual(canonicalMediaStreamKey(first), canonicalMediaStreamKey(rotated))
+        XCTAssertNotEqual(
+            canonicalMediaStreamKey("https://cdn.example/ep.mp4?id=31&quality=720p"),
+            canonicalMediaStreamKey("https://cdn.example/ep.mp4?id=31&quality=1080p")
+        )
+    }
+
+    func testStopAtEpisodeEndFlagIsExplicitlyControlled() async {
+        await MainActor.run {
+            let manager = PlayerManager(client: nil)
+            XCTAssertFalse(manager.stopAtEpisodeEnd)
+            manager.setStopAtEpisodeEnd(true)
+            XCTAssertTrue(manager.stopAtEpisodeEnd)
+            manager.setStopAtEpisodeEnd(false)
+            XCTAssertFalse(manager.stopAtEpisodeEnd)
+            manager.dismiss()
+        }
+    }
+
     func testDecodeHexKey() throws {
         let key = try decodeHexKey("00112233445566778899aabbccddeeff")
         XCTAssertEqual(key.count, 16)

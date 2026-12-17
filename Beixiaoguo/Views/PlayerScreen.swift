@@ -290,7 +290,10 @@ struct PlayerScreen: View {
                 }
                 lastNonNilEpisodeID = newEpisodeID
             }
-            if sleepChoice == .episodeEnd { sleepChoice = .off }
+            if sleepChoice == .episodeEnd {
+                sleepChoice = .off
+                player.setStopAtEpisodeEnd(false)
+            }
             selectedEpisodeRange = currentEpisodeRange(for: player.currentEpisode?.number ?? 1)
             controlsVisible = true
             autoHideTask?.cancel()
@@ -307,14 +310,6 @@ struct PlayerScreen: View {
         }
         .onChange(of: player.presentationSessionID) { _ in
             evaluateDanmakuOverlayGate(trigger: "presentation-session-bound")
-        }
-        .onChange(of: player.position) { position in
-            guard sleepChoice == .episodeEnd, player.duration > 0 else { return }
-            if player.duration - position <= 1.0 {
-                sleepChoice = .off
-                player.pausePlayback()
-                flashMessage("本集播放结束，已按定时设置暂停")
-            }
         }
         .onChange(of: showMoreMenu) { shown in
             if shown {
@@ -2754,6 +2749,7 @@ struct PlayerScreen: View {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepChoice = choice
+        player.setStopAtEpisodeEnd(choice == .episodeEnd)
 
         switch choice {
         case .off:
@@ -2767,6 +2763,7 @@ struct PlayerScreen: View {
                 guard !Task.isCancelled else { return }
                 player.pausePlayback()
                 sleepChoice = .off
+                player.setStopAtEpisodeEnd(false)
                 flashMessage("定时关闭，已暂停播放")
             }
         }
@@ -3074,6 +3071,11 @@ private struct AirPlayRouteButton: UIViewRepresentable {
 }
 
 private struct ClockBatteryPill: View {
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
     @State private var now = Date()
     @State private var batteryLevel = UIDevice.current.batteryLevel
     @State private var batteryState = UIDevice.current.batteryState
@@ -3121,9 +3123,7 @@ private struct ClockBatteryPill: View {
     }
 
     private var timeText: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: now)
+        Self.timeFormatter.string(from: now)
     }
 
     private var batteryText: String {

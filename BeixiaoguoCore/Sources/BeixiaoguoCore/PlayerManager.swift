@@ -238,6 +238,7 @@ public final class PlayerManager: ObservableObject {
     @Published public private(set) var position: Double = 0
     @Published public private(set) var duration: Double = 0
     @Published public private(set) var isPlaying = false
+    @Published public private(set) var stopAtEpisodeEnd = false
     @Published public private(set) var danmaku: [Danmaku] = []
     @Published public private(set) var danmakuGeneration = 0
     @Published public private(set) var danmakuRevision = 0
@@ -938,6 +939,20 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+    /// Stops at the authoritative end-of-stream callback rather than polling the last second of media time.
+    public func setStopAtEpisodeEnd(_ enabled: Bool) {
+        stopAtEpisodeEnd = enabled
+    }
+
+    /// Anonymous identity changes invalidate prefetched SDK results and media objects, while preserving the active episode.
+    public func invalidatePlaybackCacheAfterDeviceReset() {
+        cancelPrewarmTask()
+        activeLoader?.cancelPreload()
+        releaseAllPrefetches(clearActive: false)
+        prewarmStatus = "匿名设备已更换，已清理后续集预热缓存"
+        onDiagnostic?("匿名设备更换后已清理解析结果、媒体预热和预览缓存")
+    }
+
     public func nextEpisode() {
         guard currentIndex + 1 < episodeList.count else {
             saveProgress()
@@ -1074,7 +1089,7 @@ public final class PlayerManager: ObservableObject {
             switch await engine.seekWithOutcome(to: time) {
             case .completed:
                 position = max(0, seconds)
-                isPlaying = !engine.mediaClock.isPaused
+                isPlaying = !engine.isUserPaused
                 sampleBufferPiPSession?.invalidatePlaybackState()
                 if position - lastProgressWriteSecond >= 8 { saveProgress(at: position) }
                 return true
@@ -2045,6 +2060,7 @@ public final class PlayerManager: ObservableObject {
     public func dismiss() {
         clearDoubleSpeedStateForDismissal()
         generation += 1
+        stopAtEpisodeEnd = false
         saveProgress()
         isAVPlayerPiPActive = false
         let outgoingEngine = detachCustomMP4EngineForStop()
@@ -2114,6 +2130,7 @@ public final class PlayerManager: ObservableObject {
         shouldAutoplay: Bool = true
     ) async {
         guard episodeList.indices.contains(index), let series = currentSeries else { return }
+        stopAtEpisodeEnd = false
         guard let client else {
             errorMessage = "SDK 未初始化，无法获取播放地址"
             onDiagnostic?(errorMessage ?? "SDK 未初始化")
@@ -2236,7 +2253,7 @@ public final class PlayerManager: ObservableObject {
                 }
 
                 if let cached = prefetchLoaders.removeValue(forKey: index),
-                   prefetchedStreamURLs[index] == stream.url {
+                   prefetchedStreamURLs[index] == canonicalMediaStreamKey(stream.url) {
                     prefetchedStreamURLs[index] = nil
                     newLoader = cached
                     newAsset = prefetchedAssets.removeValue(forKey: index)
@@ -2267,7 +2284,7 @@ public final class PlayerManager: ObservableObject {
                     prefetchedResults[outgoingIndex] = prevResult
                 }
                 if let prevURL = outgoingStreamURL {
-                    prefetchedStreamURLs[outgoingIndex] = prevURL
+                    prefetchedStreamURLs[outgoingIndex] = canonicalMediaStreamKey(prevURL)
                 }
                 if let prevAsset = outgoingAsset, prevAsset !== newAsset {
                     prefetchedAssets[outgoingIndex] = prevAsset
@@ -2988,10 +3005,19 @@ public final class PlayerManager: ObservableObject {
             }
         }
 
-        // AVPlayer notification and custom callback can race; latch before nextEpisode.
+        // AVPlayer notification and custom callback can race; latch before any timer/transition action.
         guard playbackEndHandledGeneration != expectedGeneration else { return }
         playbackEndHandledGeneration = expectedGeneration
         isPlaying = false
+
+        if stopAtEpisodeEnd {
+            stopAtEpisodeEnd = false
+            pausePlayback()
+            completionMessage = "本集播放结束，已按定时设置暂停"
+            onDiagnostic?("本集结束定时已触发：episode=\(episodeID)，generation=\(expectedGeneration)")
+            return
+        }
+
         onDiagnostic?("当前分集已完整结束：episode=\(episodeID)，generation=\(expectedGeneration)")
         nextEpisode()
     }
@@ -3491,12 +3517,12 @@ public final class PlayerManager: ObservableObject {
                             }
 
                             var loader = self.prefetchLoaders[nextIndex]
-                            if loader == nil || self.prefetchedStreamURLs[nextIndex] != stream.url {
+                            if loader == nil || self.prefetchedStreamURLs[nextIndex] != canonicalMediaStreamKey(stream.url) {
                                 self.prefetchedAssets.removeValue(forKey: nextIndex)?.cancelLoading()
                                 loader?.invalidate()
                                 loader = StreamLoader(sources: sources, key: key)
                                 self.prefetchLoaders[nextIndex] = loader
-                                self.prefetchedStreamURLs[nextIndex] = stream.url
+                                self.prefetchedStreamURLs[nextIndex] = canonicalMediaStreamKey(stream.url)
                             }
                             guard let loader else { throw AppError("无法创建下一集媒体缓存") }
 
