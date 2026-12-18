@@ -72,6 +72,9 @@ public final class AppModel: ObservableObject {
     private var seenRankings = Set<String>()
     private var seenNewReleases = Set<String>()
     private var suggestionTask: Task<Void, Never>?
+    private var inboundHandoffGeneration = 0
+    private var activeInboundHandoffToken: Int?
+    private var inboundHandoffCancelReason: String?
 
     // AppModel owns feed requests so a SwiftUI tab disappearing cannot cancel
     // the underlying first-page network operation.
@@ -576,32 +579,108 @@ public final class AppModel: ObservableObject {
     }
 
     /// Resolve incoming handoff metadata through the local SDK; no URL or key is accepted.
+    public func cancelActiveInboundHandoff(reason: String) {
+        guard activeInboundHandoffToken != nil else { return }
+        inboundHandoffCancelReason = reason
+        inboundHandoffGeneration &+= 1
+        activeInboundHandoffToken = nil
+        player.dismiss()
+        appendDiagnostic("接力播放已中止：\(reason)")
+    }
+
     public func receiveHandoff(seriesID: String, episode: Int, positionMs: Int64) async -> (Bool, String) {
-        guard !seriesID.isEmpty, seriesID.count <= 256, (1...100_000).contains(episode),
-              (0...86_400_000).contains(positionMs) else { return (false, "接力任务参数无效") }
+        guard !Task.isCancelled,
+              !seriesID.isEmpty, seriesID.count <= 256, (1...100_000).contains(episode),
+              (0...HandoffProtocolV1.maxPositionMs).contains(positionMs) else {
+            return (false, "接力任务参数无效")
+        }
+
+        if activeInboundHandoffToken != nil {
+            cancelActiveInboundHandoff(reason: "本机已有新的接力任务，旧任务已取消")
+        }
+        inboundHandoffGeneration &+= 1
+        let token = inboundHandoffGeneration
+        activeInboundHandoffToken = token
+        inboundHandoffCancelReason = nil
+        defer {
+            if activeInboundHandoffToken == token {
+                activeInboundHandoffToken = nil
+            }
+        }
+
+        func cancelledMessage() -> String? {
+            if Task.isCancelled || inboundHandoffGeneration != token {
+                return inboundHandoffCancelReason ?? "本机接力播放已中止"
+            }
+            return nil
+        }
+
         do {
             async let seriesRequest = fetchSeries(seriesID)
             async let episodesRequest = fetchEpisodes(seriesID)
             let (series, episodes) = try await (seriesRequest, episodesRequest)
+            if let reason = cancelledMessage() { return (false, reason) }
+
             guard let index = episodes.firstIndex(where: { $0.number == episode }) else {
                 return (false, "本机片库中找不到第 \(episode) 集")
             }
-            guard episodes[index].playable else { return (false, "第 \(episode) 集当前不可播放") }
+            guard episodes[index].playable else {
+                return (false, "第 \(episode) 集当前不可播放")
+            }
             let album: Album? = (series.isMultiSeason || !series.relatedAlbumId.isEmpty)
                 ? (try? await fetchSeasons(seriesID)) : nil
-            await player.play(series: series, episodes: episodes, at: index,
-                              resumeAt: Double(positionMs) / 1000.0, album: album)
+            if let reason = cancelledMessage() { return (false, reason) }
+
+            player.dismissOverlaysForHandoff()
+            let deadline = Date().addingTimeInterval(34)
+            await player.play(
+                series: series,
+                episodes: episodes,
+                at: index,
+                resumeAt: Double(positionMs) / 1000.0,
+                album: album
+            )
+            if let reason = cancelledMessage() { return (false, reason) }
+
             if let playError = player.errorMessage, !playError.isEmpty {
+                player.dismiss()
                 appendDiagnostic("接力任务播放失败：series=\(seriesID)，episode=\(episode)，error=\(playError)")
                 return (false, playError)
             }
+
             guard player.currentSeriesID == seriesID,
                   player.currentEpisode?.id == episodes[index].id else {
                 return (false, "本机接力播放已被其他操作取消或替换")
             }
-            appendDiagnostic("收到接力任务：series=\(seriesID)，episode=\(episode)，positionMs=\(positionMs)")
-            return (true, "已接收，正在加载第 \(episode) 集")
+
+            while Date() < deadline {
+                if let reason = cancelledMessage() { return (false, reason) }
+                guard player.isPresented,
+                      player.currentSeriesID == seriesID,
+                      player.currentEpisode?.id == episodes[index].id else {
+                    return (false, "本机接力播放已被其他操作取消或替换")
+                }
+                if let playError = player.errorMessage, !playError.isEmpty {
+                    player.dismiss()
+                    return (false, playError)
+                }
+                let confirmed = player.firstFrameCommitted ||
+                    (!player.isUsingCustomMP4Engine && player.isPlaying && !player.isLoading)
+                if confirmed && player.playbackIsActivelyPlaying {
+                    appendDiagnostic("收到接力任务并已起播：series=\(seriesID)，episode=\(episode)，positionMs=\(positionMs)")
+                    return (true, "\(HandoffDeviceIdentity.currentModelName) 已开始播放《\(series.title)》第 \(episode) 集")
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+
+            if activeInboundHandoffToken == token,
+               player.currentSeriesID == seriesID,
+               player.currentEpisode?.id == episodes[index].id {
+                player.dismiss()
+            }
+            return (false, "本机加载视频超时，请检查网络或重试")
         } catch {
+            if let reason = cancelledMessage() { return (false, reason) }
             appendDiagnostic("接力任务加载失败：series=\(seriesID)，episode=\(episode)，error=\(error.localizedDescription)")
             return (false, error.localizedDescription)
         }

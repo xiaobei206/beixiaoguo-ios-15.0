@@ -160,7 +160,8 @@ struct TVHandoffView: View {
 
     private func deviceRow(_ device: TVDevice) -> some View {
         Button {
-            sendTask?.cancel()
+            guard sendingID == nil, player.currentEpisode != nil else { return }
+            sendingID = device.id
             sendTask = Task { @MainActor in await send(to: device) }
         } label: {
             HStack(spacing: 12) {
@@ -211,6 +212,7 @@ struct TVHandoffView: View {
     @MainActor
     private func send(to device: TVDevice) async {
         guard let seriesID = player.currentSeriesID, let episode = player.currentEpisode else {
+            sendingID = nil
             resultAccepted = false
             resultMessage = "请先播放一集，再发起设备接力"
             return
@@ -223,20 +225,36 @@ struct TVHandoffView: View {
         manager.stopDiscovery()
         defer { sendingID = nil }
 
+        let targetEpisodeID = episode.id
+        let clampedSeconds = clampedHandoffPosition(
+            player.position,
+            durationSeconds: player.duration
+        )
+        let positionMs = Int64((clampedSeconds * 1000.0).rounded(.towardZero))
+        let shouldResumeOnFailure = player.isPlaying || player.playbackIsActivelyPlaying ||
+            (!player.isUsingCustomMP4Engine &&
+             player.avPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+        player.pausePlayback(source: "handoff")
+
+        func resumeIfSameEpisode() {
+            guard shouldResumeOnFailure,
+                  player.currentSeriesID == seriesID,
+                  player.currentEpisode?.id == targetEpisodeID else { return }
+            player.resumePlayback(source: "handoff_rollback")
+        }
+
         do {
             let result = try await manager.send(
                 to: device,
                 seriesID: seriesID,
                 episode: episode.number,
-                positionMs: Int64(max(0, player.position) * 1000),
+                positionMs: positionMs,
                 seriesTitle: player.currentTitle
             )
             resultAccepted = result.accepted
             resultMessage = result.message
             if result.accepted {
-                if player.playbackIsActivelyPlaying {
-                    player.pausePlayback(source: "handoff")
-                }
+                player.pausePlayback(source: "handoff")
                 manager.stopDiscovery()
                 autoDismissTask?.cancel()
                 autoDismissTask = Task { @MainActor in
@@ -244,10 +262,34 @@ struct TVHandoffView: View {
                     guard !Task.isCancelled else { return }
                     onDismiss()
                 }
+            } else {
+                resumeIfSameEpisode()
             }
+        } catch is CancellationError {
+            // The remote outcome may be unknown; stay paused rather than risk dual playback.
+            return
+        } catch let handoffError as TVHandoffError {
+            resultAccepted = false
+            resultMessage = handoffError.localizedDescription
+            if !handoffError.outcomeUnknown { resumeIfSameEpisode() }
         } catch {
             resultAccepted = false
             resultMessage = error.localizedDescription
+            resumeIfSameEpisode()
         }
     }
+
+    private func clampedHandoffPosition(_ raw: Double, durationSeconds: Double) -> Double {
+        guard raw.isFinite, raw > 0 else { return 0 }
+        let position = min(raw, 7 * 24 * 60 * 60)
+        guard durationSeconds.isFinite, durationSeconds > 0 else { return position }
+        if durationSeconds > 2, position >= durationSeconds - 1.5 {
+            return max(0, durationSeconds - 2)
+        }
+        if durationSeconds <= 2, position >= durationSeconds {
+            return max(0, durationSeconds - 0.1)
+        }
+        return position
+    }
+
 }

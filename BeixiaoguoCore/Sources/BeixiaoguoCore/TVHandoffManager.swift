@@ -51,6 +51,7 @@ public final class TVHandoffManager: ObservableObject {
     private var discoveryResults: [String: [TVDevice]] = [:]
     private var failedServiceTypes: Set<String> = []
     private var pendingHydration: Set<String> = []
+    private var discoveryGeneration: UInt64 = 0
 
     public init() {}
 
@@ -146,6 +147,8 @@ public final class TVHandoffManager: ObservableObject {
         }
     }
     public func stopDiscovery() {
+        discoveryGeneration &+= 1
+        pendingHydration.removeAll()
         let oldBrowsers = browsers
         browsers.removeAll()
         discoveryResults.removeAll()
@@ -172,6 +175,7 @@ public final class TVHandoffManager: ObservableObject {
         var targetDeviceID = device.deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetDisplayName = device.displayName
         var targetDeviceType = device.deviceType
+        var identityNegotiated = false
         let probeLine = HandoffProtocolV1.encodeLine([
             "protocol": HandoffProtocolV1.version,
             "type": "device_info",
@@ -179,10 +183,15 @@ public final class TVHandoffManager: ObservableObject {
         ])!
         do {
             let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
-            if let info = HandoffProtocolV1.parseDeviceInfoAck(reply, expectedTransferID: probeID) {
+            if let info = HandoffProtocolV1.parseDeviceInfoAck(
+                reply,
+                expectedTransferID: probeID,
+                fallbackDeviceType: device.deviceType
+            ) {
                 targetDeviceID = info.deviceID
                 if !info.displayName.isEmpty { targetDisplayName = info.displayName }
                 targetDeviceType = info.deviceType
+                identityNegotiated = !info.deviceID.isEmpty
             }
         } catch {
             // Preserve v1 interoperability with known peers that predate device_info.
@@ -264,8 +273,12 @@ public final class TVHandoffManager: ObservableObject {
                                   let ack = HandoffProtocolV1.parsePlayAck(
                                     object,
                                     expectedTransferID: transferID,
-                                    expectedDeviceID: targetDeviceID
-                                  ) else {
+                                    expectedDeviceID: targetDeviceID,
+                                    requireDeviceIdentity: identityNegotiated
+                                  ),
+                                  (!identityNegotiated ||
+                                    ((ack.seriesID.isEmpty || ack.seriesID == seriesID) &&
+                                     (ack.episode == 0 || ack.episode == episode))) else {
                                 finish(.failure(TVHandoffError(message: "目标设备回执编号或身份不匹配，交接结果未知", outcomeUnknown: true)))
                                 return
                             }
@@ -360,8 +373,10 @@ public final class TVHandoffManager: ObservableObject {
     }
 
     private func hydrateDeviceInfo(_ device: TVDevice) {
-        guard !pendingHydration.contains(device.serviceName), !device.serviceName.isEmpty else { return }
-        pendingHydration.insert(device.serviceName)
+        let expectedGeneration = discoveryGeneration
+        let hydrationKey = "\(expectedGeneration):\(device.serviceName)"
+        guard !device.serviceName.isEmpty, !pendingHydration.contains(hydrationKey) else { return }
+        pendingHydration.insert(hydrationKey)
         let probeID = UUID().uuidString
         let probeLine = HandoffProtocolV1.encodeLine([
             "protocol": HandoffProtocolV1.version,
@@ -369,12 +384,26 @@ public final class TVHandoffManager: ObservableObject {
             "transferId": probeID
         ])!
         Task { @MainActor [weak self] in
-            defer { self?.pendingHydration.remove(device.serviceName) }
-            guard let self else { return }
+            defer { self?.pendingHydration.remove(hydrationKey) }
+            guard let self, self.discoveryGeneration == expectedGeneration else { return }
             do {
                 let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
-                guard let info = HandoffProtocolV1.parseDeviceInfoAck(reply, expectedTransferID: probeID) else { return }
+                guard self.discoveryGeneration == expectedGeneration,
+                      let info = HandoffProtocolV1.parseDeviceInfoAck(
+                        reply,
+                        expectedTransferID: probeID,
+                        fallbackDeviceType: device.deviceType
+                      ) else { return }
                 let isPhone = info.deviceType != "tv"
+                let localDeviceID = UserDefaults.standard.string(forKey: "beixiaoguo.handoff.deviceID")?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if isPhone && !localDeviceID.isEmpty && info.deviceID == localDeviceID {
+                    for key in Array(self.discoveryResults.keys) {
+                        self.discoveryResults[key]?.removeAll { $0.serviceName == device.serviceName }
+                    }
+                    self.rebuildDevices()
+                    return
+                }
                 let displayName = HandoffDeviceIdentity.relayDisplayName(
                     label: info.displayName,
                     manufacturer: info.manufacturer,
@@ -405,6 +434,7 @@ public final class TVHandoffManager: ObservableObject {
                     infoHydrated: true,
                     endpoint: device.endpoint
                 )
+                guard self.discoveryGeneration == expectedGeneration else { return }
                 let keys = Array(self.discoveryResults.keys)
                 for key in keys {
                     self.discoveryResults[key] = self.discoveryResults[key]?.map {
@@ -425,6 +455,7 @@ public final class TVHandoffManager: ObservableObject {
     ) async throws -> [String: Any] {
         let connection = NWConnection(to: endpoint, using: .tcp)
         let queue = DispatchQueue(label: "beixiaoguo.handoff.probe")
+        let cancellationBox = TVHandoffCancellationBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
                 var buffer = Data()
@@ -440,6 +471,10 @@ public final class TVHandoffManager: ObservableObject {
                     connection.stateUpdateHandler = nil
                     connection.cancel()
                     continuation.resume(with: result)
+                }
+
+                cancellationBox.set {
+                    queue.async { finish(.failure(CancellationError())) }
                 }
 
                 func receiveLine() {
@@ -497,7 +532,7 @@ public final class TVHandoffManager: ObservableObject {
                 connection.start(queue: queue)
             }
         } onCancel: {
-            connection.cancel()
+            cancellationBox.cancel()
         }
     }
 

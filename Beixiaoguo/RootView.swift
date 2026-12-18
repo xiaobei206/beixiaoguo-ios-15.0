@@ -137,14 +137,21 @@ struct RootView: View {
                 episode: episode,
                 positionMs: positionMs
             )
-            if !result.0 { model.lastError = result.1 }
+            if !result.0 && !Task.isCancelled { model.lastError = result.1 }
             return result
         }
         handoffReceiver.onError = { message in model.lastError = "接力服务启动失败：" + message }
+        handoffReceiver.onCancelPlay = { reason in
+            model.cancelActiveInboundHandoff(reason: reason)
+        }
         if scenePhase == .active && handoffReceiveEnabled {
             handoffReceiver.start()
         } else {
-            handoffReceiver.stop()
+            let reason = !handoffReceiveEnabled
+                ? "本机已关闭接力播放接收"
+                : "本机已退到后台，接力已中止"
+            model.cancelActiveInboundHandoff(reason: reason)
+            handoffReceiver.stop(cancelReason: reason)
         }
     }
 }

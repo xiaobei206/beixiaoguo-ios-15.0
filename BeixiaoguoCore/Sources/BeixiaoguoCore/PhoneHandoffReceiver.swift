@@ -7,12 +7,14 @@ import Combine
 public final class PhoneHandoffReceiver: ObservableObject {
     public var onPlay: ((String, Int, Int64) async -> (Bool, String))?
     public var onError: ((String) -> Void)?
+    public var onCancelPlay: ((String) -> Void)?
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "beixiaoguo.handoff.receiver")
     private let deviceID: String
     private let shortCode: String
     private var handledTransfers: [String: Date] = [:]
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var pendingCancelHandlers: [ObjectIdentifier: (String) -> Void] = [:]
     private let maxConcurrentConnections = 8
     private let maxHandledTransfers = 128
     private let transferTTL: TimeInterval = 5 * 60
@@ -80,12 +82,13 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     self.receive(connection)
                 }
             }
-            newListener.stateUpdateHandler = { [weak self] state in
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
                 if case .failed(let error) = state {
-                    Task { @MainActor in
-                        self?.listener?.cancel()
-                        self?.listener = nil
-                        self?.onError?(error.localizedDescription)
+                    Task { @MainActor [weak self, weak newListener] in
+                        guard let self, let newListener, self.listener === newListener else { return }
+                        self.listener?.cancel()
+                        self.listener = nil
+                        self.onError?(error.localizedDescription)
                     }
                 }
             }
@@ -96,9 +99,18 @@ public final class PhoneHandoffReceiver: ObservableObject {
         }
     }
 
-    public func stop() {
-        listener?.cancel()
+    public func stop(cancelReason: String? = nil) {
+        let currentListener = listener
         listener = nil
+        currentListener?.stateUpdateHandler = nil
+        currentListener?.newConnectionHandler = nil
+        currentListener?.cancel()
+
+        let reason = cancelReason ?? "\(deviceDisplayName) 已退到后台，接力已中止"
+        let handlers = Array(pendingCancelHandlers.values)
+        pendingCancelHandlers.removeAll()
+        for cancel in handlers { cancel(reason) }
+
         let connections = Array(activeConnections.values)
         activeConnections.removeAll()
         for connection in connections { connection.cancel() }
@@ -123,6 +135,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
         var buffer = Data()
         var finished = false
         var timeoutTask: Task<Void, Never>?
+        var handlerTask: Task<Void, Never>?
         var playRequest: HandoffPlayRequestV1?
 
         func finishAndReply(
@@ -134,10 +147,12 @@ public final class PhoneHandoffReceiver: ObservableObject {
             guard !finished else { return }
             finished = true
             timeoutTask?.cancel()
+            timeoutTask = nil
+            pendingCancelHandlers.removeValue(forKey: connectionKey)
             activeConnections.removeValue(forKey: connectionKey)
             self.sendReply(
                 connection,
-                transferID: transferID,
+                transferID: HandoffProtocolV1.sanitizeTransferID(transferID),
                 accepted: accepted,
                 state: state ?? (accepted ? "playing" : "failed"),
                 message: message,
@@ -149,14 +164,40 @@ public final class PhoneHandoffReceiver: ObservableObject {
             guard !finished else { return }
             finished = true
             timeoutTask?.cancel()
+            timeoutTask = nil
+            pendingCancelHandlers.removeValue(forKey: connectionKey)
             activeConnections.removeValue(forKey: connectionKey)
             connection.send(content: line, completion: .contentProcessed { _ in connection.cancel() })
+        }
+
+        pendingCancelHandlers[connectionKey] = { reason in
+            if playRequest != nil { self.onCancelPlay?(reason) }
+            handlerTask?.cancel()
+            handlerTask = nil
+            if let request = playRequest {
+                finishAndReply(
+                    transferID: request.transferID,
+                    accepted: false,
+                    message: reason,
+                    state: "cancelled"
+                )
+            } else if !finished {
+                finished = true
+                timeoutTask?.cancel()
+                timeoutTask = nil
+                self.pendingCancelHandlers.removeValue(forKey: connectionKey)
+                self.activeConnections.removeValue(forKey: connectionKey)
+                connection.cancel()
+            }
         }
 
         timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard let self, !Task.isCancelled, !finished else { return }
             finished = true
+            handlerTask?.cancel()
+            handlerTask = nil
+            self.pendingCancelHandlers.removeValue(forKey: connectionKey)
             self.activeConnections.removeValue(forKey: connectionKey)
             connection.cancel()
         }
@@ -174,7 +215,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     if let newline = buffer.firstIndex(of: 0x0A) {
                         let line = Data(buffer[..<newline])
                         let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-                        let rawTransferID = json?["transferId"] as? String ?? ""
+                        let rawTransferID = HandoffProtocolV1.sanitizeTransferID(json?["transferId"] as? String ?? "")
                         if json?["type"] as? String == "device_info" {
                             guard let probeID = HandoffProtocolV1.parseDeviceInfoRequest(line),
                                   let response = HandoffProtocolV1.encodeDeviceInfoAck(
@@ -203,6 +244,15 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             return
                         }
                         playRequest = request
+                        guard self.listener != nil, let handler = self.onPlay else {
+                            finishAndReply(
+                                transferID: request.transferID,
+                                accepted: false,
+                                message: "本机未开启前台接力接收",
+                                state: "cancelled"
+                            )
+                            return
+                        }
                         if self.claimTransfer(request.transferID) {
                             finishAndReply(
                                 transferID: request.transferID,
@@ -212,33 +262,28 @@ public final class PhoneHandoffReceiver: ObservableObject {
                             )
                             return
                         }
-                        guard let handler = self.onPlay else {
-                            finishAndReply(
-                                transferID: request.transferID,
-                                accepted: false,
-                                message: "本机接力接收端尚未就绪",
-                                state: "rejected"
-                            )
-                            return
-                        }
                         timeoutTask?.cancel()
                         timeoutTask = Task { @MainActor [weak self] in
-                            try? await Task.sleep(nanoseconds: 25_000_000_000)
+                            try? await Task.sleep(nanoseconds: 37_000_000_000)
                             guard let self, !Task.isCancelled, !finished else { return }
+                            let message = "\(self.deviceDisplayName) 加载接力剧集超时，请检查网络或重试"
+                            self.onCancelPlay?(message)
+                            handlerTask?.cancel()
+                            handlerTask = nil
                             finishAndReply(
                                 transferID: request.transferID,
                                 accepted: false,
-                                message: "本机加载接力剧集超时",
+                                message: message,
                                 state: "timeout"
                             )
                         }
-                        Task { @MainActor [weak self] in
+                        handlerTask = Task { @MainActor [weak self] in
                             let (accepted, message) = await handler(
                                 request.seriesID,
                                 request.episode,
                                 request.positionMs
                             )
-                            guard let self, !finished else { return }
+                            guard let self, !Task.isCancelled, !finished else { return }
                             finishAndReply(
                                 transferID: request.transferID,
                                 accepted: accepted,
@@ -251,6 +296,10 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     if error != nil || isComplete {
                         finished = true
                         timeoutTask?.cancel()
+                        timeoutTask = nil
+                        handlerTask?.cancel()
+                        handlerTask = nil
+                        self.pendingCancelHandlers.removeValue(forKey: connectionKey)
                         self.activeConnections.removeValue(forKey: connectionKey)
                         connection.cancel()
                     } else {

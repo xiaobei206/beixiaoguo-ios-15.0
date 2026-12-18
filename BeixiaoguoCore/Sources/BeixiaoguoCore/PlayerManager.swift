@@ -275,6 +275,7 @@ private final class PreparedEpisodeTransition {
 @MainActor
 public final class PlayerManager: ObservableObject {
     @Published public private(set) var isPresented = false
+    @Published public private(set) var handoffOverlayDismissGeneration = 0
     @Published public private(set) var isLoading = false
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var currentTitle = ""
@@ -2224,6 +2225,10 @@ public final class PlayerManager: ObservableObject {
         }
     }
 
+    public func dismissOverlaysForHandoff() {
+        handoffOverlayDismissGeneration += 1
+    }
+
     public func dismiss() {
         loadEpisodeRequestID &+= 1
         lastTransitionWasAuto = false
@@ -2999,16 +3004,20 @@ public final class PlayerManager: ObservableObject {
         }
 
         do {
+            let clampedResumeAt = HandoffProtocolV1.clampPositionSeconds(
+                resumeAt,
+                durationSeconds: engine.duration.seconds
+            )
             let finalAutoplay = shouldAutoplay &&
                 (!sceneIsBackgrounded || isCustomSampleBufferPiPActive || isCustomSampleBufferPiPStarting)
             if standbyEngine != nil {
                 try engine.setRate(speed)
             } else {
-                try engine.start(rate: speed, initiallyPaused: resumeAt > 0 || !finalAutoplay)
+                try engine.start(rate: speed, initiallyPaused: clampedResumeAt > 0 || !finalAutoplay)
             }
-            if resumeAt > 0 {
+            if clampedResumeAt > 0 {
                 let seeked = await engine.seek(
-                    to: CMTime(seconds: resumeAt, preferredTimescale: 600)
+                    to: CMTime(seconds: clampedResumeAt, preferredTimescale: 600)
                 )
                 guard seeked else {
                     throw AppError("自研引擎无法重建到保存的播放位置")
@@ -3041,6 +3050,7 @@ public final class PlayerManager: ObservableObject {
             prepareCustomSampleBufferPiPSessionIfNeeded()
             let itemDuration = engine.duration.seconds
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
+            position = clampedResumeAt
             let trackDurations = engine.demuxer.videoTrack?.samples.map(\.duration) ?? []
             let nominalFrameInterval = PlaybackDecodeAheadPolicy.medianPositiveFrameInterval(trackDurations)
             let sourceFPS: String
@@ -3142,9 +3152,14 @@ public final class PlayerManager: ObservableObject {
               avPlayer.currentItem === item else { return false }
         logReadyItemMetadata(item)
 
-        if resumeAt > 0 {
+        let itemDuration = item.duration.seconds
+        let clampedResumeAt = HandoffProtocolV1.clampPositionSeconds(
+            resumeAt,
+            durationSeconds: itemDuration
+        )
+        if clampedResumeAt > 0 {
             let didSeek = await seekAVPlayer(
-                to: CMTime(seconds: resumeAt, preferredTimescale: 600)
+                to: CMTime(seconds: clampedResumeAt, preferredTimescale: 600)
             )
             guard requestGeneration == generation,
                   fallbackAVPlayerItem === item,
@@ -3154,11 +3169,10 @@ public final class PlayerManager: ObservableObject {
             }
         }
 
-        let itemDuration = item.duration.seconds
         if itemDuration.isFinite, itemDuration > 0 {
             duration = itemDuration
         }
-        position = max(0, resumeAt)
+        position = clampedResumeAt
         if shouldResume {
             resumeAtSelectedSpeed(path: resumePath)
         } else {

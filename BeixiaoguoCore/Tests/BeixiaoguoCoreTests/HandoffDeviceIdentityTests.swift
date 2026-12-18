@@ -23,6 +23,48 @@ final class HandoffDeviceIdentityTests: XCTestCase {
         )
     }
 
+    func testDeviceInfoAckPreservesTVFallbackTypeAndAllowsDisabledStatus() throws {
+        let tvAck: [String: Any] = [
+            "protocol": 1,
+            "type": "device_info_ack",
+            "transferId": "probe-tv",
+            "accepted": false,
+            "deviceId": "tv-uuid-1",
+            "displayName": "客厅电视",
+            "manufacturer": "TCL",
+            "model": "TSB",
+            "shortCode": "998877"
+        ]
+        let parsed = try XCTUnwrap(
+            HandoffProtocolV1.parseDeviceInfoAck(
+                tvAck,
+                expectedTransferID: "probe-tv",
+                fallbackDeviceType: "tv"
+            )
+        )
+        XCTAssertEqual(parsed.deviceType, "tv")
+        XCTAssertFalse(parsed.accepted)
+        XCTAssertEqual(parsed.deviceID, "tv-uuid-1")
+    }
+
+    func testClampsTailHandoffPositionAndMapsAppleModelCodes() {
+        XCTAssertEqual(HandoffProtocolV1.clampPositionSeconds(.nan, durationSeconds: 120), 0)
+        XCTAssertEqual(HandoffProtocolV1.clampPositionSeconds(.infinity, durationSeconds: 120), 0)
+        XCTAssertEqual(HandoffProtocolV1.clampPositionSeconds(119.5, durationSeconds: 120), 118.0, accuracy: 0.001)
+        XCTAssertEqual(HandoffProtocolV1.clampPositionSeconds(42.5, durationSeconds: 120), 42.5, accuracy: 0.001)
+        XCTAssertEqual(HandoffProtocolV1.sanitizeTransferID(" id\n\u{0001}1 "), "id1")
+        XCTAssertEqual(
+            HandoffDeviceIdentity.relayDisplayName(
+                label: "贝小果 iOS 15",
+                manufacturer: "Apple",
+                model: "iPhone14,2",
+                isPhone: true,
+                serviceName: "Beixiaoguo-1234"
+            ),
+            "iPhone 13 Pro"
+        )
+    }
+
     func testUnifiedHandoffV1DeviceInfoAndPlaybackAcknowledgements() throws {
         let probe = try XCTUnwrap(HandoffProtocolV1.encodeLine([
             "protocol": 1, "type": "device_info", "transferId": "probe-1"
@@ -78,6 +120,17 @@ final class HandoffDeviceIdentityTests: XCTestCase {
             "accepted": true, "state": "duplicate", "deviceId": "tv-1"
         ] as [String: Any]
         XCTAssertFalse(try XCTUnwrap(HandoffProtocolV1.parsePlayAck(duplicate, expectedTransferID: "transfer-1", expectedDeviceID: "tv-1")).accepted)
+
+        let missingIdentity: [String: Any] = [
+            "protocol": 1, "type": "play_ack", "transferId": "transfer-1",
+            "accepted": true, "state": "playing"
+        ]
+        XCTAssertNil(HandoffProtocolV1.parsePlayAck(
+            missingIdentity,
+            expectedTransferID: "transfer-1",
+            expectedDeviceID: "tv-1",
+            requireDeviceIdentity: true
+        ))
     }
 
 }

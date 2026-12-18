@@ -84,8 +84,9 @@ struct SettingsView: View {
             titleVisibility: .visible
         ) {
             Button("确认更换", role: .destructive) {
+                guard !resetting else { return }
+                resetting = true
                 Task {
-                    resetting = true
                     defer { resetting = false }
                     do {
                         try await model.resetAnonymousDevice()

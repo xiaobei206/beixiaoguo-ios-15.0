@@ -240,6 +240,11 @@ struct PlayerScreen: View {
             }
             PlayerOrientationPolicy.reset()
         }
+        .onChange(of: player.handoffOverlayDismissGeneration) { _ in
+            showCast = false
+            showEpisodes = false
+            showMoreMenu = false
+        }
         .onChange(of: player.isPlaying) { playing in
             if playing {
                 clearCommittedIncomingFrameIfReady()

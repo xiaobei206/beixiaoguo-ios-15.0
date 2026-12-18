@@ -47,14 +47,29 @@ enum HandoffDeviceIdentity {
 
     static func relayDisplayName(label: String, manufacturer: String, model: String, isPhone: Bool, serviceName: String) -> String {
         if !isPhone { return label.isEmpty ? serviceName : label }
-        let genericLabels: Set<String> = ["", "开心果 Android", "贝小果 Android", "贝小果 iOS", "贝小果 iOS 16.1", "iPhone/iPad", "Android 手机"]
-        if !genericLabels.contains(label) { return label }
-        let normalized = model.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let genericLabels: Set<String> = [
+            "", "开心果 Android", "贝小果 Android", "贝小果 iOS", "贝小果 iOS 15",
+            "贝小果 iOS 16.1", "iPhone/iPad", "Android 手机", "手机"
+        ]
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !genericLabels.contains(trimmedLabel) {
+            if let mappedApple = appleName(for: trimmedLabel) { return mappedApple }
+            return trimmedLabel
+        }
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let mappedApple = appleName(for: trimmedModel) { return mappedApple }
+        let normalized = trimmedModel.uppercased()
         let code = normalized.split(separator: " ").last.map(String.init) ?? normalized
         if let mapped = androidNames[normalized] ?? androidNames[code] { return mapped }
-        if !model.isEmpty && !genericLabels.contains(model) { return model }
-        if !label.isEmpty { return label }
+        if !trimmedModel.isEmpty && !genericLabels.contains(trimmedModel) { return trimmedModel }
+        if !trimmedLabel.isEmpty { return trimmedLabel }
         return manufacturer.isEmpty ? "手机" : "\(manufacturer) 手机"
+    }
+
+    private static func appleName(for raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        if let exact = appleNames[raw] { return exact }
+        return appleNames.first(where: { $0.key.caseInsensitiveCompare(raw) == .orderedSame })?.value
     }
 
     static func relayDetail(displayName: String, manufacturer: String, model: String, shortCode: String, isPhone: Bool) -> String {
