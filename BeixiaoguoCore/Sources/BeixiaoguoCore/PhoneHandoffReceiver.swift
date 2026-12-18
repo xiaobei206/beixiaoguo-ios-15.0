@@ -8,6 +8,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
     public var onPlay: ((String, Int, Int64) async -> (Bool, String))?
     public var onError: ((String) -> Void)?
     public var onCancelPlay: ((String) -> Void)?
+    @Published public private(set) var statusSummary = "未开启"
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "beixiaoguo.handoff.receiver")
     private let deviceID: String
@@ -49,7 +50,13 @@ public final class PhoneHandoffReceiver: ObservableObject {
     public func start() {
         guard listener == nil else { return }
         do {
-            let newListener = try NWListener(using: .tcp)
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            params.includePeerToPeer = false
+            if let ipOptions = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
+                ipOptions.version = .v4
+            }
+            let newListener = try NWListener(using: params)
             var txt = NWTXTRecord()
             txt["deviceid"] = deviceID
             txt["label"] = deviceDisplayName
@@ -67,6 +74,21 @@ public final class PhoneHandoffReceiver: ObservableObject {
                 domain: nil,
                 txtRecord: txt
             )
+            statusSummary = "正在启动接力监听…"
+            newListener.serviceRegistrationUpdateHandler = { [weak self, weak newListener] change in
+                Task { @MainActor [weak self, weak newListener] in
+                    guard let self, let newListener, self.listener === newListener else { return }
+                    switch change {
+                    case .add(_):
+                        let port = newListener.port.map { String($0.rawValue) } ?? "?"
+                        self.statusSummary = "已广播：Beixiaoguo-\(self.shortCode)（IPv4 端口 \(port) · 编号 \(self.shortCode)）"
+                    case .remove(_):
+                        self.statusSummary = "Bonjour 广播已注销"
+                    @unknown default:
+                        break
+                    }
+                }
+            }
             newListener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor [weak self] in
                     guard let self, self.listener != nil else {
@@ -83,18 +105,32 @@ public final class PhoneHandoffReceiver: ObservableObject {
                 }
             }
             newListener.stateUpdateHandler = { [weak self, weak newListener] state in
-                if case .failed(let error) = state {
-                    Task { @MainActor [weak self, weak newListener] in
-                        guard let self, let newListener, self.listener === newListener else { return }
+                Task { @MainActor [weak self, weak newListener] in
+                    guard let self, let newListener, self.listener === newListener else { return }
+                    switch state {
+                    case .ready:
+                        let port = newListener.port.map { String($0.rawValue) } ?? "?"
+                        if !self.statusSummary.hasPrefix("已广播") {
+                            self.statusSummary = "监听就绪（IPv4 端口 \(port)），等待 Bonjour 注册"
+                        }
+                    case .waiting(let error):
+                        self.statusSummary = "等待网络或本地网络权限：\(error.localizedDescription)"
+                    case .failed(let error):
                         self.listener?.cancel()
                         self.listener = nil
+                        self.statusSummary = "启动失败：\(error.localizedDescription)"
                         self.onError?(error.localizedDescription)
+                    case .cancelled:
+                        self.statusSummary = "未开启"
+                    default:
+                        break
                     }
                 }
             }
             listener = newListener
             newListener.start(queue: queue)
         } catch {
+            statusSummary = "启动失败：\(error.localizedDescription)"
             onError?(error.localizedDescription)
         }
     }
@@ -103,8 +139,10 @@ public final class PhoneHandoffReceiver: ObservableObject {
         let currentListener = listener
         listener = nil
         currentListener?.stateUpdateHandler = nil
+        currentListener?.serviceRegistrationUpdateHandler = nil
         currentListener?.newConnectionHandler = nil
         currentListener?.cancel()
+        statusSummary = "未开启"
 
         let reason = cancelReason ?? "\(deviceDisplayName) 已退到后台，接力已中止"
         let handlers = Array(pendingCancelHandlers.values)

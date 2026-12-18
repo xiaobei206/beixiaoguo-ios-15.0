@@ -45,7 +45,17 @@ struct TVHandoffView: View {
             }
         }
         .onChange(of: manager.errorMessage) { value in
-            guard let value = value, !value.isEmpty else { return }
+            guard let value = value, !value.isEmpty else {
+                if resultMessage?.contains("正在等待网络或本地网络权限") == true {
+                    resultMessage = nil
+                }
+                return
+            }
+            if value.contains("正在等待网络或本地网络权限") {
+                resultAccepted = false
+                resultMessage = value
+                return
+            }
             scanning = false
             searchTask?.cancel()
             resultAccepted = false
@@ -203,8 +213,10 @@ struct TVHandoffView: View {
             guard !Task.isCancelled else { return }
             if manager.devices.isEmpty && scanning {
                 scanning = false
-                resultMessage = "暂时没有发现接力设备。请确认目标设备已开启接力播放，并检查是否连接同一个 Wi-Fi。"
-                resultAccepted = false
+                if manager.errorMessage?.contains("正在等待网络或本地网络权限") != true {
+                    resultMessage = "暂时没有发现接力设备。请确认目标设备已开启接力播放，并检查是否连接同一个 Wi-Fi。"
+                    resultAccepted = false
+                }
             }
         }
     }
@@ -222,7 +234,6 @@ struct TVHandoffView: View {
         scanning = false
         sendingID = device.id
         resultMessage = nil
-        manager.stopDiscovery()
         defer { sendingID = nil }
 
         let targetEpisodeID = episode.id

@@ -380,8 +380,9 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
                     outcome = .success((total, layout, i, head))
                     break
                 } catch {
-                    debugLog("stream: \(source.host ?? ""): \(error)")
                     outcome = .failure(error)
+                    if error is CancellationError { break }
+                    debugLog("stream: \(source.host ?? ""): \(error)")
                 }
             }
             queue.async { [self, outcome] in

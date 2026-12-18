@@ -86,6 +86,10 @@ struct RootView: View {
         .onAppear { syncHandoffReceiver() }
         .onChange(of: scenePhase) { _ in syncHandoffReceiver() }
         .onChange(of: handoffReceiveEnabled) { _ in syncHandoffReceiver() }
+        .onChange(of: handoffReceiver.statusSummary) { status in
+            model.handoffReceiverStatus = status
+            model.appendDiagnostic("接力接收状态：\(status)")
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.player.handleMemoryWarning()
         }
@@ -144,7 +148,7 @@ struct RootView: View {
         handoffReceiver.onCancelPlay = { reason in
             model.cancelActiveInboundHandoff(reason: reason)
         }
-        if scenePhase == .active && handoffReceiveEnabled {
+        if scenePhase != .background && handoffReceiveEnabled {
             handoffReceiver.start()
         } else {
             let reason = !handoffReceiveEnabled

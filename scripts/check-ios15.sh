@@ -1508,3 +1508,36 @@ assert "func testStopAndWaitWaitsUntilTheRetainedTeardownTaskFinishes" in pipeli
 assert "func testCustomMP4SeekOutcomeDistinguishesSupersededFromEngineFailure" in seek_tests
 print("v1.0.58 VT drop, latest-wins seek, teardown, cross-series, PiP, telemetry, omission and regression-test gates passed.")
 PY
+
+
+# Handoff P0/P1 and parser-cancellation regression guards.
+python3 - <<'PY'
+import re
+from pathlib import Path
+
+tv_manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/TVHandoffManager.swift").read_text()
+receiver = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PhoneHandoffReceiver.swift").read_text()
+root = Path("Beixiaoguo/RootView.swift").read_text()
+tv_view = Path("Beixiaoguo/Views/TVHandoffView.swift").read_text()
+app_model = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+demuxer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
+stream_loader = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()
+
+assert ".bonjourWithTXTRecord(" in tv_manager, "Bonjour browsing must include TXT metadata."
+assert not re.search(r"NWBrowser\s*\(\s*for:\s*\.bonjour\s*\(", tv_manager), "Do not regress to the Bonjour descriptor that omits TXT metadata."
+assert '"_hongguotv._tcp."' not in tv_manager and '"_kaixinguo-handoff._tcp."' not in tv_manager, "Service types must match Info.plist without trailing dots."
+assert "case .data(let data):" in tv_manager and "caseInsensitiveCompare(key)" in tv_manager, "TXT parsing must handle data entries and case-insensitive keys."
+assert "previousByService[item.serviceName]" in tv_manager, "Bonjour refreshes must preserve previously hydrated identity metadata."
+assert tv_manager.count("params.includePeerToPeer = false") >= 2 and "transferParams.includePeerToPeer = false" in tv_manager, "Disable peer-to-peer interfaces for discovery, probes, and transfers."
+assert "timeout: 3.5" in tv_manager and "waitingErrorDescription = error.localizedDescription" in tv_manager, "Device probes need a bounded timeout with network-wait details."
+assert "ipOptions.version = .v4" in receiver, "The receiving listener must use IPv4 for cross-platform discovery."
+assert "params.includePeerToPeer = false" in receiver and "params.allowLocalEndpointReuse = true" in receiver, "Disable AWDL and configure listener endpoint reuse."
+assert "serviceRegistrationUpdateHandler" in receiver and "statusSummary" in receiver, "Bonjour registration and listener state must be visible."
+assert "scenePhase != .background && handoffReceiveEnabled" in root, "Transient inactive scenes must not stop the receiver."
+assert "handoffReceiverStatus" in app_model, "Receiver registration status must be included in diagnostics."
+send_body = tv_view[tv_view.index("private func send(to device:"):tv_view.index("private func clampedHandoffPosition(")]
+assert send_body.index("manager.send(") < send_body.index("manager.stopDiscovery()"), "Do not stop discovery before a handoff send succeeds."
+assert "too many top-level boxes" in demuxer and "guard boxesVisited <= 100_000" in demuxer, "Top-level MP4 box scanning must be bounded."
+assert "if error is CancellationError { break }" in stream_loader, "Cancellation must stop source failover immediately."
+print("Handoff TXT discovery, IPv4 listener, live registration status, retry/refresh lifecycle, MP4 box ceiling, and cancellation guards passed.")
+PY

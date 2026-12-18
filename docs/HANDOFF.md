@@ -1,3 +1,14 @@
+## 2026-12-19 · v1.0.78 Bonjour/TXT 发现与 IPv4 接收端加固（提交后 CI/Release/真机验证待确认）
+
+- 版本目标：Marketing Version 1.0.78 / Build 78；最低部署目标 iOS 15.0，SDK 仍精确锁定 openhongguo v1.1.3。
+- 修正 `NWBrowser` 的 TXT 元数据订阅与 Bonjour 服务类型；解析字符串/数据 TXT 条目并按大小写无关的键查找，刷新时保护已 hydrate 的真实 ID/型号。
+- 接收监听强制 IPv4、禁用 Peer-to-Peer/AWDL，报告 Bonjour 注册和 NWListener `.waiting/.ready/.failed` 状态。SwiftUI `.inactive` 不再结束监听，仅应用进入后台或接力接收开关关闭时停止。
+- 设备探测改为 3.5 秒有界等待并保留网络等待原因；发送失败保留发现列表便于重试。MP4 顶层 box 扫描设 100,000 上限；StreamLoader 取消后不再尝试下一个镜像。
+- 自动化静态门禁新增 Bonjour/TXT、IPv4/注册状态、刷新合并、inactive 生命周期、重试、box 上限与取消后换源检查。
+- 本记录是源码变更摘要，不表示 CI 或正式 Release 已成功；iOS 15.7/16.1 真机上的本地网络授权、Android 发现与双向音画接力仍须实测。
+
+---
+
 ## 2026-12-18 · v1.0.76 通用接力协议移植（源码提交，CI/真机验证待确认）
 
 - 在 `BeixiaoguoCore/HandoffProtocolV1.swift` 集中定义协议字段和边界：独立 `device_info/device_info_ack` 查询；播放请求/回执使用同一 `transferId`；型号、厂商、deviceType、platform、appName/appVersion、编号、剧名、集数和毫秒进度采用统一字段。

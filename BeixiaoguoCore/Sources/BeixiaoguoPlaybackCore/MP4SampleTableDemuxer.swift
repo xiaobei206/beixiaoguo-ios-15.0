@@ -182,11 +182,16 @@ public final class MP4SampleTableDemuxer {
         var offset: Int64 = 0
         var movieBox: Data?
         var mediaDataRanges: [Range<Int64>] = []
+        var boxesVisited = 0
 
         // Scan every top-level box, including boxes after moov. Progressive MP4
         // commonly places mdat before or after moov; sample offsets are only
         // accepted when their complete payload lies inside an mdat.
         while offset <= fileLength - 8 {
+            boxesVisited += 1
+            guard boxesVisited <= 100_000 else {
+                throw MP4DemuxerError.invalidSampleTable("too many top-level boxes")
+            }
             let header = [UInt8](try await source.read(offset: offset, length: 8))
             let size32 = UInt32(bigEndianBytes: header, at: 0)
             let type = fourCC(header, at: 4)

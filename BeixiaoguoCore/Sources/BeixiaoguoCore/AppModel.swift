@@ -56,6 +56,7 @@ public final class AppModel: ObservableObject {
     public private(set) var diagnostics: [String] = []
     @Published public private(set) var startupError: String?
     @Published public var lastError: String?
+    @Published public var handoffReceiverStatus = "未开启"
 
     public let player: PlayerManager
     public let playbackLab: PlaybackLabStore
@@ -1202,6 +1203,7 @@ public final class AppModel: ObservableObject {
             "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
             "Bundle ID：com.xiaobei206.beixiaoguo",
             "SDK：openhongguo 1.1.3（匿名设备）",
+            "接力接收状态：\(handoffReceiverStatus)",
             "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
             "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
             "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",

@@ -61,9 +61,14 @@ public final class TVHandoffManager: ObservableObject {
         errorMessage = nil
         failedServiceTypes.removeAll()
         isSearching = true
-        let serviceTypes = [("_hongguotv._tcp.", "tv"), ("_kaixinguo-handoff._tcp.", "phone")]
+        let serviceTypes = [("_hongguotv._tcp", "tv"), ("_kaixinguo-handoff._tcp", "phone")]
         for (serviceType, deviceType) in serviceTypes {
-            let browser = NWBrowser(for: .bonjour(type: serviceType, domain: nil), using: .tcp)
+            let params = NWParameters.tcp
+            params.includePeerToPeer = false
+            let browser = NWBrowser(
+                for: .bonjourWithTXTRecord(type: serviceType, domain: nil),
+                using: params
+            )
             browsers.append(browser)
             browser.stateUpdateHandler = { [weak self, weak browser] state in
                 Task { @MainActor in
@@ -71,7 +76,10 @@ public final class TVHandoffManager: ObservableObject {
                     switch state {
                     case .ready:
                         self.failedServiceTypes.remove(deviceType)
-                        self.isSearching = true
+                        if self.errorMessage?.contains("正在等待网络或本地网络权限") == true {
+                            self.errorMessage = nil
+                        }
+                        self.isSearching = self.devices.isEmpty
                     case .waiting(let error):
                         if self.devices.isEmpty && self.failedServiceTypes.count < serviceTypes.count {
                             self.errorMessage = "局域网设备发现正在等待网络或本地网络权限：\(error.localizedDescription)"
@@ -80,6 +88,7 @@ public final class TVHandoffManager: ObservableObject {
                         self.failedServiceTypes.insert(deviceType)
                         if self.failedServiceTypes.count >= serviceTypes.count && self.devices.isEmpty {
                             self.errorMessage = "无法搜索接力设备：\(error.localizedDescription)"
+                            self.isSearching = false
                         }
                     case .cancelled: break
                     default: break
@@ -132,13 +141,45 @@ public final class TVHandoffManager: ObservableObject {
                 }
                 Task { @MainActor in
                     guard let self, let browser, self.browsers.contains(where: { $0 === browser }) else { return }
-                    self.discoveryResults[deviceType] = found
-                    if !found.isEmpty {
+                    let localDeviceID = UserDefaults.standard.string(forKey: "beixiaoguo.handoff.deviceID")?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let previousByService = Dictionary(
+                        (self.discoveryResults[deviceType] ?? []).map { ($0.serviceName, $0) },
+                        uniquingKeysWith: { _, newest in newest }
+                    )
+                    let merged = found.compactMap { item -> TVDevice? in
+                        guard !item.infoHydrated,
+                              let cached = previousByService[item.serviceName],
+                              cached.infoHydrated else { return item }
+                        if cached.deviceType != "tv",
+                           !localDeviceID.isEmpty,
+                           cached.deviceID == localDeviceID {
+                            return nil
+                        }
+                        return TVDevice(
+                            id: cached.id,
+                            deviceID: cached.deviceID,
+                            displayName: cached.displayName,
+                            detail: cached.detail,
+                            deviceType: cached.deviceType,
+                            manufacturer: cached.manufacturer,
+                            model: cached.model,
+                            shortCode: cached.shortCode,
+                            serviceName: item.serviceName,
+                            platform: cached.platform,
+                            appName: cached.appName,
+                            appVersion: cached.appVersion,
+                            infoHydrated: true,
+                            endpoint: item.endpoint
+                        )
+                    }
+                    self.discoveryResults[deviceType] = merged
+                    if !merged.isEmpty {
                         self.failedServiceTypes.remove(deviceType)
                         self.errorMessage = nil
                     }
                     self.rebuildDevices()
-                    for item in found where !item.infoHydrated {
+                    for item in merged where !item.infoHydrated {
                         self.hydrateDeviceInfo(item)
                     }
                 }
@@ -182,7 +223,7 @@ public final class TVHandoffManager: ObservableObject {
             "transferId": probeID
         ])!
         do {
-            let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
+            let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 3.5)
             if let info = HandoffProtocolV1.parseDeviceInfoAck(
                 reply,
                 expectedTransferID: probeID,
@@ -227,7 +268,9 @@ public final class TVHandoffManager: ObservableObject {
             throw TVHandoffError(message: "接力请求无法编码或超过大小限制", outcomeUnknown: false)
         }
 
-        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        let transferParams = NWParameters.tcp
+        transferParams.includePeerToPeer = false
+        let connection = NWConnection(to: device.endpoint, using: transferParams)
         let queue = DispatchQueue(label: "beixiaoguo.tv.transfer.\(transferID)")
         let cancellationBox = TVHandoffCancellationBox()
 
@@ -387,7 +430,7 @@ public final class TVHandoffManager: ObservableObject {
             defer { self?.pendingHydration.remove(hydrationKey) }
             guard let self, self.discoveryGeneration == expectedGeneration else { return }
             do {
-                let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 2.0)
+                let reply = try await Self.requestJSONLine(to: device.endpoint, body: probeLine, timeout: 3.5)
                 guard self.discoveryGeneration == expectedGeneration,
                       let info = HandoffProtocolV1.parseDeviceInfoAck(
                         reply,
@@ -453,7 +496,9 @@ public final class TVHandoffManager: ObservableObject {
         body: Data,
         timeout: TimeInterval
     ) async throws -> [String: Any] {
-        let connection = NWConnection(to: endpoint, using: .tcp)
+        let params = NWParameters.tcp
+        params.includePeerToPeer = false
+        let connection = NWConnection(to: endpoint, using: params)
         let queue = DispatchQueue(label: "beixiaoguo.handoff.probe")
         let cancellationBox = TVHandoffCancellationBox()
         return try await withTaskCancellationHandler {
@@ -462,6 +507,7 @@ public final class TVHandoffManager: ObservableObject {
                 var completed = false
                 var requestSent = false
                 var didSend = false
+                var waitingErrorDescription: String?
                 var timeoutItem: DispatchWorkItem?
 
                 func finish(_ result: Result<[String: Any], Error>) {
@@ -515,6 +561,8 @@ public final class TVHandoffManager: ObservableObject {
                                 receiveLine()
                             }
                         })
+                    case .waiting(let error):
+                        waitingErrorDescription = error.localizedDescription
                     case .failed(let error):
                         finish(.failure(TVHandoffError(message: error.localizedDescription, outcomeUnknown: requestSent)))
                     case .cancelled:
@@ -524,7 +572,8 @@ public final class TVHandoffManager: ObservableObject {
                     }
                 }
                 let timer = DispatchWorkItem {
-                    let message = requestSent ? "设备信息探测超时" : "连接设备信息接口超时"
+                    let base = requestSent ? "设备信息探测超时" : "连接设备信息接口超时"
+                    let message = waitingErrorDescription.map { "\(base)（网络等待原因：\($0)）" } ?? base
                     finish(.failure(TVHandoffError(message: message, outcomeUnknown: requestSent)))
                 }
                 timeoutItem = timer
@@ -537,9 +586,22 @@ public final class TVHandoffManager: ObservableObject {
     }
 
     private nonisolated static func txtValue(_ result: NWBrowser.Result, key: String) -> String {
-        guard case let .bonjour(txtRecord) = result.metadata,
-              case let .string(value)? = txtRecord.getEntry(for: key) else { return "" }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case let .bonjour(txtRecord) = result.metadata else { return "" }
+        if let entry = txtRecord.getEntry(for: key) {
+            switch entry {
+            case .string(let value):
+                return value.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .data(let data):
+                return (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            default:
+                break
+            }
+        }
+        for (candidate, value) in txtRecord.dictionary
+        where candidate.caseInsensitiveCompare(key) == .orderedSame {
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
     }
 }
 
