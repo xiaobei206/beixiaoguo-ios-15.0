@@ -4,6 +4,18 @@
 
 A green CI build is not a published release. This repository treats source, build, tag, Release, assets, and device acceptance as separate states. The release job itself must fail if the remote Release is incomplete or points to another commit.
 
+## Verified release record: v1.0.80
+
+- Version: Marketing Version `1.0.80`, Build `80`, minimum iOS `15.0`; SDK remains locked to `openhongguo v1.1.3`.
+- Source commit tested and tagged: `44e6e87cf3e7b2549504e8503936faf9d99a9eb2`.
+- Workflow: [Run #50441549865](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/50441549865); `test-and-build=success`, `publish-release=success`. The run passed `scripts/check-ios15.sh`, deterministic Swift tests, anonymous SDK smoke test, Simulator Release, device Archive, IPA packaging/metadata checks, and artifact upload.
+- Tag `v1.0.80` was re-read from GitHub and points to the exact tested commit above. Formal Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.80 (`draft=false`, `prerelease=false`; published 2026-12-19).
+- Metadata independently read from the extracted IPA `Payload/Beixiaoguo.app/Info.plist`: Bundle ID `com.xiaobei206.beixiaoguo`, display name `贝小果`, version `1.0.80`, build `80`, MinimumOSVersion `15.0`, platform `iPhoneOS`, supported device families iPhone/iPad, executable architecture `arm64`. CI IPA is unsigned; SideStore must re-sign it with the user's Apple Account.
+- IPA: [Beixiaoguo-iOS-15.0-v1.0.80.ipa](https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/download/v1.0.80/Beixiaoguo-iOS-15.0-v1.0.80.ipa), 7,595,068 bytes; SHA-256 `35a9782fdef2df9fd07944c92c4d5e7ce869b00e6fdeb208a78a2db0036f7006`, matching both GitHub Release asset digest and the extracted CI artifact.
+- All seven required Release assets are uploaded and non-empty: IPA (7,595,068 bytes), device Archive ZIP (13,145,584), Simulator app ZIP (14,561,827), `INSTALL.md` (9,203), `IPA-STATUS.txt` (259), `RELEASE-NOTES.md` (1,469), and `SHA256SUMS.txt` (554).
+- The six entries in `SHA256SUMS.txt` were independently recomputed from the downloaded workflow artifact and all matched. Manifest SHA-256: `08e64a43c41d7a08cf84045927cff7ead84f24bc6269533049ef4230333f063b`, matching the published Release asset digest.
+- **Physical-device acceptance remains pending**: SideStore re-sign/install on an iPhone, iOS 15.7/16.1 playback, A/B transitions/audio handoff, PiP/background recovery, memory pressure, and iPhone↔Android/TV handoff were not proven by CI.
+
 ## Verified release record: v1.0.70
 
 - Release: https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70; tag `v1.0.70` resolves to the exact tested commit `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`; `draft=false`, `prerelease=false`. Published 2026-12-17.

@@ -8,6 +8,16 @@ SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1
 
 CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；需实测方案 A/B 三集连播、暂停高倍速、接力双端声音/回执、Range 连接复用及 PiP/后台/内存压力。
 
+## v1.0.80 正式 Release 核验
+
+- 正式 Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.80；`draft=false`、`prerelease=false`，发布时间 2026-12-19。标签 `v1.0.80` 精确指向已测试提交 `44e6e87cf3e7b2549504e8503936faf9d99a9eb2`。
+- GitHub Actions：[Run #50441549865](https://github.com/xiaobei206/beixiaoguo-ios-15.0/actions/runs/50441549865)；`test-and-build=success`、`publish-release=success`。iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、Simulator Release、Device Archive、IPA 打包和元数据门禁均通过。
+- 从实际 IPA 的 `Info.plist` 核对：Bundle ID `com.xiaobei206.beixiaoguo`、显示名 `贝小果`、Marketing Version `1.0.80`、Build Number `80`、MinimumOSVersion `15.0`、平台 `iPhoneOS`、架构 `arm64`。IPA 为 CI 未签名包，需用 SideStore 通过个人 Apple Account 重签安装。
+- IPA：[Beixiaoguo-iOS-15.0-v1.0.80.ipa](https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/download/v1.0.80/Beixiaoguo-iOS-15.0-v1.0.80.ipa)，7,595,068 bytes，SHA-256 `35a9782fdef2df9fd07944c92c4d5e7ce869b00e6fdeb208a78a2db0036f7006`；与 GitHub Release asset digest 及下载后的 CI artifact 一致。
+- 七项必需资产全部存在且非空：IPA（7,595,068 bytes）、Device Archive ZIP（13,145,584）、Simulator ZIP（14,561,827）、`INSTALL.md`（9,203）、`IPA-STATUS.txt`（259）、`RELEASE-NOTES.md`（1,469）、`SHA256SUMS.txt`（554）。
+- 下载 CI artifact 后独立重算 `SHA256SUMS.txt` 中六项，全部通过；清单本身 SHA-256 为 `08e64a43c41d7a08cf84045927cff7ead84f24bc6269533049ef4230333f063b`，与 Release 资产摘要一致。
+- 真机安装、iOS 15.7/16.1 实际播放、方案 A/B 音画交接、PiP/后台恢复、内存压力及手机↔Android/电视互通仍**待实机验收**；CI 不等于真机验收。
+
 ## v1.0.70 正式 Release 核验
 
 - 正式 Release：https://github.com/xiaobei206/beixiaoguo-ios-15.0/releases/tag/v1.0.70；tag `v1.0.70` 精确指向已测试提交 `c7d7cb571f19221ad82cea16fdd69536fa42ffa1`，`draft=false`、`prerelease=false`，发布时间 2026-12-17。
