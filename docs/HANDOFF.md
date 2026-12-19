@@ -1,4 +1,4 @@
-## 2026-12-19 · v1.0.79 · BEIXIAOGUO_DIAG_V1 统一诊断中心（源码提交后验证状态待更新）
+## 2026-12-19 · v1.0.79 · BEIXIAOGUO_DIAG_V1 统一诊断中心（自动化 CI 已通过，正式 Release 由本次流水线生成并核验）
 
 - 诊断中心采用 compact / detailed、七个独立环形缓冲和五个场景预设；每域内存容量 200 条，导出最近 25/150 条并报告 dropped 计数。
 - 旧 AppModel.diagnostics、danmakuGateTimingRing、PlayerManager.playbackTelemetryReport 保留；通过回调把新增与旧 telemetry 同步分类进结构化域，不替换现有数据通路。清空动作也清除旧事件数组、弹幕 Gate 环和播放器时序环。
