@@ -1548,6 +1548,7 @@ python3 - <<'PY'
 from pathlib import Path
 center_path = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/DiagnosticCenter.swift")
 view_path = Path("Beixiaoguo/Views/DiagnosticsConfigView.swift")
+view = Path("Beixiaoguo/Views/TVHandoffView.swift").read_text()
 center = center_path.read_text()
 app = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
 manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
@@ -1567,7 +1568,7 @@ assert "HANDOFF_SEND_CONN_WAITING" in tv and "HANDOFF_SEND_CONN_READY" in tv
 assert "HANDOFF_SEND_CONN_FAILED" in tv and "HANDOFF_SEND_ACK" in tv
 assert "HANDOFF_RX_REG" in receiver and "HANDOFF_RX_CONN" in receiver
 assert "HANDOFF_RX_MSG" in receiver and "HANDOFF_RX_ACK" in receiver
-assert "handoffReceiver.onDiagnostic" in root and "manager.onDiagnostic" in tv
+assert "handoffReceiver.onDiagnostic" in root and "manager.onDiagnostic" in view
 assert ".environmentObject(model)" in screen
 assert "model.diagnosticReport(fallbackPlaybackReport: player.completePlaybackDiagnosticReport)" in screen
 assert "DiagnosticsConfigView(center: model.diagnosticCenter)" in settings
