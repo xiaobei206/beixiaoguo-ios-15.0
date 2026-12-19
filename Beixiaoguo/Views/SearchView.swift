@@ -13,6 +13,7 @@ struct SearchView: View {
     @State private var suggestionDebounceTask: Task<Void, Never>?
     @State private var searchGeneration = UUID()
     @State private var footerVisible = false
+    @State private var scrollViewportHeight: CGFloat = 0
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     init(initialQuery: String = "") { _query = State(initialValue: initialQuery) }
@@ -102,7 +103,7 @@ struct SearchView: View {
                                 SeriesCard(seriesID: item.id, title: item.title, coverURL: item.coverUrl,
                                            subtitle: item.episodeCount > 0 ? "\(item.episodeCount) 集" : item.category)
                                     .onAppear {
-                                        if index >= results.count - 5 && hasMore && !loading {
+                                        if !model.player.isPresented && index >= results.count - 5 && hasMore && !loading {
                                             startSearch(reset: false)
                                         }
                                     }
@@ -114,9 +115,12 @@ struct SearchView: View {
                             endTitle: hasMore ? nil : "已加载全部",
                             onRetry: { startSearch(reset: false) }
                         )
+                        .trackFooterVisibility(in: "searchScroll", viewportHeight: scrollViewportHeight) { visible in
+                            footerVisible = visible
+                            if visible { triggerNextPageIfNeeded() }
+                        }
                         .onAppear {
-                            footerVisible = true
-                            triggerNextPageIfNeeded()
+                            if footerVisible { triggerNextPageIfNeeded() }
                         }
                         .onDisappear { footerVisible = false }
                     }
@@ -124,6 +128,14 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 26)
             }
+            .coordinateSpace(name: "searchScroll")
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { scrollViewportHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { scrollViewportHeight = $0 }
+                }
+            )
         }
         .background(AmbientBackground())
         .navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
@@ -171,7 +183,7 @@ struct SearchView: View {
     }
 
     private func triggerNextPageIfNeeded() {
-        guard footerVisible, hasMore, !loading, searchTask == nil, errorMessage == nil else { return }
+        guard !model.player.isPresented, footerVisible, hasMore, !loading, searchTask == nil, errorMessage == nil else { return }
         startSearch(reset: false)
     }
 

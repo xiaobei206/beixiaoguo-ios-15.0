@@ -1,3 +1,14 @@
+## 2026-12-19 · v1.0.80 · 全量审计稳定性与诊断收口（Build 80 · iOS 15.0+；发布验证待回填）
+
+- F1：发现/排行榜/新剧/搜索使用 footer 视口可见性，不再因为非懒加载 VStack 首屏挂载而无限后台翻页；播放器展示期间禁止分页。
+- F2：前台恢复先检测 SampleBuffer renderer 的 failed/flush 状态；先 Flush/重建 VT，10 秒内最多重试两次，持续失败时合并回退 AVPlayer；保留用户暂停/恢复意图。
+- F3/F5：Seek 预览兼容自研核的 currentAsset；自研 seek 失败后回退成功就直接返回，避免第二次 seek 和错误的位置更新。
+- F4：连续空 Range 窗口折叠；兼容日志回放保留历史 ISO-8601 时间；LIVE SNAPSHOT 不重复倾倒旧 Range/弹幕 Gate 记录；设置页诊断模式标签可观察刷新，导出前清理旧临时文件。
+- F6：中断的亮度滑动手势重新投递自动隐藏提示；F7：接力 ready/waiting/failed 日志增加有效远端 endpoint；F8：moov box 只构造一次字节数组。
+- 新增历史时间戳单测与回归门禁。提交 SHA、Workflow Run、Release/tag 目标、资产清单与 IPA SHA-256 将在正式发布后通过远端核验回填；CI 不替代真机验收。
+
+---
+
 ## 2026-12-19 · v1.0.79 · BEIXIAOGUO_DIAG_V1 统一诊断中心（自动化 CI 已通过，正式 Release 由本次流水线生成并核验）
 
 - 诊断中心采用 compact / detailed、七个独立环形缓冲和五个场景预设；每域内存容量 200 条，导出最近 25/150 条并报告 dropped 计数。

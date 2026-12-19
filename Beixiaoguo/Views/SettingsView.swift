@@ -44,11 +44,7 @@ struct SettingsView: View {
             }
             Section("诊断") {
                 NavigationLink(destination: DiagnosticsConfigView(center: model.diagnosticCenter)) {
-                    HStack {
-                        Label("诊断模式与开关", systemImage: "slider.horizontal.3")
-                        Spacer()
-                        Text(model.diagnosticCenter.config.verbosity.title).font(.caption).foregroundColor(.secondary)
-                    }
+                    DiagnosticsModeSummaryRow(center: model.diagnosticCenter)
                 }
                 Button {
                     UIPasteboard.general.string = model.diagnosticReport(fallbackPlaybackReport: model.player.completePlaybackDiagnosticReport)
@@ -115,5 +111,17 @@ struct SettingsView: View {
         }
         .onDisappear { copyResetTask?.cancel() }
         .navigationTitle("设置与诊断").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct DiagnosticsModeSummaryRow: View {
+    @ObservedObject var center: DiagnosticCenter
+
+    var body: some View {
+        HStack {
+            Label("诊断模式与开关", systemImage: "slider.horizontal.3")
+            Spacer()
+            Text(center.config.verbosity.title).font(.caption).foregroundColor(.secondary)
+        }
     }
 }

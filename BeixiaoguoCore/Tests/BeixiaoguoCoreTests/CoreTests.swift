@@ -956,4 +956,23 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         XCTAssertEqual(DiagnosticConfig.preset(.fullCapture).enabledDomains, Set(DiagnosticDomain.allCases))
     }
 
+
+    func testDiagnosticLegacyReplayPreservesOriginalTimestamp() async {
+        await MainActor.run {
+            let suite = "beixiaoguo.diag.test.legacy-ts"
+            let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
+            let center = DiagnosticCenter(defaults: defaults)
+            center.updateConfig(DiagnosticConfig(verbosity: .detailed, enabledDomains: [.handoff]))
+            let expectedDate = ISO8601DateFormatter().date(from: "2026-12-18T01:02:03Z")!
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.dateFormat = "HH:mm:ss.SSS"
+            center.recordLegacyMessage("2026-12-18T01:02:03Z  接力接收状态：已广播")
+            let report = center.exportReport(appVersion: "test", buildNumber: "0", snapshots: [])
+            XCTAssertTrue(report.contains(formatter.string(from: expectedDate)))
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
 }

@@ -4,6 +4,7 @@ import BeixiaoguoCore
 struct DiscoverView: View {
     @EnvironmentObject private var model: AppModel
     @State private var footerVisible = false
+    @State private var scrollViewportHeight: CGFloat = 0
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
@@ -64,9 +65,12 @@ struct DiscoverView: View {
                             }
                         }
                     )
+                    .trackFooterVisibility(in: "discoverScroll", viewportHeight: scrollViewportHeight) { visible in
+                        footerVisible = visible
+                        if visible { triggerNextPageIfNeeded() }
+                    }
                     .onAppear {
-                        footerVisible = true
-                        triggerNextPageIfNeeded()
+                        if footerVisible { triggerNextPageIfNeeded() }
                     }
                     .onDisappear { footerVisible = false }
                 } else if model.isLoadingHome {
@@ -107,6 +111,14 @@ struct DiscoverView: View {
             .padding(.horizontal, 15)
             .padding(.bottom, 24)
         }
+        .coordinateSpace(name: "discoverScroll")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { scrollViewportHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { scrollViewportHeight = $0 }
+            }
+        )
         .background(AmbientBackground())
         .navigationTitle("推荐")
         .navigationBarTitleDisplayMode(.inline)
@@ -127,7 +139,8 @@ struct DiscoverView: View {
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
-        guard total > 0,
+        guard !model.player.isPresented,
+              total > 0,
               model.recommendationHasMore,
               !model.isLoadingHome,
               model.homeError == nil else {

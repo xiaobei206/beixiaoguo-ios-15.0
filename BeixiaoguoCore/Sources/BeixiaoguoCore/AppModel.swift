@@ -1200,14 +1200,15 @@ public final class AppModel: ObservableObject {
         let build = info["CFBundleVersion"] as? String ?? "未知"
         let snapshotLines = player.playbackDiagnosticSnapshot()
         let detailed = diagnosticCenter.config.verbosity == .detailed
-        let networkLines = detailed ? player.playbackTelemetryReport
-            .split(separator: "\n")
-            .filter { $0.contains("STREAM_RANGE") }
-            .suffix(20)
-            .map { String($0) } : []
+        let networkLines: [String] = [
+            "stream=\(player.currentStreamIsHLS.map { $0 ? "HLS" : "Range/MP4" } ?? "UNKNOWN") definition=\(player.currentDefinition.isEmpty ? "自动" : player.currentDefinition)",
+            player.activeCacheProgress.map {
+                "active_cache=\($0.cachedBytes)/\($0.totalBytes)B complete=\($0.isComplete)"
+            } ?? "active_cache=none"
+        ]
         let danmakuLines = snapshotLines.filter {
             $0.localizedCaseInsensitiveContains("danmaku") || $0.contains("DANMAKU")
-        } + (detailed ? Array(danmakuGateTimingRing.suffix(20)) : [])
+        }
         let snapshots: [(DiagnosticDomain, [String])] = [
             (.handoff, [
                 "receiver_status=\(handoffReceiverStatus)",

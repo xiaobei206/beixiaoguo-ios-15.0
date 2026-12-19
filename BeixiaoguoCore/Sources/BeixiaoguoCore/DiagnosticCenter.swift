@@ -122,7 +122,13 @@ private struct DiagnosticRingBuffer {
     private(set) var entries: [DiagnosticEntry] = []
     private(set) var droppedCount = 0
     init(capacity: Int = 200) { self.capacity = max(10, capacity) }
-    mutating func append(level: DiagnosticLevel, code: String, body: String, foldIdentical: Bool) {
+    mutating func append(
+        level: DiagnosticLevel,
+        code: String,
+        body: String,
+        foldIdentical: Bool,
+        timestamp: Date = Date()
+    ) {
         if foldIdentical,
            let last = entries.last,
            last.level == level,
@@ -131,7 +137,7 @@ private struct DiagnosticRingBuffer {
             entries[entries.count - 1].repeatCount += 1
             return
         }
-        entries.append(DiagnosticEntry(timestamp: Date(), level: level, code: code, body: body))
+        entries.append(DiagnosticEntry(timestamp: timestamp, level: level, code: code, body: body))
         if entries.count > capacity {
             let overflow = entries.count - capacity
             entries.removeFirst(overflow)
@@ -245,6 +251,7 @@ public final class DiagnosticCenter: ObservableObject {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
+    private static let legacyISOFormatter = ISO8601DateFormatter()
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -300,13 +307,20 @@ public final class DiagnosticCenter: ObservableObject {
         level: DiagnosticLevel = .info,
         code: String,
         message: String,
-        foldIdentical: Bool = false
+        foldIdentical: Bool = false,
+        timestamp: Date = Date()
     ) {
         guard config.isEnabled(domain) else { return }
         if config.verbosity == .compact && level == .debug { return }
         let wasEmpty = rings[domain]?.entries.isEmpty ?? true
         rings[domain, default: DiagnosticRingBuffer(capacity: 200)]
-            .append(level: level, code: code, body: Self.singleLine(message), foldIdentical: foldIdentical)
+            .append(
+                level: level,
+                code: code,
+                body: Self.singleLine(message),
+                foldIdentical: foldIdentical,
+                timestamp: timestamp
+            )
         eventsSinceRefresh += 1
         if wasEmpty || eventsSinceRefresh >= 16 {
             eventsSinceRefresh = 0
@@ -316,9 +330,12 @@ public final class DiagnosticCenter: ObservableObject {
 
     public func recordLegacyMessage(_ message: String) {
         let normalized: String
+        var parsedTimestamp: Date?
         if message.hasPrefix("20"),
            let separator = message.range(of: "  "),
            message.distance(from: message.startIndex, to: separator.lowerBound) < 48 {
+            let prefix = String(message[..<separator.lowerBound])
+            parsedTimestamp = Self.legacyISOFormatter.date(from: prefix) ?? Self.isoFormatter.date(from: prefix)
             normalized = String(message[separator.upperBound...])
         } else {
             normalized = message
@@ -332,7 +349,7 @@ public final class DiagnosticCenter: ObservableObject {
         } else {
             body = normalized
         }
-        record(domain: domain, level: level, code: code, message: body, foldIdentical: fold)
+        record(domain: domain, level: level, code: code, message: body, foldIdentical: fold, timestamp: parsedTimestamp ?? Date())
     }
 
     public func exportReport(appVersion: String, buildNumber: String, snapshots: [(DiagnosticDomain, [String])]) -> String {

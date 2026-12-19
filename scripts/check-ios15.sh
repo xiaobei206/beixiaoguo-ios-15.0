@@ -1585,3 +1585,55 @@ for filename in ("DiscoverView.swift", "RankingView.swift", "NewReleasesView.swi
     assert "!model.player.isPresented" in (Path("Beixiaoguo/Views") / filename).read_text(), filename
 print("BEIXIAOGUO_DIAG_V1 configuration, export, telemetry, handoff and feed-cover regression gates passed.")
 PY
+
+# v1.0.80 audit regression gates: viewport-based pagination, renderer recovery,
+# seek fallback correctness, bounded telemetry, live diagnostic snapshots and parser copies.
+python3 - <<'PY'
+from pathlib import Path
+
+views = Path("Beixiaoguo/Views")
+components = (views / "Components.swift").read_text()
+screen = (views / "PlayerScreen.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+loader = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/StreamLoader.swift").read_text()
+settings = (views / "SettingsView.swift").read_text()
+diagnostics = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/DiagnosticCenter.swift").read_text()
+handoff = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/TVHandoffManager.swift").read_text()
+demuxer = Path("BeixiaoguoCore/Sources/BeixiaoguoPlaybackCore/MP4SampleTableDemuxer.swift").read_text()
+
+assert "func trackFooterVisibility(" in components
+for filename in ("DiscoverView.swift", "RankingView.swift", "NewReleasesView.swift", "SearchView.swift"):
+    text = (views / filename).read_text()
+    assert ".trackFooterVisibility(" in text, f"{filename} must use viewport-based footer visibility"
+    assert "!model.player.isPresented" in text, f"{filename} must block pagination while player is presented"
+    footer_start = text.index("PaginationFooter(")
+    footer_end = text.index(".onDisappear { footerVisible = false }", footer_start)
+    footer = text[footer_start:footer_end]
+    assert "footerVisible = true" not in footer, f"{filename} must not blindly latch footerVisible in VStack onAppear"
+
+tick_start = screen.index("func displayRefreshTick(")
+tick_end = screen.index("private func startDisplayLink()", tick_start)
+tick = screen[tick_start:tick_end]
+assert "sampleBufferLayer.status == .failed" not in tick, "displayRefreshTick must defer failure to PlayerManager recovery"
+assert "player.currentSeekThumbnailAsset" in screen
+assert "public var currentSeekThumbnailAsset: AVAsset?" in manager
+seek_start = manager.index("public func seekAndWait(to seconds: Double)")
+seek_end = manager.index("public func startCustomSampleBufferPiP()", seek_start)
+seek = manager[seek_start:seek_end]
+assert "requestGeneration == generation" in seek
+assert "fallbackToAVPlayer(" in seek and "Do not perform a second AVPlayer seek" in seek
+recovery_start = manager.index("private func recoverCustomRendererAfterFailure(")
+recovery_end = manager.index("@discardableResult\n    public func displayTick", recovery_start)
+recovery = manager[recovery_start:recovery_end]
+assert "customRendererRecoveryCount > 2" in recovery and "isRecoveringCustomRenderer = true" in recovery
+assert "rendererNeedsRecovery" in manager and "resumeOverride:" in recovery
+assert "suppressRepeatedIdle" in loader and "lastRangeWindowWasIdle" in loader
+assert "DiagnosticsModeSummaryRow" in settings
+assert "else if gestureMode == .brightness" in screen
+assert "legacyISOFormatter" in diagnostics and "timestamp: parsedTimestamp ?? Date()" in diagnostics
+assert "connection.currentPath?.remoteEndpoint" in handoff
+assert "var targetDeviceType" not in handoff
+assert "let movieBytes = [UInt8](movieBox)" in demuxer
+assert "parseRoot(_ bytes: [UInt8]" in demuxer
+print("v1.0.80 audit regression gates passed.")
+PY

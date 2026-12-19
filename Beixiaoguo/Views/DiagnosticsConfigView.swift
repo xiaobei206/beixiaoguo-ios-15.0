@@ -138,11 +138,17 @@ struct DiagnosticsConfigView: View {
     }
 
     private func writeTemporaryReportFile(_ content: String) -> URL? {
+        let tmpDir = FileManager.default.temporaryDirectory
+        if let existing = try? FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) {
+            for item in existing where item.lastPathComponent.hasPrefix("beixiaoguo-diag-") {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let filename = "beixiaoguo-diag-\(center.config.verbosity.rawValue)-\(formatter.string(from: Date())).txt"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        let url = tmpDir.appendingPathComponent(filename)
         do {
             try content.write(to: url, atomically: true, encoding: .utf8)
             return url

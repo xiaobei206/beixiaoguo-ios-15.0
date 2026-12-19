@@ -234,7 +234,6 @@ public final class TVHandoffManager: ObservableObject {
         let probeID = UUID().uuidString
         var targetDeviceID = device.deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetDisplayName = device.displayName
-        var targetDeviceType = device.deviceType
         var identityNegotiated = false
         let probeLine = HandoffProtocolV1.encodeLine([
             "protocol": HandoffProtocolV1.version,
@@ -251,7 +250,6 @@ public final class TVHandoffManager: ObservableObject {
                 onDiagnostic?(.info, "HANDOFF_SEND_PROBE_OK", "endpoint=\(String(describing: device.endpoint)) deviceID=\(info.deviceID) model=\(info.model) code=\(info.shortCode) type=\(info.deviceType)")
                 targetDeviceID = info.deviceID
                 if !info.displayName.isEmpty { targetDisplayName = info.displayName }
-                targetDeviceType = info.deviceType
                 identityNegotiated = !info.deviceID.isEmpty
             } else {
                 onDiagnostic?(.warn, "HANDOFF_SEND_PROBE_FAIL", "endpoint=\(String(describing: device.endpoint)) error=invalid_device_info_ack reply=\(reply)")
@@ -384,7 +382,8 @@ public final class TVHandoffManager: ObservableObject {
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
-                        emitDiagnostic(.info, "HANDOFF_SEND_CONN_READY", "endpoint=\(requestedEndpoint)")
+                        let resolved = String(describing: connection.currentPath?.remoteEndpoint)
+                        emitDiagnostic(.info, "HANDOFF_SEND_CONN_READY", "endpoint=\(requestedEndpoint) resolved=\(resolved)")
                         connected = true
                         guard !sendStarted, !completed else { return }
                         sendStarted = true
@@ -409,9 +408,11 @@ public final class TVHandoffManager: ObservableObject {
                         })
                     case .waiting(let error):
                         waitingErrorDescription = error.localizedDescription
-                        emitDiagnostic(.debug, "HANDOFF_SEND_CONN_WAITING", "endpoint=\(requestedEndpoint) error=\(error.localizedDescription)")
+                        let resolved = String(describing: connection.currentPath?.remoteEndpoint)
+                        emitDiagnostic(.debug, "HANDOFF_SEND_CONN_WAITING", "endpoint=\(requestedEndpoint) resolved=\(resolved) error=\(error.localizedDescription)")
                     case .failed(let error):
-                        emitDiagnostic(.error, "HANDOFF_SEND_CONN_FAILED", "endpoint=\(requestedEndpoint) error=\(error.localizedDescription) requestSent=\(requestSent)")
+                        let resolved = String(describing: connection.currentPath?.remoteEndpoint)
+                        emitDiagnostic(.error, "HANDOFF_SEND_CONN_FAILED", "endpoint=\(requestedEndpoint) resolved=\(resolved) error=\(error.localizedDescription) requestSent=\(requestSent)")
                         finish(.failure(TVHandoffError(
                             message: requestSent ? "发送后连接中断，播放结果未知" : "无法连接设备：\(error.localizedDescription)",
                             outcomeUnknown: requestSent

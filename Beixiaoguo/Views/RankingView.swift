@@ -4,6 +4,7 @@ import BeixiaoguoCore
 struct RankingView: View {
     @EnvironmentObject private var model: AppModel
     @State private var footerVisible = false
+    @State private var scrollViewportHeight: CGFloat = 0
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     var body: some View {
@@ -97,9 +98,12 @@ struct RankingView: View {
                             }
                         }
                     )
+                    .trackFooterVisibility(in: "rankingScroll", viewportHeight: scrollViewportHeight) { visible in
+                        footerVisible = visible
+                        if visible { triggerNextPageIfNeeded() }
+                    }
                     .onAppear {
-                        footerVisible = true
-                        triggerNextPageIfNeeded()
+                        if footerVisible { triggerNextPageIfNeeded() }
                     }
                     .onDisappear { footerVisible = false }
                 }
@@ -107,6 +111,14 @@ struct RankingView: View {
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
+        .coordinateSpace(name: "rankingScroll")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { scrollViewportHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { scrollViewportHeight = $0 }
+            }
+        )
         .background(AmbientBackground())
         .navigationTitle("排行榜")
         .navigationBarTitleDisplayMode(.inline)
@@ -127,7 +139,8 @@ struct RankingView: View {
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
-        guard total > 0,
+        guard !model.player.isPresented,
+              total > 0,
               model.rankingHasMore,
               !model.isLoadingRanking,
               model.rankingError == nil else {

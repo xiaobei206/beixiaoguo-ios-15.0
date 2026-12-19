@@ -2289,7 +2289,7 @@ struct PlayerScreen: View {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastSeekThumbnailRequest >= 0.11 else { return }
         lastSeekThumbnailRequest = now
-        guard let asset = player.avPlayer.currentItem?.asset else { return }
+        guard let asset = player.currentSeekThumbnailAsset else { return }
         seekThumbnail.request(asset: asset, seconds: seconds)
     }
 
@@ -2782,6 +2782,8 @@ struct PlayerScreen: View {
             seekGestureTarget = nil
             seekThumbnail.clearImage(after: 0.4)
             if seekGestureWasPlaying && !player.playbackIsActivelyPlaying { player.resumePlayback() }
+        } else if gestureMode == .brightness {
+            flashMessage("亮度 \(Int((UIScreen.main.brightness * 100).rounded()))%")
         }
         gestureStartPoint = nil
         gestureMode = .idle
@@ -3626,16 +3628,9 @@ private final class PlayerLayerView: UIView {
     }
 
     func displayRefreshTick(_ link: CADisplayLink) {
-        guard let sampleBufferLayer = attachedSampleBufferLayer else { return }
-        if sampleBufferLayer.status == .failed {
-            guard !didReportDisplayFailure else { return }
-            didReportDisplayFailure = true
-            onDisplayFailure?(
-                "AVSampleBufferDisplayLayer failed: " +
-                (sampleBufferLayer.error?.localizedDescription ?? "unknown renderer error")
-            )
-            return
-        }
+        guard attachedSampleBufferLayer != nil else { return }
+        // Renderer failure/flush handling belongs to PlayerManager.displayTick so
+        // bounded Flush + VT rebuild recovery runs before any AVPlayer fallback.
         // CADisplayLink is an auxiliary re-evaluation event, not a presented-frame callback.
         // Derive the cadence from the actual delivered display-link interval instead
         // of assuming the display's maximum supported refresh rate is active.

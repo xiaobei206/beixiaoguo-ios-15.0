@@ -4,6 +4,7 @@ import BeixiaoguoCore
 struct NewReleasesView: View {
     @EnvironmentObject private var model: AppModel
     @State private var footerVisible = false
+    @State private var scrollViewportHeight: CGFloat = 0
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
     private static let keyFormatter: DateFormatter = {
@@ -124,9 +125,12 @@ struct NewReleasesView: View {
                             }
                         }
                     )
+                    .trackFooterVisibility(in: "newReleasesScroll", viewportHeight: scrollViewportHeight) { visible in
+                        footerVisible = visible
+                        if visible { triggerNextPageIfNeeded() }
+                    }
                     .onAppear {
-                        footerVisible = true
-                        triggerNextPageIfNeeded()
+                        if footerVisible { triggerNextPageIfNeeded() }
                     }
                     .onDisappear { footerVisible = false }
                 }
@@ -134,6 +138,14 @@ struct NewReleasesView: View {
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
+        .coordinateSpace(name: "newReleasesScroll")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { scrollViewportHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { scrollViewportHeight = $0 }
+            }
+        )
         .background(AmbientBackground())
         .navigationTitle("新剧")
         .navigationBarTitleDisplayMode(.inline)
@@ -154,7 +166,8 @@ struct NewReleasesView: View {
     }
 
     private func shouldPrefetchMore(index: Int, total: Int) -> Bool {
-        guard total > 0,
+        guard !model.player.isPresented,
+              total > 0,
               model.newReleasesHasMore,
               !model.isLoadingNewReleases,
               model.newReleasesError == nil else {

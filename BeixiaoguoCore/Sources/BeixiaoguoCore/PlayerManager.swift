@@ -401,6 +401,8 @@ public final class PlayerManager: ObservableObject {
     }
     /// Shared engine-independent clock used by synchronized overlays.
     public var playbackMediaClock: PlaybackMediaClock { activePlaybackEngine.mediaClock }
+    /// Asset usable for thumbnail extraction on both CustomMP4Engine and AVPlayer paths.
+    public var currentSeekThumbnailAsset: AVAsset? { currentAsset ?? avPlayer.currentItem?.asset }
     public var onProgress: ((ProgressSnapshot) -> Void)?
     private func resetPlaybackPresentationState(
         sessionID: Int,
@@ -796,6 +798,8 @@ public final class PlayerManager: ObservableObject {
     private var sceneIsBackgrounded = false
     private var shouldResumeAfterBackground = false
     private var isRecoveringCustomRenderer = false
+    private var customRendererRecoveryCount = 0
+    private var customRendererRecoveryWindowStart: TimeInterval = 0
 #if os(iOS)
     private var shouldResumeAfterInterruption = false
     private var audioInterruptionObserver: NSObjectProtocol?
@@ -909,12 +913,27 @@ public final class PlayerManager: ObservableObject {
         guard sceneIsBackgrounded else { return }
         sceneIsBackgrounded = false
         startTransitionWatcher()
-        guard shouldResumeAfterBackground else {
+        let resumeAfterBackground = shouldResumeAfterBackground
+        shouldResumeAfterBackground = false
+        guard let engine = customMP4Engine else {
             restartPrewarmIfNeeded()
             return
         }
-        shouldResumeAfterBackground = false
-        guard let engine = customMP4Engine else { return }
+        let rendererNeedsRecovery =
+            engine.videoPipeline.videoRenderer.isFailed ||
+            engine.videoPipeline.videoRenderer.requiresFlushToResumeDecoding
+        if rendererNeedsRecovery {
+            recoverCustomRendererAfterFailure(
+                engine,
+                reason: "foreground-renderer-needs-flush",
+                resumeOverride: resumeAfterBackground ? true : nil
+            )
+            return
+        }
+        guard resumeAfterBackground else {
+            restartPrewarmIfNeeded()
+            return
+        }
         do {
 #if os(iOS)
             try activateAudioSessionForCustomPlayback()
@@ -1236,7 +1255,10 @@ public final class PlayerManager: ObservableObject {
         guard seconds.isFinite else { return false }
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         if let engine = customMP4Engine {
-            switch await engine.seekWithOutcome(to: time) {
+            let requestGeneration = generation
+            let outcome = await engine.seekWithOutcome(to: time)
+            guard requestGeneration == generation, customMP4Engine === engine else { return false }
+            switch outcome {
             case .completed:
                 position = max(0, seconds)
                 isPlaying = !engine.isUserPaused
@@ -1254,6 +1276,12 @@ public final class PlayerManager: ObservableObject {
                     targetTime: time,
                     resume: false
                 )
+                guard requestGeneration == generation,
+                      errorMessage == nil,
+                      avPlayer.currentItem != nil else { return false }
+                // fallbackToAVPlayer already placed AVPlayer at the requested time.
+                // Do not perform a second AVPlayer seek or report success after a failed fallback.
+                return true
             }
         }
         let completed = await seekAVPlayer(to: time)
@@ -1656,38 +1684,80 @@ public final class PlayerManager: ObservableObject {
 
     private func recoverCustomRendererAfterFailure(
         _ engine: CustomMP4Engine,
-        reason: String
+        reason: String,
+        resumeOverride: Bool? = nil
     ) {
         guard customMP4Engine === engine, !isRecoveringCustomRenderer else { return }
-        isRecoveringCustomRenderer = true
+        let recoveryGeneration = generation
+        let now = ProcessInfo.processInfo.systemUptime
+        if customRendererRecoveryWindowStart == 0 || now - customRendererRecoveryWindowStart > 10.0 {
+            customRendererRecoveryWindowStart = now
+            customRendererRecoveryCount = 0
+        }
+        customRendererRecoveryCount += 1
         let requestedTime = engine.mediaClock.currentTime
         let target = requestedTime.isNumeric
             ? requestedTime
             : CMTime(seconds: max(0, position), preferredTimescale: 600)
-        let shouldResume = playbackIsActivelyPlaying
+        let userPausedBeforeSeek = engine.isUserPaused
+        let initialResumeIntent = resumeOverride ?? (!userPausedBeforeSeek || shouldResumeAfterBackground)
 
+        if customRendererRecoveryCount > 2 {
+            // Coalesce display-link ticks while the bounded fallback is in flight.
+            guard !isSwitchingToAVPlayer else { return }
+            isRecoveringCustomRenderer = true
+            Task { @MainActor [weak self, weak engine] in
+                guard let self, let engine, self.generation == recoveryGeneration, self.customMP4Engine === engine else {
+                    self?.isRecoveringCustomRenderer = false
+                    return
+                }
+                await self.fallbackToAVPlayer(
+                    reason: "SampleBuffer renderer repeated failure (\(reason)); fallback to AVPlayer",
+                    routeReason: .customEngineInitializationFailed,
+                    targetTime: target,
+                    resume: initialResumeIntent
+                )
+                self.isRecoveringCustomRenderer = false
+            }
+            return
+        }
+
+        isRecoveringCustomRenderer = true
         Task { @MainActor [weak self, weak engine] in
-            guard let self, let engine, self.customMP4Engine === engine else {
+            guard let self, let engine, self.generation == recoveryGeneration, self.customMP4Engine === engine else {
                 self?.isRecoveringCustomRenderer = false
                 return
             }
             let rebuilt = await engine.seek(to: target)
-            guard self.customMP4Engine === engine else {
+            guard self.generation == recoveryGeneration, self.customMP4Engine === engine else {
                 self.isRecoveringCustomRenderer = false
                 return
             }
+            let finalShouldResume = (engine.isUserPaused != userPausedBeforeSeek)
+                ? !engine.isUserPaused
+                : initialResumeIntent
             if rebuilt {
                 do {
-                    if shouldResume {
+                    if finalShouldResume && !self.sceneIsBackgrounded {
+#if os(iOS)
+                        try self.activateAudioSessionForCustomPlayback()
+#endif
                         try engine.setRate(self.speed)
                         try engine.resume()
+                        self.isPlaying = true
                     } else {
                         engine.pause()
+                        self.isPlaying = false
+                        if finalShouldResume && self.sceneIsBackgrounded {
+                            self.shouldResumeAfterBackground = true
+                        }
                     }
-                    self.isPlaying = shouldResume
                     self.sampleBufferPiPSession?.invalidatePlaybackState()
-                    self.onDiagnostic?("SampleBuffer renderer 已 Flush；旧 VT generation 已停止，新解码器与共享时钟已重新预热")
+                    self.onDiagnostic?(
+                        "SampleBuffer renderer 已 Flush；旧 VT generation 已停止，新解码器与共享时钟已重新预热（attempt=\(self.customRendererRecoveryCount)）"
+                    )
                     self.isRecoveringCustomRenderer = false
+                    if self.isPlaying { self.restartPrewarmIfNeeded() }
                     return
                 } catch {
                     self.onDiagnostic?("SampleBuffer renderer 重建后恢复失败：\(error.localizedDescription)")
@@ -1698,7 +1768,7 @@ public final class PlayerManager: ObservableObject {
                 reason: "SampleBuffer renderer recovery failed (\(reason)); fallback to AVPlayer",
                 routeReason: .customEngineInitializationFailed,
                 targetTime: target,
-                resume: shouldResume
+                resume: finalShouldResume
             )
         }
     }
@@ -2284,6 +2354,8 @@ public final class PlayerManager: ObservableObject {
         currentEpisode = nil
         currentStreamIsHLS = nil
         currentSeries = nil
+        customRendererRecoveryCount = 0
+        customRendererRecoveryWindowStart = 0
         episodeList = []
         currentEpisodes = []
         currentAlbum = nil
@@ -2377,6 +2449,8 @@ public final class PlayerManager: ObservableObject {
         generation += 1
         let requestGeneration = generation
         isSeamlessStandbyPromoting = promotePreparedStandby
+        customRendererRecoveryCount = 0
+        customRendererRecoveryWindowStart = 0
         defer {
             if requestGeneration == generation {
                 isSeamlessStandbyPromoting = false

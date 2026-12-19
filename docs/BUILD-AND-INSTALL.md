@@ -1,10 +1,10 @@
 # 构建、IPA 与 SideStore
 
-## 当前版本：v1.0.78（Build 78 · iOS 15.0+；Bonjour/TXT 发现与 IPv4 接收端加固）
+## 当前版本：v1.0.80（Build 80 · iOS 15.0+；全量审计稳定性与诊断收口）
 
-本版修复局域网发现未读取 TXT、刷新覆盖真实设备信息、IPv4/AWDL 地址兼容、权限等待状态不可见和前后台生命周期误停监听，并增加 MP4 顶层 box 扫描上限与取消后停止换源。
+本版修复四个片库页面的首屏自动翻页、后台分页与播放器覆盖竞态，收口 SampleBuffer 前后台恢复和有界重建、Seek 缩略图及失败回退；同时折叠空 Range 遥测、保留历史诊断时间戳、去除重复 LIVE SNAPSHOT、刷新设置页诊断模式标签、清理旧诊断临时文件、补齐接力有效远端 endpoint 并消除 moov 字节数组重复复制。
 
-SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.78 / Build 78，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验。
+SwiftPM 继续精确锁定 openhongguo v1.1.3。版本号为 Marketing Version 1.0.80 / Build 80，最低部署目标保持 iOS 15.0。CI 执行 iOS 15 API 门禁、Swift 单测、匿名 SDK smoke test、模拟器 Release、设备 Archive、SideStore IPA 结构与 SHA-256 校验；正式 Release、tag、资产与校验和以本版流水线的远端核验结果为准。
 
 CI 生成的 IPA 是未签名 SideStore 包，需要通过 SideStore 使用自己的 Apple Account 重签安装。CI 通过不代表实机验收完成；需实测方案 A/B 三集连播、暂停高倍速、接力双端声音/回执、Range 连接复用及 PiP/后台/内存压力。
 

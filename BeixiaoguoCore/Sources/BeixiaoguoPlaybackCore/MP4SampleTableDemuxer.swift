@@ -238,21 +238,22 @@ public final class MP4SampleTableDemuxer {
 
         guard let movieBox else { throw MP4DemuxerError.missingBox("moov") }
         guard !mediaDataRanges.isEmpty else { throw MP4DemuxerError.missingBox("mdat") }
-        let root = try BoxReader.parseRoot(movieBox, expectedType: "moov")
-        let movieChildren = try BoxReader.children(of: root, in: movieBox)
+        let movieBytes = [UInt8](movieBox)
+        let root = try BoxReader.parseRoot(movieBytes, expectedType: "moov")
+        let movieChildren = try BoxReader.children(of: root, bytes: movieBytes)
         guard !movieChildren.contains(where: { $0.type == "mvex" }) else {
             throw MP4DemuxerError.unsupportedFragmentedMP4
         }
         guard let mvhd = movieChildren.first(where: { $0.type == "mvhd" }) else {
             throw MP4DemuxerError.missingBox("mvhd")
         }
-        let movieTimescale = try BoxReader.movieTimescale(mvhd, bytes: movieBox)
+        let movieTimescale = try BoxReader.movieTimescale(mvhd, bytes: movieBytes)
 
         var tracks: [MP4SampleTableTrack] = []
         for trak in movieChildren where trak.type == "trak" {
             if let track = try BoxReader.parseTrack(
                 trak,
-                bytes: movieBox,
+                bytes: movieBytes,
                 fileLength: fileLength,
                 movieTimescale: movieTimescale,
                 mediaDataRanges: mediaDataRanges
@@ -286,17 +287,12 @@ private struct MP4Box {
 }
 
 private enum BoxReader {
-    static func parseRoot(_ data: Data, expectedType: String) throws -> MP4Box {
-        let bytes = [UInt8](data)
+    static func parseRoot(_ bytes: [UInt8], expectedType: String) throws -> MP4Box {
         let boxes = try parseBoxes(bytes, range: 0..<bytes.count)
         guard let root = boxes.first, root.type == expectedType, root.start == 0, root.end == bytes.count else {
             throw MP4DemuxerError.invalidBox(offset: 0)
         }
         return root
-    }
-
-    static func children(of box: MP4Box, in data: Data, payloadOffset: Int = 0) throws -> [MP4Box] {
-        try children(of: box, bytes: [UInt8](data), payloadOffset: payloadOffset)
     }
 
     static func children(of box: MP4Box, bytes: [UInt8], payloadOffset: Int = 0) throws -> [MP4Box] {
@@ -307,8 +303,7 @@ private enum BoxReader {
         return try parseBoxes(bytes, range: start..<box.end)
     }
 
-    static func movieTimescale(_ box: MP4Box, bytes data: Data) throws -> Int32 {
-        let b = [UInt8](data)
+    static func movieTimescale(_ box: MP4Box, bytes b: [UInt8]) throws -> Int32 {
         guard box.payloadStart < box.end else { throw MP4DemuxerError.boxOutOfBounds(type: "mvhd") }
         let version = b[box.payloadStart]
         guard version == 0 || version == 1 else { throw MP4DemuxerError.invalidSampleTable("unsupported mvhd version") }
@@ -323,12 +318,11 @@ private enum BoxReader {
 
     static func parseTrack(
         _ trak: MP4Box,
-        bytes data: Data,
+        bytes b: [UInt8],
         fileLength: Int64,
         movieTimescale: Int32,
         mediaDataRanges: [Range<Int64>]
     ) throws -> MP4SampleTableTrack? {
-        let b = [UInt8](data)
         let trakChildren = try children(of: trak, bytes: b)
         guard let mdia = trakChildren.first(where: { $0.type == "mdia" }),
               let minf = try children(of: mdia, bytes: b).first(where: { $0.type == "minf" }),

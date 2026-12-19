@@ -157,6 +157,34 @@ struct PaginationFooter: View {
     }
 }
 
+private struct FooterViewportVisibilityKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    /// Reports whether the footer is in or just below the ScrollView viewport.
+    /// Non-lazy VStack children can appear before the user reaches the bottom.
+    func trackFooterVisibility(
+        in coordinateSpaceName: String,
+        viewportHeight: CGFloat,
+        onChange: @escaping (Bool) -> Void
+    ) -> some View {
+        background(
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .named(coordinateSpaceName))
+                let visible = viewportHeight > 0 &&
+                    frame.minY <= viewportHeight + 80 &&
+                    frame.maxY >= 0
+                Color.clear.preference(key: FooterViewportVisibilityKey.self, value: visible)
+            }
+        )
+        .onPreferenceChange(FooterViewportVisibilityKey.self, perform: onChange)
+    }
+}
+
 struct CoverRow: View {
     let coverURL: String
     let title: String

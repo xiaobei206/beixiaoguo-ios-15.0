@@ -97,6 +97,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
     private var rangeDiagnosticsEnabled = false
     private var rangeDiagnosticsWindow = RangeDiagnosticsWindow()
     private var previousRequestedRangeEnd: Int64?
+    private var lastRangeWindowWasIdle = false
     private var rangeDiagnosticsTimer: DispatchSourceTimer?
     private var rangeDiagnosticsHandler: (@Sendable (String) -> Void)?
 
@@ -230,6 +231,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             self.rangeDiagnosticsEnabled = enabled && !self.invalidated
             self.rangeDiagnosticsWindow = RangeDiagnosticsWindow()
             self.previousRequestedRangeEnd = nil
+            self.lastRangeWindowWasIdle = false
             self.rangeDiagnosticsLock.unlock()
             guard enabled, !self.invalidated else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -280,9 +282,13 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
         let enabled = rangeDiagnosticsEnabled
         let snapshot = rangeDiagnosticsWindow
         rangeDiagnosticsWindow = RangeDiagnosticsWindow()
-        rangeDiagnosticsLock.unlock()
-        guard enabled, let handler = rangeDiagnosticsHandler else { return }
         let deliveredBytes = snapshot.prefixDeliveredBytes + snapshot.networkDeliveredBytes
+        let isIdle = snapshot.requestCount == 0 && deliveredBytes == 0
+        let suppressRepeatedIdle = isIdle && lastRangeWindowWasIdle
+        lastRangeWindowWasIdle = isIdle
+        rangeDiagnosticsLock.unlock()
+        guard !suppressRepeatedIdle else { return }
+        guard enabled, let handler = rangeDiagnosticsHandler else { return }
         let prefixHit = deliveredBytes > 0
             ? "\(Int((Double(snapshot.prefixDeliveredBytes) / Double(deliveredBytes) * 100).rounded()))%"
             : "UNKNOWN"
@@ -311,6 +317,7 @@ public final class StreamLoader: NSObject, MP4ByteSource, @unchecked Sendable {
             rangeDiagnosticsEnabled = false
             rangeDiagnosticsWindow = RangeDiagnosticsWindow()
             previousRequestedRangeEnd = nil
+            lastRangeWindowWasIdle = false
             rangeDiagnosticsLock.unlock()
             rangeDiagnosticsHandler = nil
             invalidated = true
