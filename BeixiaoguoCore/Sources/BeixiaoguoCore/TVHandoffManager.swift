@@ -525,7 +525,7 @@ public final class TVHandoffManager: ObservableObject {
                 }
                 self.rebuildDevices()
             } catch {
-                self?.onDiagnostic?(.warn, "HANDOFF_HYDRATE_FAIL", "service=\(device.serviceName) error=\(error.localizedDescription) latencyMs=\(Int((ProcessInfo.processInfo.systemUptime - hydrationStarted) * 1000))")
+                self.onDiagnostic?(.warn, "HANDOFF_HYDRATE_FAIL", "service=\(device.serviceName) error=\(error.localizedDescription) latencyMs=\(Int((ProcessInfo.processInfo.systemUptime - hydrationStarted) * 1000))")
                 // A probe is informational only. Leave the Bonjour identity visible for legacy v1 peers.
             }
         }
