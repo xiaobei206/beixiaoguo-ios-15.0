@@ -58,6 +58,7 @@ public final class AppModel: ObservableObject {
     @Published public var lastError: String?
     @Published public var handoffReceiverStatus = "未开启"
 
+    public let diagnosticCenter = DiagnosticCenter()
     public let player: PlayerManager
     public let playbackLab: PlaybackLabStore
     private let client: OpenhongguoClient?
@@ -120,6 +121,8 @@ public final class AppModel: ObservableObject {
         player = PlayerManager(client: madeClient)
         player.onProgress = { [weak self] progress in self?.recordProgress(progress) }
         player.onDiagnostic = { [weak self] message in self?.appendDiagnostic(message) }
+        player.onTelemetry = { [weak self] event in self?.diagnosticCenter.recordLegacyMessage(event) }
+        for line in diagnostics.suffix(200) { diagnosticCenter.recordLegacyMessage(line) }
         player.applyPlaybackLab(playbackLab.config)
 
         if let failure { appendDiagnostic("SDK 初始化失败：\(failure)") }
@@ -1191,43 +1194,53 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    public func diagnosticReport() -> String {
+    public func diagnosticReport(fallbackPlaybackReport: String? = nil) -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "未知"
         let build = info["CFBundleVersion"] as? String ?? "未知"
-        let physicalMiB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024)
-        return [
-            "贝小果 iOS \(version) (\(build))",
-            "系统：\(ProcessInfo.processInfo.operatingSystemVersionString)",
-            "最低系统：iOS 15.0",
-            "设备物理内存：\(physicalMiB) MiB（不是应用可独占内存）",
-            "Bundle ID：com.xiaobei206.beixiaoguo",
-            "SDK：openhongguo 1.1.3（匿名设备）",
-            "接力接收状态：\(handoffReceiverStatus)",
-            "自动身份轮换：播放故障时按 SDK 策略；手动更换事件见最近事件",
-            "推荐：\(recommendations.count)，hasMore=\(recommendationHasMore)，loading=\(isLoadingHome)",
-            "排行榜：\(rankingItems.count)，content=\(rankContentID)，board=\(rankBoardID)，hasMore=\(rankingHasMore)",
-            "新剧：\(newReleases.count)，date=\(selectedNewDate)，hasMore=\(newReleasesHasMore)",
-            "收藏：\(favorites.count)，追更：\(followUps.count)，历史：\(history.count)",
-            "播放：\(player.currentTitle) \(player.currentEpisode.map { "第\($0.number)集" } ?? "未播放")",
-            "播放位置：\(Int(player.position))s / \(Int(player.duration))s，弹幕=\(player.showDanmaku ? "开" : "关")",
-            "播放状态：\(player.isPlaying ? "播放中" : "暂停/缓冲")，错误=\(player.errorMessage ?? "无")",
-            "当前 AVPlayer 快照：",
-            player.playbackDiagnosticSnapshot().joined(separator: "\n"),
-            "",
-            "播放时序与 Range 访问模式（最近 180 条；访问模式不是解码模式证明）：",
-            player.playbackTelemetryReport,
-            "实验室：\(playbackLab.config.profile.title)，RAM目标 \(playbackLab.config.ramLimitMiB)MiB，预热状态=\(player.prewarmStatus)，预取 \(player.prewarmedBytes) bytes",
-            "已看保留集数：\(player.retainedEpisodes.map(String.init).joined(separator: ","))",
-            "已准备集数：\(player.prewarmEpisodes.map(String.init).joined(separator: ","))",
-            "启动状态：\(startupError ?? "正常")",
-            "",
-            "最近事件：",
-            diagnostics.suffix(80).joined(separator: "\n"),
-            "",
-            "弹幕 Gate 高频时序（仅内存，最近 20 条）：",
-            danmakuGateTimingRing.suffix(20).joined(separator: "\n")
-        ].joined(separator: "\n")
+        let snapshotLines = player.playbackDiagnosticSnapshot()
+        let detailed = diagnosticCenter.config.verbosity == .detailed
+        let networkLines = detailed ? player.playbackTelemetryReport
+            .split(separator: "\n")
+            .filter { $0.contains("STREAM_RANGE") }
+            .suffix(20)
+            .map { String($0) } : []
+        let danmakuLines = snapshotLines.filter {
+            $0.localizedCaseInsensitiveContains("danmaku") || $0.contains("DANMAKU")
+        } + (detailed ? Array(danmakuGateTimingRing.suffix(20)) : [])
+        let snapshots: [(DiagnosticDomain, [String])] = [
+            (.handoff, [
+                "receiver_status=\(handoffReceiverStatus)",
+                "local_device_id=\(PhoneHandoffReceiver.stableDeviceID())"
+            ]),
+            (.playback, [
+                "title=\(player.currentTitle) ep=\(player.currentEpisode.map { String($0.number) } ?? "none") pos=\(Int(player.position))/\(Int(player.duration))s playing=\(player.isPlaying) err=\(player.errorMessage ?? "none")",
+                "engine=\(player.playbackEngineDiagnostic)",
+                "transition=\(playbackLab.config.transitionMode.rawValue) status=\(player.transitionStatus) lastSwitchMs=\(player.lastSwitchLatencyMs.map { String($0) } ?? "UNKNOWN")"
+            ] + (detailed ? snapshotLines : [])),
+            (.decode, snapshotLines.filter {
+                $0.contains("customCodec=") || $0.contains("hardwareCodecSupported=") ||
+                $0.contains("audioRendererStatus=") || $0.contains("displayLayerStatus=") ||
+                $0.contains("VT_FRAME_DROPPED") || $0.contains("VideoToolbox")
+            }),
+            (.network, networkLines),
+            (.cache, [
+                "lab=\(playbackLab.config.profile.title) target=\(playbackLab.config.ramLimitMiB)MiB effective=\(player.effectiveRamBudgetMiB)MiB prewarmed=\(player.prewarmedBytes)B",
+                "status=\(player.prewarmStatus) retained=\(player.retainedEpisodes.map(String.init).joined(separator: ",")) upcoming=\(player.prewarmEpisodes.map(String.init).joined(separator: ","))"
+            ]),
+            (.danmaku, danmakuLines),
+            (.feed, [
+                "home=\(recommendations.count)(more=\(recommendationHasMore),loading=\(isLoadingHome)) rank=\(rankingItems.count)(more=\(rankingHasMore),loading=\(isLoadingRanking)) new=\(newReleases.count)(more=\(newReleasesHasMore),loading=\(isLoadingNewReleases))",
+                "fav=\(favorites.count) followUp=\(followUps.count) history=\(history.count)",
+                "startup=\(startupError ?? "ok")"
+            ])
+        ]
+        var reportSnapshots = snapshots
+        if let fallbackPlaybackReport, detailed,
+           diagnosticCenter.config.isEnabled(.playback), snapshotLines.isEmpty {
+            reportSnapshots.append((.playback, fallbackPlaybackReport.components(separatedBy: "\n")))
+        }
+        return diagnosticCenter.exportReport(appVersion: version, buildNumber: build, snapshots: reportSnapshots)
     }
 
     private static func isRequestCancellation(_ error: Error) -> Bool {
@@ -1236,7 +1249,28 @@ public final class AppModel: ObservableObject {
         return value.domain == NSURLErrorDomain && value.code == NSURLErrorCancelled
     }
 
+    public func recordDiagnostic(
+        domain: DiagnosticDomain,
+        level: DiagnosticLevel = .info,
+        code: String,
+        message: String,
+        foldIdentical: Bool = false
+    ) {
+        diagnosticCenter.record(domain: domain, level: level, code: code, message: message, foldIdentical: foldIdentical)
+    }
+
+    public func clearDiagnosticLogs() {
+        diagnosticsFlushTask?.cancel()
+        diagnosticsFlushTask = nil
+        diagnostics.removeAll(keepingCapacity: true)
+        danmakuGateTimingRing.removeAll(keepingCapacity: true)
+        diagnosticCenter.clearAll()
+        player.clearPlaybackTelemetry()
+        storage.save(diagnostics, name: "diagnostics.json")
+    }
+
     public func appendDiagnostic(_ message: String) {
+        diagnosticCenter.recordLegacyMessage(message)
         let line = "\(diagnosticsDateFormatter.string(from: Date()))  \(message)"
         if message.contains("DANMAKU_GATE_EVALUATE") {
             danmakuGateTimingRing.append(line)

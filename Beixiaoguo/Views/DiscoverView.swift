@@ -118,7 +118,8 @@ struct DiscoverView: View {
     }
 
     private func triggerNextPageIfNeeded() {
-        guard footerVisible,
+        guard !model.player.isPresented,
+              footerVisible,
               model.recommendationHasMore,
               !model.isLoadingHome,
               model.homeError == nil else { return }

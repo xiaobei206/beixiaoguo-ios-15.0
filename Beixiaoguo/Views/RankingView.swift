@@ -118,7 +118,8 @@ struct RankingView: View {
     }
 
     private func triggerNextPageIfNeeded() {
-        guard footerVisible,
+        guard !model.player.isPresented,
+              footerVisible,
               model.rankingHasMore,
               !model.isLoadingRanking,
               model.rankingError == nil else { return }

@@ -1,3 +1,14 @@
+## 2026-12-19 · v1.0.79 · BEIXIAOGUO_DIAG_V1 统一诊断中心（源码提交后验证状态待更新）
+
+- 诊断中心采用 compact / detailed、七个独立环形缓冲和五个场景预设；每域内存容量 200 条，导出最近 25/150 条并报告 dropped 计数。
+- 旧 AppModel.diagnostics、danmakuGateTimingRing、PlayerManager.playbackTelemetryReport 保留；通过回调把新增与旧 telemetry 同步分类进结构化域，不替换现有数据通路。清空动作也清除旧事件数组、弹幕 Gate 环和播放器时序环。
+- 设备快照含设备代号、系统版本、物理 RAM、phys_footprint、刷新率、温度状态、VideoToolbox H.264/HEVC 硬解能力、局域网接口地址和 utun 状态。手动导出不做全局 URL/TXT/设备 ID 字段遮盖，避免丢掉排障所需证据；日志仍是本机缓存，不自动上传。
+- 接力域覆盖 Bonjour 浏览状态与 TXT 键值、设备信息探测成功/失败、发送端连接等待/就绪/失败与 ACK、接收端注册/监听/入站连接/协议 ACK；播放器菜单和设置页共用统一报告格式。
+- 发现/排行/新剧在 player.isPresented 时不再启动后台分页。
+- 版本目标 1.0.79 / Build 79，最低部署 iOS 15.0。自动化 CI、发布资产与真实设备接力验收以本次提交后的实际结果更新，未通过之前不宣称已验收。
+
+---
+
 ## 2026-12-19 · v1.0.78 Bonjour/TXT 发现与 IPv4 接收端加固（提交后 CI/Release/真机验证待确认）
 
 - 版本目标：Marketing Version 1.0.78 / Build 78；最低部署目标 iOS 15.0，SDK 仍精确锁定 openhongguo v1.1.3。

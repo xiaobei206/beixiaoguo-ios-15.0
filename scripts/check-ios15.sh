@@ -1541,3 +1541,46 @@ assert "too many top-level boxes" in demuxer and "guard boxesVisited <= 100_000"
 assert "if error is CancellationError { break }" in stream_loader, "Cancellation must stop source failover immediately."
 print("Handoff TXT discovery, IPv4 listener, live registration status, retry/refresh lifecycle, MP4 box ceiling, and cancellation guards passed.")
 PY
+
+
+# BEIXIAOGUO_DIAG_V1 integration/regression gates.
+python3 - <<'PY'
+from pathlib import Path
+center_path = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/DiagnosticCenter.swift")
+view_path = Path("Beixiaoguo/Views/DiagnosticsConfigView.swift")
+center = center_path.read_text()
+app = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/AppModel.swift").read_text()
+manager = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PlayerManager.swift").read_text()
+tv = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/TVHandoffManager.swift").read_text()
+receiver = Path("BeixiaoguoCore/Sources/BeixiaoguoCore/PhoneHandoffReceiver.swift").read_text()
+root = Path("Beixiaoguo/RootView.swift").read_text()
+screen = Path("Beixiaoguo/Views/PlayerScreen.swift").read_text()
+settings = Path("Beixiaoguo/Views/SettingsView.swift").read_text()
+tests = Path("BeixiaoguoCore/Tests/BeixiaoguoCoreTests/CoreTests.swift").read_text()
+assert center_path.exists() and view_path.exists()
+for domain in ("playback", "decode", "network", "cache", "handoff", "danmaku", "feed"):
+    assert f"case {domain}" in center
+assert "case compact" in center and "case detailed" in center
+assert "HANDOFF_BROWSE_START" in tv and "HANDOFF_BROWSE_ITEM" in tv
+assert "HANDOFF_HYDRATE_OK" in tv and "HANDOFF_HYDRATE_FAIL" in tv
+assert "HANDOFF_SEND_CONN_WAITING" in tv and "HANDOFF_SEND_CONN_READY" in tv
+assert "HANDOFF_SEND_CONN_FAILED" in tv and "HANDOFF_SEND_ACK" in tv
+assert "HANDOFF_RX_REG" in receiver and "HANDOFF_RX_CONN" in receiver
+assert "HANDOFF_RX_MSG" in receiver and "HANDOFF_RX_ACK" in receiver
+assert "handoffReceiver.onDiagnostic" in root and "manager.onDiagnostic" in tv
+assert ".environmentObject(model)" in screen
+assert "model.diagnosticReport(fallbackPlaybackReport: player.completePlaybackDiagnosticReport)" in screen
+assert "DiagnosticsConfigView(center: model.diagnosticCenter)" in settings
+assert "onTelemetry?(event)" in manager and "player.onTelemetry" in app
+assert "clearDiagnosticLogs()" in app and "clearPlaybackTelemetry()" in manager
+for name in (
+    "testDiagnosticCenterKeepsIndependentBoundedDomainRings",
+    "testDiagnosticCompactFilteringAndDetailedRepeatedEventFolding",
+    "testDiagnosticReportPreservesUsefulURLAndTXTFieldsWithoutGlobalMasking",
+    "testDiagnosticConfigRoundTripsAndPresetsMatch",
+):
+    assert name in tests
+for filename in ("DiscoverView.swift", "RankingView.swift", "NewReleasesView.swift"):
+    assert "!model.player.isPresented" in (Path("Beixiaoguo/Views") / filename).read_text(), filename
+print("BEIXIAOGUO_DIAG_V1 configuration, export, telemetry, handoff and feed-cover regression gates passed.")
+PY

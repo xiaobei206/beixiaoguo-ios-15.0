@@ -135,6 +135,9 @@ struct RootView: View {
     }
 
     private func syncHandoffReceiver() {
+        handoffReceiver.onDiagnostic = { level, code, message in
+            model.recordDiagnostic(domain: .handoff, level: level, code: code, message: message)
+        }
         handoffReceiver.onPlay = { seriesID, episode, positionMs in
             let result = await model.receiveHandoff(
                 seriesID: seriesID,

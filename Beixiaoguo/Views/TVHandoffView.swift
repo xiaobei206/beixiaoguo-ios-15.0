@@ -4,6 +4,7 @@ import BeixiaoguoCore
 /// Compact, Android-style local-TV chooser presented as a card over the player.
 struct TVHandoffView: View {
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var model: AppModel
     @StateObject private var manager = TVHandoffManager()
     @State private var sendingID: String?
     @State private var resultMessage: String?
@@ -206,6 +207,10 @@ struct TVHandoffView: View {
         resultMessage = nil
         resultAccepted = false
         scanning = true
+        manager.onDiagnostic = { level, code, message in
+            model.recordDiagnostic(domain: .handoff, level: level, code: code, message: message)
+        }
+        model.recordDiagnostic(domain: .handoff, level: .info, code: "HANDOFF_UI_SEARCH", message: "search tapped")
         manager.startDiscovery()
 
         searchTask = Task { @MainActor in
@@ -233,6 +238,7 @@ struct TVHandoffView: View {
         searchTask?.cancel()
         scanning = false
         sendingID = device.id
+        model.recordDiagnostic(domain: .handoff, level: .info, code: "HANDOFF_UI_SEND", message: "deviceID=\(device.deviceID) name=\(device.displayName) seriesID=\(seriesID) episode=\(episode.number) position=\(player.position)")
         resultMessage = nil
         defer { sendingID = nil }
 
@@ -264,6 +270,7 @@ struct TVHandoffView: View {
             )
             resultAccepted = result.accepted
             resultMessage = result.message
+            model.recordDiagnostic(domain: .handoff, level: result.accepted ? .info : .warn, code: "HANDOFF_UI_RESULT", message: "accepted=\(result.accepted) message=\(result.message)")
             if result.accepted {
                 player.pausePlayback(source: "handoff")
                 manager.stopDiscovery()

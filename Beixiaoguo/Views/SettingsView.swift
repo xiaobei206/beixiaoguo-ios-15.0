@@ -43,8 +43,15 @@ struct SettingsView: View {
                     .font(.footnote).foregroundColor(.secondary)
             }
             Section("诊断") {
+                NavigationLink(destination: DiagnosticsConfigView(center: model.diagnosticCenter)) {
+                    HStack {
+                        Label("诊断模式与开关", systemImage: "slider.horizontal.3")
+                        Spacer()
+                        Text(model.diagnosticCenter.config.verbosity.title).font(.caption).foregroundColor(.secondary)
+                    }
+                }
                 Button {
-                    UIPasteboard.general.string = model.diagnosticReport()
+                    UIPasteboard.general.string = model.diagnosticReport(fallbackPlaybackReport: model.player.completePlaybackDiagnosticReport)
                     copied = true
                     copyResetTask?.cancel()
                     copyResetTask = Task { @MainActor in

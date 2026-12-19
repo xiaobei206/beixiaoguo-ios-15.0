@@ -8,6 +8,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
     public var onPlay: ((String, Int, Int64) async -> (Bool, String))?
     public var onError: ((String) -> Void)?
     public var onCancelPlay: ((String) -> Void)?
+    public var onDiagnostic: ((DiagnosticLevel, String, String) -> Void)?
     @Published public private(set) var statusSummary = "未开启"
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "beixiaoguo.handoff.receiver")
@@ -49,6 +50,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
 
     public func start() {
         guard listener == nil else { return }
+        onDiagnostic?(.info, "HANDOFF_RX_START", "shortCode=\(shortCode) deviceID=\(deviceID) \(DiagnosticDeviceProfile.probeNetworkProfile().summary)")
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -79,11 +81,13 @@ public final class PhoneHandoffReceiver: ObservableObject {
                 Task { @MainActor [weak self, weak newListener] in
                     guard let self, let newListener, self.listener === newListener else { return }
                     switch change {
-                    case .add(_):
+                    case .add(let endpoint):
                         let port = newListener.port.map { String($0.rawValue) } ?? "?"
                         self.statusSummary = "已广播：Beixiaoguo-\(self.shortCode)（IPv4 端口 \(port) · 编号 \(self.shortCode)）"
-                    case .remove(_):
+                        self.onDiagnostic?(.info, "HANDOFF_RX_REG", "action=add endpoint=\(String(describing: endpoint)) port=\(port)")
+                    case .remove(let endpoint):
                         self.statusSummary = "Bonjour 广播已注销"
+                        self.onDiagnostic?(.warn, "HANDOFF_RX_REG", "action=remove endpoint=\(String(describing: endpoint))")
                     @unknown default:
                         break
                     }
@@ -96,10 +100,12 @@ public final class PhoneHandoffReceiver: ObservableObject {
                         return
                     }
                     guard self.activeConnections.count < self.maxConcurrentConnections else {
+                        self.onDiagnostic?(.warn, "HANDOFF_RX_CONN_REJECT", "remote=\(String(describing: connection.endpoint)) active=\(self.activeConnections.count) limit=\(self.maxConcurrentConnections)")
                         connection.cancel()
                         return
                     }
                     self.activeConnections[ObjectIdentifier(connection)] = connection
+                    self.onDiagnostic?(.info, "HANDOFF_RX_CONN", "remote=\(String(describing: connection.endpoint)) active=\(self.activeConnections.count)")
                     connection.start(queue: .main)
                     self.receive(connection)
                 }
@@ -110,12 +116,15 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     switch state {
                     case .ready:
                         let port = newListener.port.map { String($0.rawValue) } ?? "?"
+                        self.onDiagnostic?(.info, "HANDOFF_RX_STATE", "state=ready port=\(port)")
                         if !self.statusSummary.hasPrefix("已广播") {
                             self.statusSummary = "监听就绪（IPv4 端口 \(port)），等待 Bonjour 注册"
                         }
                     case .waiting(let error):
                         self.statusSummary = "等待网络或本地网络权限：\(error.localizedDescription)"
+                        self.onDiagnostic?(.warn, "HANDOFF_RX_STATE", "state=waiting error=\(error.localizedDescription)")
                     case .failed(let error):
+                        self.onDiagnostic?(.error, "HANDOFF_RX_STATE", "state=failed error=\(error.localizedDescription)")
                         self.listener?.cancel()
                         self.listener = nil
                         self.statusSummary = "启动失败：\(error.localizedDescription)"
@@ -131,6 +140,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
             newListener.start(queue: queue)
         } catch {
             statusSummary = "启动失败：\(error.localizedDescription)"
+            onDiagnostic?(.error, "HANDOFF_RX_STATE", "state=construction_failed error=\(error.localizedDescription)")
             onError?(error.localizedDescription)
         }
     }
@@ -143,6 +153,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
         currentListener?.newConnectionHandler = nil
         currentListener?.cancel()
         statusSummary = "未开启"
+        onDiagnostic?(.info, "HANDOFF_RX_STOP", "cancelReason=\(cancelReason ?? "none") activeConnections=\(activeConnections.count)")
 
         let reason = cancelReason ?? "\(deviceDisplayName) 已退到后台，接力已中止"
         let handlers = Array(pendingCancelHandlers.values)
@@ -188,6 +199,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
             timeoutTask = nil
             pendingCancelHandlers.removeValue(forKey: connectionKey)
             activeConnections.removeValue(forKey: connectionKey)
+            self.onDiagnostic?(accepted ? .info : .warn, "HANDOFF_RX_ACK", "transferId=\(transferID) accepted=\(accepted) state=\(state ?? (accepted ? "playing" : "failed")) message=\(message) requestPresent=\(playRequest != nil) active=\(activeConnections.count)")
             self.sendReply(
                 connection,
                 transferID: HandoffProtocolV1.sanitizeTransferID(transferID),
@@ -254,6 +266,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
                         let line = Data(buffer[..<newline])
                         let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
                         let rawTransferID = HandoffProtocolV1.sanitizeTransferID(json?["transferId"] as? String ?? "")
+                        let requestType = json?["type"] as? String ?? "invalid"
+                        self.onDiagnostic?(.debug, "HANDOFF_RX_MSG", "type=\(requestType) transferId=\(rawTransferID) bytes=\(line.count) remote=\(String(describing: connection.endpoint))")
                         if json?["type"] as? String == "device_info" {
                             guard let probeID = HandoffProtocolV1.parseDeviceInfoRequest(line),
                                   let response = HandoffProtocolV1.encodeDeviceInfoAck(
@@ -269,6 +283,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
                                 finishAndReply(transferID: rawTransferID, accepted: false, message: "设备信息请求无效", state: "rejected")
                                 return
                             }
+                            self.onDiagnostic?(.info, "HANDOFF_RX_MSG", "type=device_info_ack transferId=\(probeID) accepted=true deviceID=\(self.deviceID)")
                             finishAndSendLine(response)
                             return
                         }

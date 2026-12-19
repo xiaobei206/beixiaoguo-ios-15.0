@@ -549,6 +549,7 @@ public final class PlayerManager: ObservableObject {
     }
 
     public var onDiagnostic: ((String) -> Void)?
+    public var onTelemetry: ((String) -> Void)?
     public var currentSeriesID: String? { currentSeries?.id }
 
     /// Active engine and fallback state are reported from the route decision.
@@ -3242,7 +3243,12 @@ public final class PlayerManager: ObservableObject {
         )
     }
 
+    public func clearPlaybackTelemetry() {
+        playbackTelemetryEvents.removeAll(keepingCapacity: true)
+    }
+
     private func recordPlaybackTelemetry(_ event: String) {
+        onTelemetry?(event)
         playbackTelemetryEvents.append("\(telemetryDateFormatter.string(from: Date())) \(event)")
         if playbackTelemetryEvents.count > 180 { playbackTelemetryEvents.removeFirst(playbackTelemetryEvents.count - 180) }
     }

@@ -145,7 +145,8 @@ struct NewReleasesView: View {
     }
 
     private func triggerNextPageIfNeeded() {
-        guard footerVisible,
+        guard !model.player.isPresented,
+              footerVisible,
               model.newReleasesHasMore,
               !model.isLoadingNewReleases,
               model.newReleasesError == nil else { return }

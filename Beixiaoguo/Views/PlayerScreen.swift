@@ -186,6 +186,7 @@ struct PlayerScreen: View {
                     TVHandoffView(onDismiss: {
                         withAnimation(.easeOut(duration: 0.18)) { showCast = false }
                     })
+                    .environmentObject(model)
                     .environmentObject(player)
                     .transition(.opacity)
                     .zIndex(40)
@@ -1886,7 +1887,7 @@ struct PlayerScreen: View {
                         )
 
                         menuRow("复制诊断信息", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = player.completePlaybackDiagnosticReport
+                            UIPasteboard.general.string = model.diagnosticReport(fallbackPlaybackReport: player.completePlaybackDiagnosticReport)
                             showMoreMenu = false
                             flashMessage("播放诊断信息已复制")
                         }

@@ -886,4 +886,74 @@ final class StreamLoaderRangePreloadTests: XCTestCase {
         XCTAssertEqual(custom.relayLeadSeconds, 60)
         XCTAssertEqual(custom.relayHandoffLeadMs, 290)
     }
+
+    func testDiagnosticCenterKeepsIndependentBoundedDomainRings() async {
+        await MainActor.run {
+            let suite = "beixiaoguo.diag.test.rings"
+            let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
+            let center = DiagnosticCenter(defaults: defaults)
+            center.applyPreset(.fullCapture)
+            for index in 0..<260 {
+                center.record(domain: .feed, level: .info, code: "FEED_TEST", message: "item=\(index)")
+            }
+            XCTAssertEqual(center.eventCount(for: .feed), 200)
+            XCTAssertEqual(center.droppedCount(for: .feed), 60)
+            XCTAssertEqual(center.eventCount(for: .handoff), 0)
+            let report = center.exportReport(appVersion: "test", buildNumber: "0", snapshots: [])
+            XCTAssertTrue(report.contains("[DOMAIN: feed] (150/200, dropped=60)"))
+            XCTAssertTrue(report.contains("[DOMAIN: handoff] (0/0, dropped=0)"))
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    func testDiagnosticCompactFilteringAndDetailedRepeatedEventFolding() async {
+        await MainActor.run {
+            let suite = "beixiaoguo.diag.test.modes"
+            let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
+            let center = DiagnosticCenter(defaults: defaults)
+            center.updateConfig(DiagnosticConfig(verbosity: .compact, enabledDomains: [.network]))
+            center.record(domain: .network, level: .debug, code: "STREAM_RANGE", message: "requests=0", foldIdentical: true)
+            XCTAssertEqual(center.eventCount(for: .network), 0)
+            center.setVerbosity(.detailed)
+            for _ in 0..<5 {
+                center.record(domain: .network, level: .debug, code: "STREAM_RANGE", message: "requests=0", foldIdentical: true)
+            }
+            XCTAssertEqual(center.eventCount(for: .network), 1)
+            let report = center.exportReport(appVersion: "test", buildNumber: "0", snapshots: [])
+            XCTAssertTrue(report.contains("STREAM_RANGE requests=0 (×5)"))
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    func testDiagnosticReportPreservesUsefulURLAndTXTFieldsWithoutGlobalMasking() async {
+        await MainActor.run {
+            let suite = "beixiaoguo.diag.test.raw-fields"
+            let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
+            let center = DiagnosticCenter(defaults: defaults)
+            center.updateConfig(DiagnosticConfig(verbosity: .detailed, enabledDomains: [.handoff]))
+            let value = "service=Kaixinguo-9012 txt={deviceid=abc123,model=25102RKBEC} url=https://cdn.example/e.mp4?token=debug-value&quality=1080p"
+            center.record(domain: .handoff, level: .debug, code: "HANDOFF_BROWSE_ITEM", message: value)
+            let report = center.exportReport(appVersion: "test", buildNumber: "0", snapshots: [])
+            XCTAssertTrue(report.contains("deviceid=abc123"))
+            XCTAssertTrue(report.contains("model=25102RKBEC"))
+            XCTAssertTrue(report.contains("token=debug-value"))
+            XCTAssertTrue(report.contains("quality=1080p"))
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    func testDiagnosticConfigRoundTripsAndPresetsMatch() throws {
+        let original = DiagnosticConfig(verbosity: .detailed, enabledDomains: [.handoff, .network, .decode])
+        let data = try JSONEncoder().encode(original)
+        let restored = try JSONDecoder().decode(DiagnosticConfig.self, from: data)
+        XCTAssertEqual(restored, original)
+        XCTAssertEqual(DiagnosticConfig.preset(.handoffDebug).enabledDomains, [.handoff])
+        XCTAssertEqual(DiagnosticConfig.preset(.handoffDebug).verbosity, .detailed)
+        XCTAssertEqual(DiagnosticConfig.preset(.playbackDecodeDebug).enabledDomains, [.playback, .decode, .network, .cache])
+        XCTAssertEqual(DiagnosticConfig.preset(.fullCapture).enabledDomains, Set(DiagnosticDomain.allCases))
+    }
+
 }
