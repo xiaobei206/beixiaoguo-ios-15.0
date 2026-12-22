@@ -28,7 +28,7 @@ struct SettingsView: View {
                     set: { handoffStore.setReceiveEnabled($0, source: "SettingsView") }
                 ))
                 HandoffStatusRow(receiver: handoffStore.receiver)
-                Text(handoffStore.receiveEnabled ? "应用在前台时，附近设备可以将剧集、集数和进度接力到本机。若开启 LocalDevVPN，请先关闭 VPN 再互搜。" : "关闭时不广播本机接力服务。媒体地址和解密密钥不会通过接力协议传输。")
+                Text("应用在前台时，开启后附近设备可以将剧集、集数和进度接力到本机；关闭时停止广播。媒体地址和解密密钥不会通过接力协议传输。若开启 LocalDevVPN，请先关闭 VPN 再互搜。")
                     .font(.footnote).foregroundColor(.secondary)
             }
             Section("播放") {
