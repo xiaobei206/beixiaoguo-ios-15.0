@@ -1271,7 +1271,6 @@ public final class AppModel: ObservableObject {
             handoffEvents.removeFirst(handoffEvents.count - 30)
         }
         storage.save(handoffEvents, name: "handoff-events.json")
-        appendDiagnostic("HANDOFF_EVENT \(message)")
     }
 
     public func clearDiagnosticLogs() {

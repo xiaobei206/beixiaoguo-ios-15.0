@@ -11,7 +11,10 @@ public final class PhoneHandoffReceiver: ObservableObject {
     public var onDiagnostic: ((DiagnosticLevel, String, String) -> Void)?
     public var onStatusChange: ((String) -> Void)?
     @Published public private(set) var statusSummary = "未开启" {
-        didSet { onStatusChange?(statusSummary) }
+        didSet {
+            guard statusSummary != oldValue else { return }
+            onStatusChange?(statusSummary)
+        }
     }
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "beixiaoguo.handoff.receiver")
@@ -24,6 +27,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
     private let maxHandledTransfers = 128
     private let transferTTL: TimeInterval = 5 * 60
     private let retryDelaySeconds = [1, 3, 8]
+    private let registrationGraceSeconds: TimeInterval = 5.0
+    private let exhaustedCooldownSeconds: TimeInterval = 30.0
     private var shouldRun = false
     private var retryAttempt = 0
     private var retryTask: Task<Void, Never>?
@@ -32,6 +37,9 @@ public final class PhoneHandoffReceiver: ObservableObject {
     private var wifiPathSatisfied = false
     private var isListenerReady = false
     private var isServiceBroadcasted = false
+    private var isListenerWaiting = false
+    private var lastListenerStartUptime: TimeInterval = 0
+    private var retriesExhaustedAt: TimeInterval?
 
     public static func stableDeviceID() -> String {
         let defaults = UserDefaults.standard
@@ -65,18 +73,31 @@ public final class PhoneHandoffReceiver: ObservableObject {
         shouldRun = true
         startWiFiPathMonitorIfNeeded()
         guard listener == nil, retryTask == nil else { return }
-        if retryAttempt >= retryDelaySeconds.count { retryAttempt = 0 }
-        if wasStopped {
+        let wasExhausted = retryAttempt >= retryDelaySeconds.count || retriesExhaustedAt != nil
+        if wasExhausted {
+            retryAttempt = 0
+            retriesExhaustedAt = nil
+        }
+        if wasStopped || wasExhausted {
             onDiagnostic?(.info, "HANDOFF_RX_START", "shortCode=\(shortCode) deviceID=\(deviceID) \(DiagnosticDeviceProfile.probeNetworkProfile().summary)")
         }
         startListenerAttempt()
     }
 
     public func stop(cancelReason: String? = nil) {
+        let hadWork = shouldRun ||
+            listener != nil ||
+            retryTask != nil ||
+            wifiPathMonitor != nil ||
+            !activeConnections.isEmpty ||
+            !pendingCancelHandlers.isEmpty
+
         shouldRun = false
         retryTask?.cancel()
         retryTask = nil
         retryAttempt = 0
+        retriesExhaustedAt = nil
+        lastListenerStartUptime = 0
         wifiPathMonitor?.pathUpdateHandler = nil
         wifiPathMonitor?.cancel()
         wifiPathMonitor = nil
@@ -87,11 +108,13 @@ public final class PhoneHandoffReceiver: ObservableObject {
         listener = nil
         isListenerReady = false
         isServiceBroadcasted = false
+        isListenerWaiting = false
         currentListener?.stateUpdateHandler = nil
         currentListener?.serviceRegistrationUpdateHandler = nil
         currentListener?.newConnectionHandler = nil
         currentListener?.cancel()
         statusSummary = "未开启"
+        guard hadWork else { return }
         onDiagnostic?(.info, "HANDOFF_RX_STOP", "cancelReason=\(cancelReason ?? "none") activeConnections=\(activeConnections.count)")
 
         let reason = cancelReason ?? "\(deviceDisplayName) 已退到后台，接力已中止"
@@ -135,20 +158,46 @@ public final class PhoneHandoffReceiver: ObservableObject {
 
         guard wifiSatisfied, shouldRun else { return }
         if firstObservation {
-            if listener == nil && retryTask == nil {
+            if listener == nil && retryTask == nil && retriesExhaustedAt == nil {
                 retryAttempt = 0
                 startListenerAttempt()
             }
             return
         }
 
-        // NWPathMonitor can report a new Wi-Fi route while status stays satisfied
-        // (for example, VPN/route churn). Recover even without a false→true edge.
-        guard listener == nil || !isListenerReady || !isServiceBroadcasted else { return }
-        retryTask?.cancel()
-        retryTask = nil
-        retryAttempt = 0
-        if let current = listener { retireListener(current) }
+        let becameSatisfied = !previousSatisfied
+        if becameSatisfied {
+            // A real Wi-Fi recovery may interrupt a listener bound to the old route.
+            // Restart on this edge; same-state updates below must respect backoff.
+            retryTask?.cancel()
+            retryTask = nil
+            retryAttempt = 0
+            retriesExhaustedAt = nil
+            if let current = listener { retireListener(current) }
+            startListenerAttempt()
+            return
+        }
+
+        // VPN/utun route churn often emits satisfied -> satisfied repeatedly.
+        // Never disrupt startup, a waiting permission/network state, or retry backoff.
+        guard retryTask == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let current = listener {
+            guard !isListenerWaiting else { return }
+            guard !isListenerReady || !isServiceBroadcasted else { return }
+            guard now - lastListenerStartUptime >= registrationGraceSeconds else { return }
+            retireListener(current)
+            scheduleRetry(reason: "Wi-Fi 路由变化后监听未完成广播", source: "path_stalled")
+            return
+        }
+
+        if let exhaustedAt = retriesExhaustedAt {
+            guard now - exhaustedAt >= exhaustedCooldownSeconds else { return }
+            retryAttempt = 0
+            retriesExhaustedAt = nil
+            startListenerAttempt()
+            return
+        }
         startListenerAttempt()
     }
 
@@ -184,6 +233,8 @@ public final class PhoneHandoffReceiver: ObservableObject {
 
             isListenerReady = false
             isServiceBroadcasted = false
+            isListenerWaiting = false
+            lastListenerStartUptime = ProcessInfo.processInfo.systemUptime
             listener = newListener
             newListener.serviceRegistrationUpdateHandler = { [weak self, weak newListener] change in
                 Task { @MainActor [weak self, weak newListener] in
@@ -193,16 +244,21 @@ public final class PhoneHandoffReceiver: ObservableObject {
                         let port = newListener.port.map { String($0.rawValue) } ?? "?"
                         self.isListenerReady = true
                         self.isServiceBroadcasted = true
+                        self.isListenerWaiting = false
                         self.retryAttempt = 0
+                        self.retriesExhaustedAt = nil
                         self.retryTask?.cancel()
                         self.retryTask = nil
                         self.statusSummary = "已广播：Beixiaoguo-\(self.shortCode)（IPv4 端口 \(port) · 编号 \(self.shortCode)）"
                         self.onDiagnostic?(.info, "HANDOFF_RX_REG", "action=add endpoint=\(String(describing: endpoint)) port=\(port)")
                     case .remove(let endpoint):
                         self.isServiceBroadcasted = false
-                        self.statusSummary = "Bonjour 广播已注销，准备恢复…"
+                        self.isListenerWaiting = false
                         self.onDiagnostic?(.warn, "HANDOFF_RX_REG", "action=remove endpoint=\(String(describing: endpoint))")
-                        guard self.shouldRun else { return }
+                        guard self.shouldRun else {
+                            self.statusSummary = "Bonjour 广播已注销"
+                            return
+                        }
                         self.retireListener(newListener)
                         self.scheduleRetry(reason: "Bonjour 广播已注销", source: "registration_removed")
                     @unknown default:
@@ -233,6 +289,7 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     switch state {
                     case .ready:
                         self.isListenerReady = true
+                        self.isListenerWaiting = false
                         let port = newListener.port.map { String($0.rawValue) } ?? "?"
                         self.onDiagnostic?(.info, "HANDOFF_RX_STATE", "state=ready port=\(port)")
                         if !self.statusSummary.hasPrefix("已广播") {
@@ -241,18 +298,19 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     case .waiting(let error):
                         self.isListenerReady = false
                         self.isServiceBroadcasted = false
+                        self.isListenerWaiting = true
                         self.statusSummary = "等待 Wi-Fi 或本地网络权限：\(error.localizedDescription)"
                         self.onDiagnostic?(.warn, "HANDOFF_RX_STATE", "state=waiting error=\(error.localizedDescription)")
                     case .failed(let error):
                         self.onDiagnostic?(.error, "HANDOFF_RX_STATE", "state=failed error=\(error.localizedDescription)")
                         self.retireListener(newListener)
-                        self.statusSummary = "接力监听中断，准备自愈：\(error.localizedDescription)"
                         self.scheduleRetry(reason: error.localizedDescription, source: "listener_failed")
                     case .cancelled:
                         guard self.listener === newListener else { return }
                         self.listener = nil
                         self.isListenerReady = false
                         self.isServiceBroadcasted = false
+                        self.isListenerWaiting = false
                         if self.shouldRun {
                             self.scheduleRetry(reason: "监听器意外取消", source: "listener_cancelled")
                         } else {
@@ -266,7 +324,6 @@ public final class PhoneHandoffReceiver: ObservableObject {
             newListener.start(queue: queue)
         } catch {
             onDiagnostic?(.error, "HANDOFF_RX_STATE", "state=construction_failed error=\(error.localizedDescription)")
-            statusSummary = "接力监听创建失败，准备重试：\(error.localizedDescription)"
             scheduleRetry(reason: error.localizedDescription, source: "construction_failed")
         }
     }
@@ -279,11 +336,14 @@ public final class PhoneHandoffReceiver: ObservableObject {
         target.cancel()
         isListenerReady = false
         isServiceBroadcasted = false
+        isListenerWaiting = false
     }
 
     private func scheduleRetry(reason: String, source: String) {
         guard shouldRun, retryTask == nil else { return }
         guard retryAttempt < retryDelaySeconds.count else {
+            guard retriesExhaustedAt == nil else { return }
+            retriesExhaustedAt = ProcessInfo.processInfo.systemUptime
             statusSummary = "启动失败：\(reason)"
             onDiagnostic?(.error, "HANDOFF_RX_RETRY_EXHAUSTED", "attempts=\(retryAttempt) reason=\(reason)")
             onError?(reason)

@@ -153,7 +153,9 @@ struct RootView: View {
             if (code == "HANDOFF_RX_REG" && message.contains("action=add")) ||
                (code == "HANDOFF_RX_ACK" && message.contains("accepted=true")) ||
                (code == "HANDOFF_TOGGLE_SET" && message.contains("enabled=false")) {
-                model.lastError = nil
+                if model.lastError != nil {
+                    model.lastError = nil
+                }
             }
         }
         handoffReceiver.onPlay = { seriesID, episode, positionMs in
@@ -163,7 +165,9 @@ struct RootView: View {
                 positionMs: positionMs
             )
             if result.0 {
-                model.lastError = nil
+                if model.lastError != nil {
+                    model.lastError = nil
+                }
             } else if !Task.isCancelled {
                 model.lastError = result.1
             }
