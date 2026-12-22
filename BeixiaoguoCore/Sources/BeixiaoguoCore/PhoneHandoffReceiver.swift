@@ -134,11 +134,12 @@ public final class PhoneHandoffReceiver: ObservableObject {
     private func startWiFiPathMonitorIfNeeded() {
         guard wifiPathMonitor == nil else { return }
         let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
-        monitor.pathUpdateHandler = { [weak self] path in
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             let satisfied = path.status == .satisfied
             let usesWiFi = path.usesInterfaceType(.wifi)
-            Task { @MainActor [weak self] in
-                self?.handleWiFiPath(satisfied: satisfied, usesWiFi: usesWiFi)
+            Task { @MainActor [weak self, weak monitor] in
+                guard let self, let monitor, self.wifiPathMonitor === monitor else { return }
+                self.handleWiFiPath(satisfied: satisfied, usesWiFi: usesWiFi)
             }
         }
         wifiPathMonitor = monitor
@@ -266,9 +267,9 @@ public final class PhoneHandoffReceiver: ObservableObject {
                     }
                 }
             }
-            newListener.newConnectionHandler = { [weak self] connection in
-                Task { @MainActor [weak self] in
-                    guard let self, self.listener != nil, self.shouldRun else {
+            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                Task { @MainActor [weak self, weak newListener] in
+                    guard let self, let newListener, self.listener === newListener, self.shouldRun else {
                         connection.cancel()
                         return
                     }
