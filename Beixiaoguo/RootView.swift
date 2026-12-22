@@ -6,13 +6,14 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var player: PlayerManager
-    @AppStorage("beixiaoguo.handoff.receiveEnabled") private var handoffReceiveEnabled = false
-    @StateObject private var handoffReceiver = PhoneHandoffReceiver()
+    @StateObject private var handoffStore = HandoffStore()
     @State private var selectedTab = 0
 
     init(player: PlayerManager) {
         _player = ObservedObject(wrappedValue: player)
     }
+
+    private var handoffReceiver: PhoneHandoffReceiver { handoffStore.receiver }
 
     private var playerPresentation: Binding<Bool> {
         Binding(
@@ -48,6 +49,7 @@ struct RootView: View {
                 .tag(3)
 
             NavigationView { MineView() }
+                .environmentObject(handoffStore)
                 .navigationViewStyle(StackNavigationViewStyle())
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(4)
@@ -85,11 +87,7 @@ struct RootView: View {
         }
         .onAppear { syncHandoffReceiver() }
         .onChange(of: scenePhase) { _ in syncHandoffReceiver() }
-        .onChange(of: handoffReceiveEnabled) { _ in syncHandoffReceiver() }
-        .onChange(of: handoffReceiver.statusSummary) { status in
-            model.handoffReceiverStatus = status
-            model.appendDiagnostic("接力接收状态：\(status)")
-        }
+        .onChange(of: handoffStore.receiveEnabled) { _ in syncHandoffReceiver() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.player.handleMemoryWarning()
         }
@@ -135,8 +133,28 @@ struct RootView: View {
     }
 
     private func syncHandoffReceiver() {
+        handoffReceiver.onStatusChange = { status in
+            model.handoffReceiverStatus = status
+            model.appendDiagnostic("接力接收状态：\(status)")
+        }
         handoffReceiver.onDiagnostic = { level, code, message in
             model.recordDiagnostic(domain: .handoff, level: level, code: code, message: message)
+            let persistEvent =
+                (code == "HANDOFF_RX_STATE" && (message.contains("state=failed") || message.contains("state=construction_failed"))) ||
+                (code == "HANDOFF_RX_REG" && (message.contains("action=add") || message.contains("action=remove"))) ||
+                code == "HANDOFF_RX_STOP" ||
+                code == "HANDOFF_TOGGLE_SET" ||
+                code == "HANDOFF_RX_RETRY" ||
+                code == "HANDOFF_RX_RETRY_EXHAUSTED" ||
+                (code == "HANDOFF_RX_ACK" && message.contains("accepted=true"))
+            if persistEvent {
+                model.appendHandoffEvent("\(code) \(message)")
+            }
+            if (code == "HANDOFF_RX_REG" && message.contains("action=add")) ||
+               (code == "HANDOFF_RX_ACK" && message.contains("accepted=true")) ||
+               (code == "HANDOFF_TOGGLE_SET" && message.contains("enabled=false")) {
+                model.lastError = nil
+            }
         }
         handoffReceiver.onPlay = { seriesID, episode, positionMs in
             let result = await model.receiveHandoff(
@@ -144,17 +162,21 @@ struct RootView: View {
                 episode: episode,
                 positionMs: positionMs
             )
-            if !result.0 && !Task.isCancelled { model.lastError = result.1 }
+            if result.0 {
+                model.lastError = nil
+            } else if !Task.isCancelled {
+                model.lastError = result.1
+            }
             return result
         }
         handoffReceiver.onError = { message in model.lastError = "接力服务启动失败：" + message }
         handoffReceiver.onCancelPlay = { reason in
             model.cancelActiveInboundHandoff(reason: reason)
         }
-        if scenePhase != .background && handoffReceiveEnabled {
+        if scenePhase != .background && handoffStore.receiveEnabled {
             handoffReceiver.start()
         } else {
-            let reason = !handoffReceiveEnabled
+            let reason = !handoffStore.receiveEnabled
                 ? "本机已关闭接力播放接收"
                 : "本机已退到后台，接力已中止"
             model.cancelActiveInboundHandoff(reason: reason)

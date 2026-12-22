@@ -1533,8 +1533,15 @@ assert "timeout: 3.5" in tv_manager and "waitingErrorDescription = error.localiz
 assert "ipOptions.version = .v4" in receiver, "The receiving listener must use IPv4 for cross-platform discovery."
 assert "params.includePeerToPeer = false" in receiver and "params.allowLocalEndpointReuse = true" in receiver, "Disable AWDL and configure listener endpoint reuse."
 assert "serviceRegistrationUpdateHandler" in receiver and "statusSummary" in receiver, "Bonjour registration and listener state must be visible."
-assert "scenePhase != .background && handoffReceiveEnabled" in root, "Transient inactive scenes must not stop the receiver."
-assert "handoffReceiverStatus" in app_model, "Receiver registration status must be included in diagnostics."
+assert "scenePhase != .background && handoffStore.receiveEnabled" in root, "Transient inactive scenes must not stop the receiver."
+assert "handoffReceiverStatus" in app_model and "@Published public var handoffReceiverStatus" not in app_model, "Receiver status must not publish a global AppModel redraw."
+handoff_store = Path("Beixiaoguo/HandoffStore.swift").read_text()
+settings = Path("Beixiaoguo/Views/SettingsView.swift").read_text()
+assert "HANDOFF_TOGGLE_SET" in receiver and "params.requiredInterfaceType = .wifi" in receiver, "Handoff toggles and listener must be Wi-Fi-bound."
+assert "NWPathMonitor(requiredInterfaceType: .wifi)" in receiver and "retryDelaySeconds = [1, 3, 8]" in receiver, "Wi-Fi path recovery and bounded backoff are required."
+assert "case .remove(let endpoint):" in receiver and "registration_removed" in receiver, "Bonjour removal must recreate the listener."
+assert "HandoffStatusRow(receiver: handoffStore.receiver)" in settings and "if handoffStore.receiveEnabled {" not in settings, "Settings form must keep a fixed handoff row structure."
+assert "UserDefaults.standard.set(enabled, forKey: Self.receiveEnabledKey)" in handoff_store and "handoff-events.json" in app_model, "Handoff setting and critical events must persist."
 send_body = tv_view[tv_view.index("private func send(to device:"):tv_view.index("private func clampedHandoffPosition(")]
 assert send_body.index("manager.send(") < send_body.index("manager.stopDiscovery()"), "Do not stop discovery before a handoff send succeeds."
 assert "too many top-level boxes" in demuxer and "guard boxesVisited <= 100_000" in demuxer, "Top-level MP4 box scanning must be bounded."

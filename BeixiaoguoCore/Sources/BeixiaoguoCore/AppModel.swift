@@ -56,7 +56,7 @@ public final class AppModel: ObservableObject {
     public private(set) var diagnostics: [String] = []
     @Published public private(set) var startupError: String?
     @Published public var lastError: String?
-    @Published public var handoffReceiverStatus = "未开启"
+    public var handoffReceiverStatus = "未开启"
 
     public let diagnosticCenter = DiagnosticCenter()
     public let player: PlayerManager
@@ -64,6 +64,7 @@ public final class AppModel: ObservableObject {
     private let client: OpenhongguoClient?
     private let storage: LocalLibraryStore
     private let diagnosticsDateFormatter = ISO8601DateFormatter()
+    private var handoffEvents: [String] = []
     private var diagnosticsFlushTask: Task<Void, Never>?
     private var danmakuGateTimingRing: [String] = []
 
@@ -105,6 +106,8 @@ public final class AppModel: ObservableObject {
         favorites = store.load([LibraryItem].self, name: "favorites.json") ?? []
         history = store.load([WatchRecord].self, name: "history.json") ?? []
         diagnostics = store.load([String].self, name: "diagnostics.json") ?? []
+        handoffEvents = store.load([String].self, name: "handoff-events.json") ?? []
+        if handoffEvents.count > 30 { handoffEvents = Array(handoffEvents.suffix(30)) }
         playbackLab = PlaybackLabStore()
 
         var madeClient: OpenhongguoClient?
@@ -1213,7 +1216,7 @@ public final class AppModel: ObservableObject {
             (.handoff, [
                 "receiver_status=\(handoffReceiverStatus)",
                 "local_device_id=\(PhoneHandoffReceiver.stableDeviceID())"
-            ]),
+            ] + handoffEvents.suffix(30).map { "event=\($0)" }),
             (.playback, [
                 "title=\(player.currentTitle) ep=\(player.currentEpisode.map { String($0.number) } ?? "none") pos=\(Int(player.position))/\(Int(player.duration))s playing=\(player.isPlaying) err=\(player.errorMessage ?? "none")",
                 "engine=\(player.playbackEngineDiagnostic)",
@@ -1260,14 +1263,27 @@ public final class AppModel: ObservableObject {
         diagnosticCenter.record(domain: domain, level: level, code: code, message: message, foldIdentical: foldIdentical)
     }
 
+
+    public func appendHandoffEvent(_ message: String) {
+        let line = "\(diagnosticsDateFormatter.string(from: Date()))  \(message)"
+        handoffEvents.append(line)
+        if handoffEvents.count > 30 {
+            handoffEvents.removeFirst(handoffEvents.count - 30)
+        }
+        storage.save(handoffEvents, name: "handoff-events.json")
+        appendDiagnostic("HANDOFF_EVENT \(message)")
+    }
+
     public func clearDiagnosticLogs() {
         diagnosticsFlushTask?.cancel()
         diagnosticsFlushTask = nil
         diagnostics.removeAll(keepingCapacity: true)
         danmakuGateTimingRing.removeAll(keepingCapacity: true)
+        handoffEvents.removeAll(keepingCapacity: true)
         diagnosticCenter.clearAll()
         player.clearPlaybackTelemetry()
         storage.save(diagnostics, name: "diagnostics.json")
+        storage.save(handoffEvents, name: "handoff-events.json")
     }
 
     public func appendDiagnostic(_ message: String) {
