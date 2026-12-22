@@ -1539,6 +1539,10 @@ handoff_store = Path("Beixiaoguo/HandoffStore.swift").read_text()
 settings = Path("Beixiaoguo/Views/SettingsView.swift").read_text()
 assert "HANDOFF_TOGGLE_SET" in receiver and "params.requiredInterfaceType = .wifi" in receiver, "Handoff toggles and listener must be Wi-Fi-bound."
 assert "NWPathMonitor(requiredInterfaceType: .wifi)" in receiver and "retryDelaySeconds = [1, 3, 8]" in receiver, "Wi-Fi path recovery and bounded backoff are required."
+assert 'monitor.pathUpdateHandler = { [weak self, weak monitor] path in' in receiver, "Wi-Fi path callbacks must retain weak monitor identity."
+assert "guard let self, let monitor, self.wifiPathMonitor === monitor else { return }" in receiver, "Delayed path tasks from retired monitors must be ignored."
+assert 'newListener.newConnectionHandler = { [weak self, weak newListener] connection in' in receiver, "Inbound connections must retain weak listener identity."
+assert "guard let self, let newListener, self.listener === newListener, self.shouldRun else {" in receiver, "Connections from retired listeners must be rejected."
 assert "guard wifiSatisfied, shouldRun else { return }" in receiver and "registrationGraceSeconds" in receiver and "exhaustedCooldownSeconds" in receiver and "isListenerWaiting" in receiver, "Wi-Fi path recovery must heal stalled listeners without thrashing startup, waiting, or retry backoff."
 assert "guard hadWork else { return }" in receiver and "guard statusSummary != oldValue else { return }" in receiver, "Receiver must suppress duplicate status updates and idle stop events."
 assert "if model.lastError != nil" in root, "Clearing handoff errors must not trigger redundant AppModel redraws."
@@ -1598,7 +1602,7 @@ for filename in ("DiscoverView.swift", "RankingView.swift", "NewReleasesView.swi
 print("BEIXIAOGUO_DIAG_V1 configuration, export, telemetry, handoff and feed-cover regression gates passed.")
 PY
 
-# v1.0.80 audit regression gates: viewport-based pagination, renderer recovery,
+# v1.0.81 audit regression gates: viewport-based pagination, renderer recovery,
 # seek fallback correctness, bounded telemetry, live diagnostic snapshots and parser copies.
 python3 - <<'PY'
 from pathlib import Path
@@ -1647,5 +1651,5 @@ assert "connection.currentPath?.remoteEndpoint" in handoff
 assert "var targetDeviceType" not in handoff
 assert "let movieBytes = [UInt8](movieBox)" in demuxer
 assert "parseRoot(_ bytes: [UInt8]" in demuxer
-print("v1.0.80 audit regression gates passed.")
+print("v1.0.81 audit regression gates passed.")
 PY
