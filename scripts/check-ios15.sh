@@ -1539,6 +1539,7 @@ handoff_store = Path("Beixiaoguo/HandoffStore.swift").read_text()
 settings = Path("Beixiaoguo/Views/SettingsView.swift").read_text()
 assert "HANDOFF_TOGGLE_SET" in receiver and "params.requiredInterfaceType = .wifi" in receiver, "Handoff toggles and listener must be Wi-Fi-bound."
 assert "NWPathMonitor(requiredInterfaceType: .wifi)" in receiver and "retryDelaySeconds = [1, 3, 8]" in receiver, "Wi-Fi path recovery and bounded backoff are required."
+assert "guard wifiSatisfied, shouldRun else { return }" in receiver and "listener == nil || !isListenerReady || !isServiceBroadcasted" in receiver, "Any recovered Wi-Fi route must heal a dead listener, even when path status stays satisfied."
 assert "case .remove(let endpoint):" in receiver and "registration_removed" in receiver, "Bonjour removal must recreate the listener."
 assert "HandoffStatusRow(receiver: handoffStore.receiver)" in settings and "if handoffStore.receiveEnabled {" not in settings, "Settings form must keep a fixed handoff row structure."
 assert 'Text("应用在前台时，开启后附近设备可以将剧集、集数和进度接力到本机；关闭时停止广播。媒体地址和解密密钥不会通过接力协议传输。若开启 LocalDevVPN，请先关闭 VPN 再互搜。")' in settings, "Handoff explanation must not change on toggle."

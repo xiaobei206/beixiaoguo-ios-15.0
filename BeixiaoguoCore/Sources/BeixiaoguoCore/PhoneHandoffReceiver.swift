@@ -123,32 +123,33 @@ public final class PhoneHandoffReceiver: ObservableObject {
     }
 
     private func handleWiFiPath(satisfied: Bool, usesWiFi: Bool) {
+        let wifiSatisfied = satisfied && usesWiFi
         let firstObservation = !hasObservedWiFiPath
         let previousSatisfied = wifiPathSatisfied
         hasObservedWiFiPath = true
-        wifiPathSatisfied = satisfied
+        wifiPathSatisfied = wifiSatisfied
 
-        if firstObservation || previousSatisfied != satisfied {
-            onDiagnostic?(.info, "HANDOFF_RX_PATH", "wifiPath=\(satisfied ? "satisfied" : "unsatisfied") usesWiFi=\(usesWiFi)")
+        if firstObservation || previousSatisfied != wifiSatisfied {
+            onDiagnostic?(.info, "HANDOFF_RX_PATH", "wifiPath=\(wifiSatisfied ? "satisfied" : "unsatisfied") usesWiFi=\(usesWiFi)")
         }
 
+        guard wifiSatisfied, shouldRun else { return }
         if firstObservation {
-            if satisfied && shouldRun && listener == nil && retryTask == nil {
+            if listener == nil && retryTask == nil {
+                retryAttempt = 0
                 startListenerAttempt()
             }
             return
         }
-        guard !previousSatisfied, satisfied, shouldRun else { return }
 
+        // NWPathMonitor can report a new Wi-Fi route while status stays satisfied
+        // (for example, VPN/route churn). Recover even without a false→true edge.
+        guard listener == nil || !isListenerReady || !isServiceBroadcasted else { return }
         retryTask?.cancel()
         retryTask = nil
         retryAttempt = 0
-        if listener == nil {
-            startListenerAttempt()
-        } else if !isListenerReady || !isServiceBroadcasted, let current = listener {
-            retireListener(current)
-            startListenerAttempt()
-        }
+        if let current = listener { retireListener(current) }
+        startListenerAttempt()
     }
 
     private func startListenerAttempt() {
